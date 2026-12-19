@@ -10,6 +10,14 @@ Compare two versions of a Revit model in a web viewer, then jump straight to any
 > **Open and closed parts.** The web app in this repository (viewer, compare, clash, issues, reports) is open source under the MIT License.
 > The **Revit add-in is closed source**. It is not in this repository. It is free to use and is published as ready-built DLLs on the [Releases](../../releases) page, under the terms in `EULA.txt` inside each release.
 
+![Compare two versions](docs/images/compare.png)
+
+| Changed locations, each with Section Box / Jump | Clash groups between disciplines |
+|---|---|
+| ![Locations](docs/images/locations.png) | ![Clash](docs/images/clash.png) |
+
+*Screenshots use the synthetic Substation sample in `examples/`.*
+
 ## Try it without Revit
 1. Install Chrome or Edge on Windows.
 2. Double-click `Start-WebApp.bat` and open http://localhost:48592/app (any static file server also works).
