@@ -1,5 +1,7 @@
 # Model Compare
 
+**Version 1.0.0** · see [CHANGELOG.md](CHANGELOG.md)
+
 Compare two versions of an IFC model exported from Revit in a web viewer, then jump straight
 to any changed element in Revit: the add-in opens a 3D view with a Section Box around it, so
 you don't have to hunt for it.
