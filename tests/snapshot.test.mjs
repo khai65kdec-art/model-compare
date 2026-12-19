@@ -203,3 +203,8 @@ test('large snapshot: 20 000 elements with meshes converts and compares quickly'
   assert.ok(ms < 20000, `took ${ms.toFixed(0)} ms`);
   console.log(`  20 000 elements: ${ms.toFixed(0)} ms`);
 });
+
+test('CAD import categories (*.dwg) are not drawn or compared', async () => {
+  const p = await load([wall(1, { guid: 'W1' }), wall(2, { guid: 'CAD1', cat: 'plan.dwg', bbox: [0, 0, 0, 900000, 900000, 900000] })]);
+  assert.equal(p.elements.length, 1);
+});
