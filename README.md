@@ -1,6 +1,6 @@
 # Model Compare
 
-**Version 1.0.0** · see [CHANGELOG.md](CHANGELOG.md)
+**Version 1.0.0** · see [CHANGELOG](docs/CHANGELOG.md)
 
 Compare two versions of an IFC model exported from Revit in a web viewer, then jump straight
 to any changed element in Revit: the add-in opens a 3D view with a Section Box around it, so
@@ -46,9 +46,9 @@ without needing the SDK.
   `node scripts/build-single-html.cjs` (needs Node.js).
 
 ## Documentation
-- [GUIDE.md](GUIDE.md): user guide (English).
-- [HUONG_DAN.md](HUONG_DAN.md): hướng dẫn sử dụng (tiếng Việt).
-- [AGENT_HANDOFF.md](AGENT_HANDOFF.md): notes for an AI coding agent helping with install and tests.
+- [docs/GUIDE.md](docs/GUIDE.md): user guide (English).
+- [docs/HUONG_DAN.md](docs/HUONG_DAN.md): hướng dẫn sử dụng (tiếng Việt).
+- [docs/AGENT_HANDOFF.md](docs/AGENT_HANDOFF.md): notes for an AI coding agent helping with install and tests.
 
 ## Repository layout
 | Path | Contents |
@@ -57,7 +57,8 @@ without needing the SDK.
 | `SGValidateRevitBridge/` | Revit add-in source (C#), local bridge on `localhost:48591` |
 | `scripts/` | Install, local web server and single-file build scripts |
 | `Install-ModelCompare.bat`, `Start-WebApp.bat` | Double-click launchers for the scripts |
+| `docs/` | Guides, changelog and third-party licenses |
 
 ## License
 MIT, see [LICENSE](LICENSE). Bundled libraries keep their own licenses, see
-[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+[docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md).

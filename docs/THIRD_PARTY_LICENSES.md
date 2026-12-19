@@ -1,6 +1,6 @@
 # Third-party licenses
 
-Model Compare's own code is under the MIT License (see `LICENSE`). The web app ships
+Model Compare's own code is under the MIT License (see [LICENSE](../LICENSE)). The web app ships
 these third-party libraries unchanged in `web-ifc-assets/`. Each keeps its own license,
 and the full license text is kept next to the library.
 
@@ -12,6 +12,6 @@ and the full license text is kept next to the library.
 | [jsPDF-AutoTable](https://github.com/simonbengtsson/jsPDF-AutoTable) | 5.0.9 | MIT | `web-ifc-assets/vendor/jspdf.plugin.autotable.min.js` | `web-ifc-assets/vendor/jspdf-autotable-LICENSE.txt` |
 
 Notes
-- `web-ifc-assets/xlsx.js` is Model Compare's own small .xlsx writer, not the SheetJS library. It is covered by `LICENSE`.
+- `web-ifc-assets/xlsx.js` is Model Compare's own small .xlsx writer, not the SheetJS library. It is covered by [LICENSE](../LICENSE).
 - web-ifc is MPL-2.0: its files are used unmodified. If they are ever changed, the changed source files must stay available under MPL-2.0.
 - The Revit add-in (`SGValidateRevitBridge/`) builds against the Autodesk Revit API through the Nice3point.Revit.Api NuGet packages with `ExcludeAssets="runtime"`. No Autodesk files are included in this repository; Revit API use is governed by Autodesk's own terms.
