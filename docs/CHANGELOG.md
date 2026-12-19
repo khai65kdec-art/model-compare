@@ -12,6 +12,7 @@ Compare Revit versions without exporting IFC (branch `feature/snapshot-compare`)
 - Add-in: snapshots include a coarse 3D mesh per element (limit 4000 triangles, else a box), the elements of loaded linked models, and volume / area from the element solids when Revit has no computed value. Settings: `includeMesh`, `maxTriangles`, `includeLinks`.
 - Add-in: also snapshots after "Save to cloud" of a cloud model that is not workshared; two events within 90 s make one snapshot.
 - Web: 3D draws the stored meshes (boxes where there is none). Elements of linked models are found by link + UniqueId.
+- Not verified in real Revit: automatic snapshots after Sync / Save to cloud, opening older versions from Version history, and UniqueId stability across cloud versions. Verified: manual snapshot of a local model in Revit 2027.
 - Tests: `node --test tests/` (snapshot reading, comparison, meshes, 20 000 elements).
 - Comparing a snapshot with an IFC file only compares data, added and deleted elements (no geometry changes).
 
