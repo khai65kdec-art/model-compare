@@ -35,3 +35,14 @@ Issues and pull requests are welcome for the web app. Bugs in the add-in can be 
 
 ## License
 Web app: MIT, see [LICENSE](LICENSE). Bundled libraries keep their own licenses, see [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md). Revit add-in (release downloads only): see `EULA.txt` in the release.
+
+## Support / Ủng hộ
+Model Compare is free. If it saves you time, you can support its development by a bank transfer:
+Công cụ này miễn phí. Nếu thấy hữu ích, bạn có thể ủng hộ tác giả qua chuyển khoản:
+
+- Bank Name: Military Commercial Joint Stock Bank (MB Bank)
+- Account Holder: NGUYEN SY KHAI
+- Account Number: 999262002
+- SWIFT Code: MSCBVNVX
+- Receiving Currency: VND
+- Note: If sending via Wise, please select VND as the receiving currency.
