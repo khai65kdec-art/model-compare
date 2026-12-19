@@ -54,3 +54,7 @@ Công cụ này miễn phí. Nếu thấy hữu ích, bạn có thể ủng hộ
 - SWIFT Code: MSCBVNVX
 - Receiving Currency: VND
 - Note: If sending via Wise, please select VND as the receiving currency.
+
+VietQR (Vietnam):
+
+<img src="docs/images/donate-qr.png" alt="VietQR donate" width="300">
