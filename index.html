@@ -254,15 +254,15 @@
     </div>
     <div class="modeSw" id="modeSw" title="Compare two versions, or just view one model"><button data-mode="compare" class="on">Compare</button><button data-mode="view">View</button><a href="/web-ifc/clash.html" title="Clash check between disciplines (ARC, MEP, CST)">Clash</a></div>
 
-    <label class="file-slot a" id="slotA" title="Old IFC file (version A)">
+    <label class="file-slot a" id="slotA" title="Old IFC file or Revit snapshot (version A)">
       <span class="tagAB">A</span>
       <div><div class="fname" id="nameA">Choose old IFC</div><div class="fmeta" id="metaA">Drag & drop or click to browse</div></div>
-      <input type="file" id="fileA" accept=".ifc" hidden />
+      <input type="file" id="fileA" accept=".ifc,.gz,.json" hidden />
     </label>
-    <label class="file-slot b" id="slotB" title="New IFC file (version B)">
+    <label class="file-slot b" id="slotB" title="New IFC file or Revit snapshot (version B)">
       <span class="tagAB">B</span>
       <div><div class="fname" id="nameB">Choose new IFC</div><div class="fmeta" id="metaB">Drag & drop or click to browse</div></div>
-      <input type="file" id="fileB" accept=".ifc" hidden />
+      <input type="file" id="fileB" accept=".ifc,.gz,.json" hidden />
     </label>
     <div class="field cmpOnly" title="Moves / size changes below this are treated as unchanged">
       <span>Tolerance</span>
@@ -275,6 +275,7 @@
       </select>
     </div>
     <button class="btn primary" id="btnCompare">Compare</button>
+    <button class="btn" id="btnSnap" title="Revit snapshots: compare versions of a (cloud) model without exporting IFC">Snapshots</button>
     <button class="btn" id="btnSettings" title="Ignored parameters, Section Box padding">⚙ Settings</button>
 
     <div class="spacer"></div>

@@ -12,6 +12,16 @@
 3. Chọn file A (cũ) và B (mới), bấm **So sánh**. File khoảng 350 MB mất khoảng 30–60 giây mỗi file.
 4. Chọn cấu kiện trong danh sách hoặc click trên 3D, rồi bấm **Jump to Revit** (phím J). Revit mở view `Model_Compare_SectionBox`, đặt Section Box giống hệt trên web (box đang hiện trên web nếu đang bật, nếu không thì quanh cấu kiện cộng khoảng đệm) và chọn sẵn cấu kiện. Cần add-in 2.3.1 trở lên.
 
+## So sánh phiên bản Revit bằng snapshot (không cần xuất IFC)
+
+Snapshot là một file nhỏ (`.mcsnap.json.gz`) do add-in ghi từ model đang mở trong Revit: mọi phần tử model kèm tầng, hộp vị trí, thể tích / diện tích và các tham số.
+
+1. Trong Revit bấm **Model Compare > Snapshot** (có thể gõ ghi chú). Sau mỗi lần **Sync with Central** add-in cũng tự chụp một bản. File nằm ở `Documents\Model Compare\Snapshots\<tên model>`. Muốn đổi thư mục (ví dụ thư mục OneDrive dùng chung) hoặc tắt tự chụp, sửa `%APPDATA%\ModelCompare\settings.json`.
+2. Trên web bấm **Snapshots**, chọn **Old (A)** cho bản cũ và **New (B)** cho bản mới, rồi bấm **Compare**. Cũng có thể kéo thả file snapshot vào ô A / B.
+3. Danh sách, bộ lọc, mặt cắt, issue và báo cáo dùng như với IFC. **Jump to Revit** mở section box quanh đúng phần tử (tìm theo UniqueId).
+
+Lưu ý: 3D trên web là hình khối đơn giản hoá lấy từ Revit (phần tử quá nhiều tam giác thì vẽ bằng hộp). Snapshot gồm cả các model link đã tải. Muốn so với phiên bản cloud cũ, mở nó từ Version history trong Revit (mở dạng detached), bấm Snapshot rồi đóng. Hướng dẫn thử từng bước: `docs/KIEM_THU_SNAPSHOT.md`.
+
 ## Kiểm tra va chạm (trang Clash)
 1. Bấm **Clash** ở góc trên bên trái app.
 2. Bên trái có 3 ô ARC, CST, MEP: bấm **+ Add IFC** trong đúng ô (hoặc kéo thả file vào ô đó). Các file phải xuất cùng Coordinate Base. File mẫu để thử: `Test/Substation/`.

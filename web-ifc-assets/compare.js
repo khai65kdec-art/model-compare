@@ -80,11 +80,14 @@ export function compareModels(elsA, elsB, opts = {}) {
     const reasons = [];
     let bboxDiff = 0;
     for (let k = 0; k < 6; k++) bboxDiff = Math.max(bboxDiff, Math.abs(ea.bboxMm[k] - eb.bboxMm[k]));
-    if (bboxDiff > tol) reasons.push('bbox');
-    const dA = Math.abs(ea.area - eb.area);
-    if (dA > AREA_ABS && dA > AREA_REL * Math.max(ea.area, eb.area)) reasons.push('area');
-    const dV = Math.abs(ea.volume - eb.volume);
-    if (dV > VOL_ABS && dV > VOL_REL * Math.max(ea.volume, eb.volume)) reasons.push('volume');
+    // skipGeometry: one side is a Revit snapshot and the other an IFC file (different coordinates)
+    if (!opts.skipGeometry) {
+      if (bboxDiff > tol) reasons.push('bbox');
+      const dA = Math.abs(ea.area - eb.area);
+      if (dA > AREA_ABS && dA > AREA_REL * Math.max(ea.area, eb.area)) reasons.push('area');
+      const dV = Math.abs(ea.volume - eb.volume);
+      if (dV > VOL_ABS && dV > VOL_REL * Math.max(ea.volume, eb.volume)) reasons.push('volume');
+    }
 
     const ca = center(ea.bboxMm);
     const cb = center(eb.bboxMm);

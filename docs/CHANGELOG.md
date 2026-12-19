@@ -2,6 +2,19 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
+## [Unreleased] - add-in 2.6.0
+Compare Revit versions without exporting IFC (branch `feature/snapshot-compare`).
+
+- Add-in: **Snapshot** button in the Model Compare ribbon panel. It saves the open model (identity, level, position box, volume/area, all instance and type parameters) as a compressed `.mcsnap.json.gz` file, in a few seconds.
+- Add-in: a snapshot is also saved automatically after every Sync with Central (switch off with `"autoSnapshot": false` in `%APPDATA%\ModelCompare\settings.json`). The last 50 per model are kept.
+- Add-in: new bridge endpoints `GET /snapshots`, `GET /snapshots/file`, `POST /snapshot`. `/focus` accepts `uniqueId` and `space: "revit-internal"`, so a jump finds the exact element without an IFC transform.
+- Web: **Snapshots** button lists the snapshots of the open Revit model; choose one as old (A) and one as new (B), or drop snapshot files on the A / B boxes. The compare lists, filters, cuts, issues, Excel and PDF work as with IFC.
+- Add-in: snapshots include a coarse 3D mesh per element (limit 4000 triangles, else a box), the elements of loaded linked models, and volume / area from the element solids when Revit has no computed value. Settings: `includeMesh`, `maxTriangles`, `includeLinks`.
+- Add-in: also snapshots after "Save to cloud" of a cloud model that is not workshared; two events within 90 s make one snapshot.
+- Web: 3D draws the stored meshes (boxes where there is none). Elements of linked models are found by link + UniqueId.
+- Tests: `node --test tests/` (snapshot reading, comparison, meshes, 20 000 elements).
+- Comparing a snapshot with an IFC file only compares data, added and deleted elements (no geometry changes).
+
 ## [1.0.0] - 2026-12-19
 First version published on GitHub.
 

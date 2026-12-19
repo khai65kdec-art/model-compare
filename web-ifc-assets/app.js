@@ -7,6 +7,7 @@ import { buildXlsx } from './xlsx.js';
 import { createSection } from './section.js';
 import { createFilters } from './filters.js';
 import { createLocations } from './locations.js';
+import { SNAPSHOT_RE, readSnapshotFile, snapshotToParsed, fmtTaken } from './snapshot.js';
 import { createComments, createIssueUi, injectCommentCss, barHtml, bindBar, itemHtml, threadsText, issueRows } from './comments.js';
 
 // =====================================================================================
@@ -724,22 +725,36 @@ async function readCoordinateBase(file) {
   }
 }
 
-function chooseFile(side, file) {
+async function chooseFile(side, file) {
   if (!file) return;
-  if (!/\.ifc$/i.test(file.name)) {
-    toast('Only .ifc files are supported', 'warn');
+  const isSnap = SNAPSHOT_RE.test(file.name);
+  if (!isSnap && !/\.ifc$/i.test(file.name)) {
+    toast('Choose an .ifc file or a Revit snapshot (.mcsnap.json.gz)', 'warn');
     return;
+  }
+  let snapRaw = null;
+  if (isSnap) {
+    try {
+      snapRaw = await readSnapshotFile(file);
+    } catch (err) {
+      toast('Snapshot read error: ' + String(err && err.message || err), 'error', 9000);
+      return;
+    }
   }
   if (isView()) side = 'B';
   const s = state.sides[side];
   const other = state.sides[side === 'A' ? 'B' : 'A'];
-  if (other.parsed === s.parsed) { other.parsed = null; if (isView()) other.file = null; }
+  if (other.parsed === s.parsed) { other.parsed = null; if (isView()) { other.file = null; other.snapRaw = null; } }
   else disposeBatch(s.parsed);
   s.parsed = null;
   s.file = file;
-  readCoordinateBase(file).then((cb) => { s.coordinateBase = cb; });
-  $(`name${side}`).textContent = file.name;
-  setSideMeta(side, `${(file.size / 1048576).toFixed(1)} MB · not read yet`);
+  s.snapRaw = snapRaw;
+  if (snapRaw) s.coordinateBase = 'Revit internal coordinates';
+  else readCoordinateBase(file).then((cb) => { s.coordinateBase = cb; });
+  $(`name${side}`).textContent = snapRaw ? `${snapRaw.model?.title || file.name} · ${fmtTaken(snapRaw.takenAt)}` : file.name;
+  setSideMeta(side, snapRaw
+    ? `Snapshot · ${fmtNum(snapRaw.elements.length)} elements${snapRaw.includesMesh ? ' · 3D' : ' · boxes'}${snapRaw.note ? ' · ' + snapRaw.note : ''}`
+    : `${(file.size / 1048576).toFixed(1)} MB · not read yet`);
   if (isView()) { openView(); return; }
   if (state.sides.A.file && state.sides.B.file) toast('Both files chosen. Click "Compare".', 'info', 3000);
 }
@@ -770,12 +785,28 @@ function parseInWorker(side, file, origin) {
   });
 }
 
+/** IFC files go through the web-ifc worker; snapshots are turned into box elements right here. */
+async function parseSide(side, origin) {
+  const s = state.sides[side];
+  if (s.snapRaw) return snapshotToParsed(s.snapRaw, origin);
+  return parseInWorker(side, s.file, origin);
+}
+
+function bothSnapshotsOrIfc() {
+  return !!state.sides.A.snapRaw === !!state.sides.B.snapRaw;
+}
+
+/** True when the items' coordinates are Revit internal (both sides are snapshots). */
+function snapshotSpace() {
+  return !!(state.sides.B.snapRaw && (state.sides.A.snapRaw || state.sides.A.parsed === state.sides.B.parsed));
+}
+
 async function ensureParsed() {
   const A = state.sides.A;
   const B = state.sides.B;
   if (A.parsed && A.parsed === B.parsed) A.parsed = null;
   if (!A.parsed) {
-    const r = await parseInWorker('A', A.file, null);
+    const r = await parseSide('A', null);
     r.batch = buildBatch(r);
     scene.add(r.batch);
     A.parsed = r;
@@ -785,7 +816,7 @@ async function ensureParsed() {
   if (!B.parsed || B.parsed.origin.join() !== origin.join()) {
     disposeBatch(B.parsed);
     B.parsed = null;
-    const r = await parseInWorker('B', B.file, origin);
+    const r = await parseSide('B', origin);
     r.batch = buildBatch(r);
     scene.add(r.batch);
     B.parsed = r;
@@ -798,11 +829,12 @@ async function runCompare() {
     toast('Choose both IFC files: A (old) and B (new).', 'warn');
     return;
   }
-  if (location.protocol === 'file:') {
+  if (location.protocol === 'file:' && !(state.sides.A.snapRaw && state.sides.B.snapRaw)) {
     toast('This page was opened from disk. Open http://localhost:48591/app (with Revit running) or run Start-WebApp.bat.', 'error', 10000);
     return;
   }
   const needParse = !state.sides.A.parsed || !state.sides.B.parsed;
+  if (!bothSnapshotsOrIfc()) toast('One side is a Revit snapshot and the other an IFC file. Their coordinates differ, so only data changes, added and deleted elements are compared (no geometry changes), and Jump to Revit is only reliable when both sides are snapshots.', 'warn', 12000);
   try {
     if (needParse) busy(true, 'Reading IFC files (large files can take 1-2 minutes)...');
     await ensureParsed();
@@ -811,7 +843,8 @@ async function runCompare() {
     recompare(true);
     busy(false);
     const c = countByStatus();
-    toast(`Compare done: ${fmtNum(c.added)} added, ${fmtNum(c.deleted)} deleted, ${fmtNum(c.mod_geom)} geometry changed, ${fmtNum(c.mod_param)} parameters changed.`, 'success', 6000);
+    toast(`Compare done: ${fmtNum(c.added)} added, ${fmtNum(c.deleted)} deleted, ${fmtNum(c.mod_geom)} geometry changed, ${fmtNum(c.mod_param)} parameters changed.` +
+      (bothSnapshotsOrIfc() ? '' : '\nOne side is a snapshot and the other an IFC file: geometry changes are not compared.'), 'success', bothSnapshotsOrIfc() ? 6000 : 12000);
   } catch (err) {
     console.error(err);
     busy(false);
@@ -829,14 +862,14 @@ async function runCompare() {
 async function openView() {
   const B = state.sides.B;
   if (!B.file) { $('fileB').click(); return; }
-  if (location.protocol === 'file:') {
+  if (location.protocol === 'file:' && !B.snapRaw) {
     toast('This page was opened from disk. Open http://localhost:48591/app (with Revit running) or run Start-WebApp.bat.', 'error', 10000);
     return;
   }
   try {
     if (!B.parsed) {
       busy(true, 'Reading the IFC file (large files can take 1-2 minutes)...');
-      const r = await parseInWorker('B', B.file, null);
+      const r = await parseSide('B', null);
       r.batch = buildBatch(r);
       scene.add(r.batch);
       B.parsed = r;
@@ -846,6 +879,7 @@ async function openView() {
     state.sides.A.parsed = B.parsed;
     state.sides.A.file = B.file;
     state.sides.A.coordinateBase = B.coordinateBase;
+    state.sides.A.snapRaw = B.snapRaw;
     recompare(true);
     busy(false);
     if (!B.parsed.edges) buildEdges(B.parsed);
@@ -909,11 +943,11 @@ function setMode(mode, init) {
   if (init) return;
   const A = state.sides.A;
   if (mode === 'view') {
-    if (A.parsed && A.parsed !== B.parsed) { state.stashA = { file: A.file, parsed: A.parsed, coordinateBase: A.coordinateBase }; }
+    if (A.parsed && A.parsed !== B.parsed) { state.stashA = { file: A.file, parsed: A.parsed, coordinateBase: A.coordinateBase, snapRaw: A.snapRaw }; }
     clearResults();
     if (B.file) openView();
   } else {
-    if (A.parsed === B.parsed) { A.parsed = null; A.file = null; }
+    if (A.parsed === B.parsed) { A.parsed = null; A.file = null; A.snapRaw = null; }
     if (state.stashA) { Object.assign(A, state.stashA); state.stashA = null; }
     $('nameA').textContent = A.file ? A.file.name : 'Choose old IFC';
     clearResults();
@@ -939,7 +973,7 @@ function recompare(fit) {
   if (!A || !B) return;
   const prevGuid = state.primary >= 0 ? state.items[state.primary]?.guid : null;
   const tol = Number($('tolerance').value) || 5;
-  const res = compareModels(A.elements, B.elements, { toleranceMm: tol, exclude: excludeRegexes() });
+  const res = compareModels(A.elements, B.elements, { toleranceMm: tol, exclude: excludeRegexes(), skipGeometry: !bothSnapshotsOrIfc() });
   state.items = res.items;
   state.duplicates = res.duplicates;
   A.itemOfElement = new Array(A.elements.length);
@@ -1462,6 +1496,8 @@ document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('cli
 // Revit bridge
 // =====================================================================================
 async function bridgeFetch(path, body) {
+  // coordinates from snapshots are already in Revit space: tell the add-in not to apply an IFC transform
+  if (body && snapshotSpace() && !body.space) body = { ...body, space: 'revit-internal' };
   const res = await fetch(BRIDGE + path, {
     method: body ? 'POST' : 'GET',
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
@@ -1493,7 +1529,10 @@ async function pollBridge() {
 
 function itemPayload(it) {
   const bb = it.bboxMm;
+  const el = it.ib >= 0 ? state.sides.B.parsed?.elements[it.ib] : state.sides.A.parsed?.elements[it.ia];
   return {
+    uniqueId: el?.uid || undefined,
+    linkUid: el?.lk || undefined,
     globalId: it.guid,
     tag: it.tag,
     name: it.name,
@@ -2150,7 +2189,7 @@ $('cmtTable').addEventListener('click', () => issues.openTable());
 // =====================================================================================
 for (const side of ['A', 'B']) {
   const slot = $(`slot${side}`);
-  $(`file${side}`).addEventListener('change', (e) => { chooseFile(side, e.target.files[0]); e.target.value = ''; });
+  $(`file${side}`).addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; chooseFile(side, f); });
   slot.addEventListener('dragover', (e) => { e.preventDefault(); slot.classList.add('drag'); });
   slot.addEventListener('dragleave', () => slot.classList.remove('drag'));
   slot.addEventListener('drop', (e) => {
@@ -2161,6 +2200,81 @@ for (const side of ['A', 'B']) {
 }
 
 $('btnCompare').addEventListener('click', () => (isView() ? openView() : runCompare()));
+
+// =====================================================================================
+// Revit snapshots (list from the add-in, take one now)
+// =====================================================================================
+const snapPanel = document.createElement('div');
+snapPanel.id = 'snapPanel';
+snapPanel.style.cssText = 'display:none;position:fixed;inset:0;z-index:55;background:rgba(15,23,42,.45);align-items:center;justify-content:center;';
+document.body.appendChild(snapPanel);
+snapPanel.addEventListener('click', (e) => { if (e.target === snapPanel) snapPanel.style.display = 'none'; });
+
+async function openSnapshots() {
+  snapPanel.style.display = 'flex';
+  snapPanel.innerHTML = '<div style="background:#fff;border-radius:10px;padding:18px;min-width:420px">Loading snapshots from Revit...</div>';
+  let data = null;
+  try {
+    data = await bridgeFetch('/snapshots');
+  } catch (_) { /* offline */ }
+  if (!data || !data.ok) {
+    snapPanel.innerHTML = `<div style="background:#fff;border-radius:10px;padding:18px;max-width:460px">
+      <b>Revit is not connected.</b><div style="margin:8px 0">Open Revit with the Model Compare add-in (2.6.0 or newer), or choose snapshot files with the A / B boxes (drag and drop works too).</div>
+      <button class="btn" id="snapClose">Close</button></div>`;
+    $('snapClose').onclick = () => { snapPanel.style.display = 'none'; };
+    return;
+  }
+  const doc = data.document || '';
+  const list = (data.snapshots || []).slice().sort((a, b) => (b.model === doc) - (a.model === doc));
+  const view = isView();
+  const rows = list.map((s, i) => `<tr style="border-top:1px solid #e5e9ef${s.model === doc ? '' : ';opacity:.75'}">
+      <td style="padding:5px 8px">${esc(s.model)}</td>
+      <td style="padding:5px 8px;white-space:nowrap">${esc(fmtTaken(s.takenAt))}</td>
+      <td style="padding:5px 8px">${esc(s.takenBy || '')}</td>
+      <td style="padding:5px 8px">${esc(s.trigger === 'sync' ? 'Sync' : 'Manual')}</td>
+      <td style="padding:5px 8px;max-width:200px;overflow:hidden;text-overflow:ellipsis">${esc(s.note || '')}</td>
+      <td style="padding:5px 8px;text-align:right">${fmtNum(s.count)}</td>
+      <td style="padding:5px 8px;white-space:nowrap">${view ? `<button class="btn" data-snap="${i}" data-side="B">Open</button>` : `<button class="btn" data-snap="${i}" data-side="A">Old (A)</button> <button class="btn" data-snap="${i}" data-side="B">New (B)</button>`}</td>
+    </tr>`).join('');
+  snapPanel.innerHTML = `<div style="background:#fff;border-radius:10px;padding:16px 18px;max-width:900px;max-height:80vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.3)">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><b style="font-size:15px">Revit snapshots</b>
+      <span style="color:#64748b">Open model: ${esc(doc || '(none)')}</span><span style="flex:1"></span>
+      <button class="btn" id="snapClose">Close</button></div>
+    <div style="display:flex;gap:8px;margin-bottom:10px"><input id="snapNote" placeholder="Note for a new snapshot (optional)" style="flex:1;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px" />
+      <button class="btn primary" id="snapTake">Take snapshot now</button></div>
+    ${list.length ? `<table style="border-collapse:collapse;width:100%;font-size:12px"><thead><tr style="text-align:left;color:#64748b"><th style="padding:4px 8px">Model</th><th style="padding:4px 8px">Taken</th><th style="padding:4px 8px">By</th><th style="padding:4px 8px">When</th><th style="padding:4px 8px">Note</th><th style="padding:4px 8px;text-align:right">Elements</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+      : '<div style="padding:14px;color:#64748b">No snapshots yet. Click "Take snapshot now", or use the Snapshot button in the Revit ribbon. Snapshots are also saved after every Sync.</div>'}
+    <div style="margin-top:10px;color:#64748b;font-size:11px">Folder: ${esc(data.dir || '')}</div></div>`;
+  $('snapClose').onclick = () => { snapPanel.style.display = 'none'; };
+  $('snapTake').onclick = async () => {
+    $('snapTake').disabled = true;
+    $('snapTake').textContent = 'Taking snapshot...';
+    try {
+      const r = await bridgeFetch('/snapshot', { note: $('snapNote').value.trim() });
+      toast('Revit: ' + r.message, r.ok ? 'success' : 'warn', 6000);
+    } catch (_) {
+      toast('Cannot connect to Revit (port 48591).', 'error');
+    }
+    openSnapshots();
+  };
+  snapPanel.querySelectorAll('[data-snap]').forEach((b) => {
+    b.onclick = async () => {
+      const s = list[Number(b.dataset.snap)];
+      b.disabled = true;
+      try {
+        const res = await fetch(`${BRIDGE}/snapshots/file?model=${encodeURIComponent(s.model)}&name=${encodeURIComponent(s.name)}`);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const file = new File([await res.blob()], s.name);
+        snapPanel.style.display = 'none';
+        await chooseFile(b.dataset.side, file);
+      } catch (err) {
+        b.disabled = false;
+        toast('Could not load the snapshot: ' + String(err && err.message || err), 'error', 8000);
+      }
+    };
+  });
+}
+$('btnSnap').addEventListener('click', openSnapshots);
 document.querySelectorAll('#modeSw button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 $('tolerance').addEventListener('change', () => recompare(false));
 $('btnJump').addEventListener('click', jumpToRevit);

@@ -1,4 +1,4 @@
-# Model Compare – IFC (v2.1)
+# Model Compare – IFC (v2.1, add-in 2.6.0 adds snapshots)
 
 ## Install (once, and after every add-in update)
 1. Close Revit.
@@ -12,6 +12,22 @@
 3. Choose file A (old) and B (new), click **Compare**. A ~350 MB file takes about 30–60 s.
 4. Select an element in the list or in 3D and click **Jump to Revit** (key J). Revit opens view `Model_Compare_SectionBox`, sets the same Section Box as the web (the box shown on the web if it is on, otherwise the element plus the padding) and selects the element. Needs add-in 2.3.1 or newer.
    The first Jump in a session indexes the model (a few seconds). Linked models are only indexed if an element is not found in the host model.
+
+## Compare Revit versions with snapshots (no IFC export)
+
+A snapshot is a small file (`.mcsnap.json.gz`) that the add-in writes from the model open in Revit: every model element with its level, position box, volume / area and parameters.
+
+1. In Revit, click **Model Compare > Snapshot** (optionally type a note). A snapshot is also saved automatically after every **Sync with Central**. Files go to `Documents\Model Compare\Snapshots\<model name>`. To use another folder (for example a shared OneDrive folder) or to switch the automatic snapshot off, edit `%APPDATA%\ModelCompare\settings.json`: `{ "snapshotDir": "D:\\Snapshots", "autoSnapshot": true, "keep": 50, "includeMesh": true, "maxTriangles": 4000, "includeLinks": true }`.
+2. In the web app click **Snapshots**, then **Old (A)** on the earlier snapshot and **New (B)** on the later one. Click **Compare**. You can also drop snapshot files on the A / B boxes.
+3. The lists, filters, cuts, issues and reports work as with IFC. **Jump to Revit** opens the Section Box around the exact element (found by its Revit UniqueId).
+
+Notes:
+- The 3D view shows a simplified shape of each element (a coarse mesh from Revit). Elements with more than 4000 triangles, or when `includeMesh` is false, are drawn as boxes. Details are in Revit.
+- Linked Revit models that are loaded are included (set `"includeLinks": false` to leave them out). Volume and area come from Revit's computed parameters, or from the element's solids when the category has none.
+- Step-by-step test instructions for a first try: `docs/KIEM_THU_SNAPSHOT.md` (Vietnamese).
+- To compare against an older version of a cloud model: in Revit open Version history, open the older version (it opens detached), click **Snapshot**, then close it. Revit cannot do this step for you.
+- Geometry changes are detected from the position box and from volume / area, so a change that keeps all three the same (for example a hole moved inside a wall) is not seen.
+- A snapshot can be compared with an IFC file, but only data changes, added and deleted elements are found.
 
 ## View mode (one model, no compare)
 - Click **View** at the top left (next to **Compare**), then **Open IFC** (or drag & drop an .ifc file). The model is shown in its own colours.
