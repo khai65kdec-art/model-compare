@@ -2210,6 +2210,8 @@ snapPanel.style.cssText = 'display:none;position:fixed;inset:0;z-index:55;backgr
 document.body.appendChild(snapPanel);
 snapPanel.addEventListener('click', (e) => { if (e.target === snapPanel) snapPanel.style.display = 'none'; });
 
+const snapPick = { A: '', B: '' }; // 'model|file' of the snapshots chosen as Old / New in the panel
+
 async function openSnapshots() {
   snapPanel.style.display = 'flex';
   snapPanel.innerHTML = '<div style="background:#fff;border-radius:10px;padding:18px;min-width:420px">Loading snapshots from Revit...</div>';
@@ -2227,18 +2229,20 @@ async function openSnapshots() {
   const doc = data.document || '';
   const list = (data.snapshots || []).slice().sort((a, b) => (b.model === doc) - (a.model === doc));
   const view = isView();
-  const rows = list.map((s, i) => `<tr style="border-top:1px solid #e5e9ef${s.model === doc ? '' : ';opacity:.75'}">
-      <td style="padding:5px 8px">${esc(s.model)}</td>
+  const keyOf = (s) => s.model + '|' + s.name;
+  const rows = list.map((s, i) => `<tr style="border-top:1px solid #e5e9ef${keyOf(s) === snapPick.A ? ';background:#fee2e2' : keyOf(s) === snapPick.B ? ';background:#dcfce7' : ''}">
+      <td style="padding:5px 8px${s.model === doc ? '' : ';color:#64748b'}">${esc(s.model)}</td>
       <td style="padding:5px 8px;white-space:nowrap">${esc(fmtTaken(s.takenAt))}</td>
       <td style="padding:5px 8px">${esc(s.takenBy || '')}</td>
       <td style="padding:5px 8px">${esc(s.trigger === 'sync' ? 'Sync' : 'Manual')}</td>
       <td style="padding:5px 8px;max-width:200px;overflow:hidden;text-overflow:ellipsis">${esc(s.note || '')}</td>
       <td style="padding:5px 8px;text-align:right">${fmtNum(s.count)}</td>
-      <td style="padding:5px 8px;white-space:nowrap">${view ? `<button class="btn" data-snap="${i}" data-side="B">Open</button>` : `<button class="btn" data-snap="${i}" data-side="A">Old (A)</button> <button class="btn" data-snap="${i}" data-side="B">New (B)</button>`}</td>
+      <td style="padding:5px 8px;white-space:nowrap">${view ? `<button class="btn" data-snap="${i}" data-side="B">Open</button>` : `<button class="btn" ${keyOf(s) === snapPick.A ? 'style="background:#dc2626;border-color:#dc2626;color:#fff;font-weight:600"' : ''} data-snap="${i}" data-side="A">${keyOf(s) === snapPick.A ? '&#10003; Old (A)' : 'Old (A)'}</button> <button class="btn" ${keyOf(s) === snapPick.B ? 'style="background:#16a34a;border-color:#16a34a;color:#fff;font-weight:600"' : ''} data-snap="${i}" data-side="B">${keyOf(s) === snapPick.B ? '&#10003; New (B)' : 'New (B)'}</button>`}</td>
     </tr>`).join('');
   snapPanel.innerHTML = `<div style="background:#fff;border-radius:10px;padding:16px 18px;max-width:900px;max-height:80vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.3)">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><b style="font-size:15px">Revit snapshots</b>
       <span style="color:#64748b">Open model: ${esc(doc || '(none)')}</span><span style="flex:1"></span>
+      ${view ? '' : `<button class="btn primary" id="snapCompare" ${state.sides.A.file && state.sides.B.file ? "" : "disabled title=\"Choose Old (A) and New (B) first\""}>OK &ndash; Compare</button>`}
       <button class="btn" id="snapClose">Close</button></div>
     <div style="display:flex;gap:8px;margin-bottom:10px"><input id="snapNote" placeholder="Note for a new snapshot (optional)" style="flex:1;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px" />
       <button class="btn primary" id="snapTake">Take snapshot now</button></div>
@@ -2246,6 +2250,7 @@ async function openSnapshots() {
       : '<div style="padding:14px;color:#64748b">No snapshots yet. Click "Take snapshot now", or use the Snapshot button in the Revit ribbon. Snapshots are also saved after every Sync.</div>'}
     <div style="margin-top:10px;color:#64748b;font-size:11px">Folder: ${esc(data.dir || '')}</div></div>`;
   $('snapClose').onclick = () => { snapPanel.style.display = 'none'; };
+  if ($('snapCompare')) $('snapCompare').onclick = () => { snapPanel.style.display = 'none'; runCompare(); };
   $('snapTake').onclick = async () => {
     $('snapTake').disabled = true;
     $('snapTake').textContent = 'Taking snapshot...';
@@ -2265,8 +2270,10 @@ async function openSnapshots() {
         const res = await fetch(`${BRIDGE}/snapshots/file?model=${encodeURIComponent(s.model)}&name=${encodeURIComponent(s.name)}`);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const file = new File([await res.blob()], s.name);
-        snapPanel.style.display = 'none';
         await chooseFile(b.dataset.side, file);
+        if (view) { snapPanel.style.display = 'none'; return; }
+        snapPick[b.dataset.side] = s.model + '|' + s.name;
+        openSnapshots(); // keep the panel open so the other side can be chosen
       } catch (err) {
         b.disabled = false;
         toast('Could not load the snapshot: ' + String(err && err.message || err), 'error', 8000);

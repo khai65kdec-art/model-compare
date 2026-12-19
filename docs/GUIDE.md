@@ -24,7 +24,6 @@ A snapshot is a small file (`.mcsnap.json.gz`) that the add-in writes from the m
 Notes:
 - The 3D view shows a simplified shape of each element (a coarse mesh from Revit). Elements with more than 4000 triangles, or when `includeMesh` is false, are drawn as boxes. Details are in Revit.
 - Linked Revit models that are loaded are included (set `"includeLinks": false` to leave them out). Volume and area come from Revit's computed parameters, or from the element's solids when the category has none.
-- Step-by-step test instructions for a first try: `docs/KIEM_THU_SNAPSHOT.md` (Vietnamese).
 - To compare against an older version of a cloud model: in Revit open Version history, open the older version (it opens detached), click **Snapshot**, then close it. Revit cannot do this step for you.
 - Geometry changes are detected from the position box and from volume / area, so a change that keeps all three the same (for example a hole moved inside a wall) is not seen.
 - A snapshot can be compared with an IFC file, but only data changes, added and deleted elements are found.
@@ -39,7 +38,7 @@ Notes:
 ## Clash check between disciplines (Clash page)
 - Click **Clash** at the top left of the app (or open `/web-ifc/clash.html`).
 - The left panel has one box per discipline: **ARC**, **CST** (structure / civil), **MEP**. Click **+ Add IFC** in the right box (or drop the file on that box). A box can hold several files (e.g. MEP split into electrical and plumbing). All files must be exported with the same Coordinate Base.
-- Sample project to try: `Test/Substation/` (ARC, CST, MEP and MEP_rev2 with 4 clashes fixed).
+- Sample project to try: `examples/Substation/` (ARC, CST, MEP and MEP_rev2 with 4 clashes fixed).
 - **Clash tests**: ready-made tests, edit them freely (kept in the browser):
   - MEP × CST, Hard, tolerance 10 mm.
   - MEP × ARC, Hard, 25 mm, ceilings (IFCCOVERING) ignored.
@@ -108,5 +107,4 @@ Each Jump result is shown in the Details panel. Add-in log: `%TEMP%\ModelCompare
 ## Folder layout
 - `index.html`, `web-ifc-assets/`: web app (works offline).
 - `ModelCompare.html` (in the release folder): the same web app in one file. Double-click to open in Chrome or Edge; it can be sent to anyone. Jump to Revit works when the add-in is installed and Revit is open.
-- `SGValidateRevitBridge/`: Revit add-in source. `prebuilt/`: ready-built add-in.
-- `_backup_v1/`: old version.
+- `prebuilt/` (in the release zip): ready-built, closed-source Revit add-in. See the repository README.

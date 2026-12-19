@@ -29,6 +29,7 @@ export async function readSnapshotFile(file) {
 // Revit bookkeeping parameters that change on every save and would flag every element as changed
 const NOISE_PARAMS = new Set(['Edited by']);
 const CAD_CAT_RE = /\.(dwg|dxf|dgn|skp|sat|ifc|rvt)$/i;
+const NON_MODEL_CAT_RE = /^(<.*>|Sheets|Cameras|Curtain Wall Grids|Railing Rail Path Extension Lines|Scope Boxes|Views|Viewports)$/i; // sketches, sheets, helper lines
 const MIN_BOX_MM = 20; // draw very thin elements at least this thick so they can be seen and picked
 
 // 6 faces x 4 vertices; normals per face
@@ -133,7 +134,7 @@ export function snapshotToParsed(raw, origin) {
   let n = 0;
   for (const e of els) {
     if (!Array.isArray(e.bbox) || e.bbox.length !== 6) continue;
-    if (CAD_CAT_RE.test(String(e.cat || ''))) continue; // CAD imports (older snapshots) have huge, meaningless boxes
+    if (CAD_CAT_RE.test(String(e.cat || '')) || NON_MODEL_CAT_RE.test(String(e.cat || ''))) continue; // CAD imports (older snapshots) have huge, meaningless boxes
     const b = e.bbox.map(num);
     // normalise and give thin elements some thickness (drawing only; the stored bbox stays exact)
     const draw = [Math.min(b[0], b[3]), Math.min(b[1], b[4]), Math.min(b[2], b[5]), Math.max(b[0], b[3]), Math.max(b[1], b[4]), Math.max(b[2], b[5])];

@@ -1,64 +1,37 @@
 # Model Compare
 
-**Version 1.0.0** · see [CHANGELOG](docs/CHANGELOG.md)
+Compare two versions of a Revit model in a web viewer, then jump straight to any changed element in Revit: the add-in opens a 3D view with a Section Box around it, so you don't have to hunt for it.
 
-Compare two versions of an IFC model exported from Revit in a web viewer, then jump straight
-to any changed element in Revit: the add-in opens a 3D view with a Section Box around it, so
-you don't have to hunt for it.
+- Compare two IFC files, or two Revit **snapshots** (no IFC export needed, also for cloud models).
+- Dalux-style viewer: section cuts on X / Y / Z, filters, isolate / hide / ghost, measure.
+- Clash page (ARC / CST / MEP), team issues shared through a synced folder, Excel and PDF reports.
+- Everything runs offline on your PC. No model data leaves the machine.
 
-Also included: a one-model View mode (Dalux-style), section tools and filters, a Clash page
-(ARC / CST / MEP), team Issues shared through a synced folder, and Excel / PDF reports.
-Everything runs offline on your PC; no model data leaves the machine.
+> **Open and closed parts.** The web app in this repository (viewer, compare, clash, issues, reports) is open source under the MIT License.
+> The **Revit add-in is closed source**. It is not in this repository. It is free to use and is published as ready-built DLLs on the [Releases](../../releases) page, under the terms in `EULA.txt` inside each release.
 
-## What you need
-- Windows with Autodesk Revit 2020–2027 (for the Jump / Section Box features).
-- Chrome or Edge.
-- To build the add-in: the .NET SDK 8 or later (10 for Revit 2027). This repository does
-  **not** include prebuilt DLLs.
+## Try it without Revit
+1. Install Chrome or Edge on Windows.
+2. Double-click `Start-WebApp.bat` and open http://localhost:48592/app (any static file server also works).
+3. Add the sample files from `examples/Substation/` (ARC, CST, MEP, MEP_rev2) in the Clash page, or two IFC files of your own in Compare.
 
-## Build and install the Revit add-in
-1. Close Revit.
-2. In PowerShell, from the repository folder:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\scripts\Install-ModelCompare.ps1 -Build
-   ```
-   For each installed Revit version it builds `SGValidateRevitBridge` against that Revit's API
-   (net48 for 2020–2024, net8.0 for 2025–2026, net10.0 for 2027), copies it to
-   `%APPDATA%\Autodesk\Revit\Addins\<year>\ModelCompare\` and adds `ModelCompare.addin`.
-   Limit versions with `-RevitVersions 2024,2026`.
-3. Open Revit and choose **Always Load**. The ribbon shows **Add-Ins > Model Compare**.
+Don't open `index.html` straight from disk (file://): the browser can't load IFC files that way. `node scripts/build-single-html.cjs` makes a single file that does open by double-click.
 
-To build one version by hand:
-```powershell
-dotnet build SGValidateRevitBridge\SGValidateRevitBridge.csproj -c Release -p:RevitVersion=2026 -o build\Revit2026
-```
-Without Revit installed, the project falls back to the Nice3point.Revit.Api reference packages.
+## Add Jump / Section Box / Snapshots (needs the add-in)
+1. Download `ModelCompare_<version>.zip` from [Releases](../../releases) and unzip it into a normal folder.
+2. Close Revit, double-click `Install-ModelCompare.bat` (no admin rights, no SDK; Revit 2020 to 2027).
+3. Open Revit, choose **Always Load**. The ribbon shows **Add-Ins > Model Compare**.
 
-If you put the DLLs in `prebuilt\Revit<year>\`, `Install-ModelCompare.bat` installs them
-without needing the SDK.
-
-## Open the web app
-- **Through Revit (recommended):** click **Add-Ins > Model Compare > Model Compare**. The
-  browser opens http://localhost:48591/app, served by the add-in.
-- **Without Revit:** double-click `Start-WebApp.bat` and open http://localhost:48592/app.
-- Don't open `index.html` straight from disk (file://); the browser can't load IFC files that way.
-  A single-file build that does work by double-click can be made with
-  `node scripts/build-single-html.cjs` (needs Node.js).
+The web app talks to the add-in over `http://localhost:48591` (`/health`, `/focus`, `/colorize`, `/section`, `/snapshot(s)`). Nothing is sent to the internet.
 
 ## Documentation
-- [docs/GUIDE.md](docs/GUIDE.md): user guide (English).
-- [docs/HUONG_DAN.md](docs/HUONG_DAN.md): hướng dẫn sử dụng (tiếng Việt).
-- [docs/AGENT_HANDOFF.md](docs/AGENT_HANDOFF.md): notes for an AI coding agent helping with install and tests.
+[docs/GUIDE.md](docs/GUIDE.md) (English) · [docs/HUONG_DAN.md](docs/HUONG_DAN.md) (Tiếng Việt) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
 
-## Repository layout
-| Path | Contents |
-|---|---|
-| `index.html`, `web-ifc-assets/` | Web app (three.js + web-ifc WASM, offline) |
-| `SGValidateRevitBridge/` | Revit add-in source (C#), local bridge on `localhost:48591` |
-| `scripts/` | Install, local web server and single-file build scripts |
-| `Install-ModelCompare.bat`, `Start-WebApp.bat` | Double-click launchers for the scripts |
-| `docs/` | Guides, changelog and third-party licenses |
+## Tests
+`node --test tests/snapshot.test.mjs`, see [tests/README.md](tests/README.md).
+
+## Contributing
+Issues and pull requests are welcome for the web app. Bugs in the add-in can be reported as issues too, but its source is not public.
 
 ## License
-MIT, see [LICENSE](LICENSE). Bundled libraries keep their own licenses, see
-[docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md).
+Web app: MIT, see [LICENSE](LICENSE). Bundled libraries keep their own licenses, see [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md). Revit add-in (release downloads only): see `EULA.txt` in the release.

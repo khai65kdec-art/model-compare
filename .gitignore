@@ -1,19 +1,17 @@
-# Build output
-bin/
-obj/
+# The Revit add-in is closed source and is only published as release downloads
+prebuilt/
 *.dll
 *.pdb
-# Release archives and builds
 *.zip
-release/
-prebuilt/
-# Test models and project data
-Test/
-*.ifc
+# Real project data must never be committed
 *.rvt
 *.rfa
-# OS / editor
+*.mcsnap.json.gz.local
+/local/
 .vs/
 .vscode/
 Thumbs.db
 .DS_Store
+# Real model exports (only the synthetic examples are tracked)
+*.ifc
+!examples/**/*.ifc

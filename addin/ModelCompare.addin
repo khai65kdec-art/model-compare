@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>Model Compare</Name>
+    <Assembly>ModelCompare\SGValidateRevitBridge.dll</Assembly>
+    <AddInId>9A7C2F40-6B3E-4E1A-9D82-51F8C3B7E201</AddInId>
+    <FullClassName>SGValidateRevitBridge.App</FullClassName>
+    <VendorId>ModelCompare</VendorId>
+    <VendorDescription>Model Compare - local IFC-to-Revit bridge (localhost:48591)</VendorDescription>
+  </AddIn>
+</RevitAddIns>

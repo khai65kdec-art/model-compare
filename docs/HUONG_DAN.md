@@ -20,11 +20,11 @@ Snapshot là một file nhỏ (`.mcsnap.json.gz`) do add-in ghi từ model đang
 2. Trên web bấm **Snapshots**, chọn **Old (A)** cho bản cũ và **New (B)** cho bản mới, rồi bấm **Compare**. Cũng có thể kéo thả file snapshot vào ô A / B.
 3. Danh sách, bộ lọc, mặt cắt, issue và báo cáo dùng như với IFC. **Jump to Revit** mở section box quanh đúng phần tử (tìm theo UniqueId).
 
-Lưu ý: 3D trên web là hình khối đơn giản hoá lấy từ Revit (phần tử quá nhiều tam giác thì vẽ bằng hộp). Snapshot gồm cả các model link đã tải. Muốn so với phiên bản cloud cũ, mở nó từ Version history trong Revit (mở dạng detached), bấm Snapshot rồi đóng. Hướng dẫn thử từng bước: `docs/KIEM_THU_SNAPSHOT.md`.
+Lưu ý: 3D trên web là hình khối đơn giản hoá lấy từ Revit (phần tử quá nhiều tam giác thì vẽ bằng hộp). Snapshot gồm cả các model link đã tải. Muốn so với phiên bản cloud cũ, mở nó từ Version history trong Revit (mở dạng detached), bấm Snapshot rồi đóng.
 
 ## Kiểm tra va chạm (trang Clash)
 1. Bấm **Clash** ở góc trên bên trái app.
-2. Bên trái có 3 ô ARC, CST, MEP: bấm **+ Add IFC** trong đúng ô (hoặc kéo thả file vào ô đó). Các file phải xuất cùng Coordinate Base. File mẫu để thử: `Test/Substation/`.
+2. Bên trái có 3 ô ARC, CST, MEP: bấm **+ Add IFC** trong đúng ô (hoặc kéo thả file vào ô đó). Các file phải xuất cùng Coordinate Base. File mẫu để thử: `examples/Substation/`.
 3. Bấm **Run clash tests**. Bộ test có sẵn: MEP×CST 10 mm, MEP×ARC 25 mm (bỏ trần), ARC×CST 50 mm (mặc định tắt).
 4. Bấm một nhóm để xem 3D (đỏ = Item 1, xanh = Item 2), **Jump to Revit** chọn cả hai cấu kiện.
    Section Box trên trang Clash kéo được: nút cam để đẩy/kéo từng mặt, ✥ để di chuyển, ⟲ hoặc **Reset box** để về khung ban đầu. Jump to Revit dùng đúng box đang thấy.
