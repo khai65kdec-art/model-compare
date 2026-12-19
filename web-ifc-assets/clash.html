@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Model Compare - Clash</title>
+  <script type="importmap">
+    { "imports": { "three": "./three/three.module.js", "three/addons/": "./three/addons/" } }
+  </script>
+  <style>
+    :root {
+      --bg: #eef2f6; --panel: #fff; --line: #dfe5ec; --text: #142033; --muted: #66758a;
+      --accent: #2563eb; --accent-soft: #e8f0ff;
+      --added: #10b981; --deleted: #ef4444; --mod_geom: #f59e0b; --mod_param: #8b5cf6; --unchanged: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; font: 13px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--text); background: var(--bg); }
+    button, select, input, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    .mono { font-family: Consolas, "Cascadia Mono", monospace; }
+    #app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+
+    /* header */
+    header { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 8px; padding-right: 10px; border-right: 1px solid var(--line); }
+    .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center; font-size: 12px; }
+    .brand b { display: block; font-size: 13px; }
+    .brand small { color: var(--muted); font-size: 11px; }
+    .file-slot { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px dashed #b9c4d2; border-radius: 8px; background: #f7f9fb; cursor: pointer; max-width: 230px; min-width: 170px; }
+    .file-slot:hover, .file-slot.drag { border-color: var(--accent); background: var(--accent-soft); }
+    .file-slot .tagAB { font-weight: 700; font-size: 11px; border-radius: 4px; padding: 1px 6px; background: #e2e8f0; }
+    .file-slot.b .tagAB { background: #dbeafe; color: #1d4ed8; }
+    .file-slot .fname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .file-slot .fmeta { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .file-slot > div { min-width: 0; }
+    .btn { border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 5px 10px; font-weight: 600; white-space: nowrap; }
+    .btn:hover { background: #f3f6fa; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.primary:hover { background: #1d4ed8; }
+    .btn.revit { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    .btn.revit:hover { background: #4338ca; }
+    .btn.green { background: #059669; border-color: #059669; color: #fff; }
+    .btn:disabled { opacity: .5; cursor: default; }
+    .btn.small { padding: 2px 7px; font-size: 12px; }
+    .spacer { flex: 1; }
+    .field { display: flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 7px; padding: 3px 7px; background: #f7f9fb; }
+    .field select { border: 0; background: transparent; font-weight: 600; }
+    .pill { display: inline-flex; align-items: center; gap: 5px; border-radius: 99px; padding: 3px 9px; font-size: 11px; font-weight: 600; background: #eef2f6; border: 1px solid var(--line); white-space: nowrap; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; display: inline-block; }
+    .dot.ok { background: #10b981; } .dot.bad { background: #ef4444; } .dot.warn { background: #f59e0b; }
+
+    /* layout */
+    .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+    .seg a { padding: 6px 12px; font-size: 12px; font-weight: 600; color: var(--muted); text-decoration: none; }
+    .seg a.on { background: #1e293b; color: #fff; }
+    main { display: grid; grid-template-columns: 380px 1fr 380px; min-height: 0; }
+    aside { background: var(--panel); min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    #left { border-right: 1px solid var(--line); }
+    #right { border-left: 1px solid var(--line); overflow: auto; }
+    .section { padding: 8px 10px; border-bottom: 1px solid var(--line); }
+    .section h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+    .section h4 .btn { margin-left: auto; text-transform: none; letter-spacing: 0; }
+    .slot { border: 1px dashed #b9c4d2; border-radius: 8px; padding: 5px 8px; margin-bottom: 6px; }
+    .slot.drag { border-color: var(--accent); background: var(--accent-soft); }
+    .slot .hd { display: flex; align-items: center; gap: 6px; }
+    .slot .hd b { font-size: 12px; padding: 1px 7px; border-radius: 5px; color: #fff; }
+    .slot .hd span { color: var(--muted); font-size: 11px; }
+    .slot .hd .btn { margin-left: auto; }
+    .slot .none { color: var(--muted); font-size: 11px; padding: 2px 0; }
+    #models .m { display: grid; grid-template-columns: 1fr 22px; gap: 6px; align-items: center; padding: 3px 0; }
+    #models .m .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+    #models .m small { display: block; color: var(--muted); font-weight: 400; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #models .m select { padding: 2px; border: 1px solid var(--line); border-radius: 5px; }
+    #models .m button { border: 0; background: transparent; color: var(--muted); }
+    #drop { border: 1px dashed #b9c4d2; border-radius: 8px; padding: 8px; text-align: center; color: var(--muted); cursor: pointer; font-size: 12px; }
+    #drop:hover, #drop.drag { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+    #tests table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    #tests td { padding: 2px 3px; }
+    #tests input[type=number] { width: 52px; padding: 1px 3px; border: 1px solid var(--line); border-radius: 4px; }
+    #tests select, #tests input[type=text] { padding: 1px 3px; border: 1px solid var(--line); border-radius: 4px; max-width: 100%; }
+    #tests .ign { width: 100%; font-size: 11px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 4px; }
+    .chip { border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; font-size: 11px; font-weight: 600; background: #fff; cursor: pointer; user-select: none; }
+    .chip.off { opacity: .4; }
+    .chip b { font-weight: 700; margin-left: 3px; }
+    #list { flex: 1; overflow: auto; min-height: 0; }
+    .g { padding: 6px 10px; border-bottom: 1px solid #eef1f5; cursor: pointer; display: grid; grid-template-columns: 6px 1fr auto; gap: 8px; }
+    .g:hover { background: #f6f8fb; }
+    .g.sel { background: var(--accent-soft); }
+    .g .bar { border-radius: 3px; }
+    .g .t { min-width: 0; }
+    .g .n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .g .s { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge { font-size: 10px; font-weight: 700; border-radius: 4px; padding: 1px 5px; color: #fff; align-self: center; white-space: nowrap; }
+    .st-New { background: #ef4444; } .st-Active { background: #f59e0b; } .st-Approved { background: #10b981; } .st-Resolved { background: #64748b; }
+    .k-Hard { background: #dc2626; } .k-Penetration { background: #2563eb; } .k-Clearance { background: #9333ea; }
+    #viewer { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+    #viewport { position: absolute; inset: 0; }
+    .boxHandle { position: absolute; z-index: 6; transform: translate(-50%, -50%); width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: #f97316; display: none; place-items: center; padding: 0; cursor: grab; box-shadow: 0 1px 5px rgba(0,0,0,.35); }
+    .boxHandle:hover { background: #ea580c; transform: translate(-50%, -50%) scale(1.15); }
+    .boxHandle svg { display: block; }
+    .boxTool { position: absolute; z-index: 6; transform: translate(-50%, -50%); width: 26px; height: 26px; border-radius: 50%; border: 1px solid #94a3b8; background: #fff; color: #334155; display: none; place-items: center; padding: 0; font-size: 15px; line-height: 1; cursor: grab; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+    .hud { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; z-index: 3; }
+    .hud > * { pointer-events: auto; }
+    .hud .box { background: rgba(255,255,255,.95); border: 1px solid var(--line); border-radius: 8px; padding: 3px; display: flex; gap: 3px; align-items: center; font-size: 12px; }
+    .hud .box .btn { border: 0; }
+    .hud label { display: inline-flex; gap: 4px; align-items: center; padding: 0 6px; white-space: nowrap; }
+    #legend { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; display: flex; gap: 12px; align-items: center; padding: 0 10px; background: rgba(255,255,255,.95); border-top: 1px solid var(--line); font-size: 11px; z-index: 3; }
+    #legend .help { margin-left: auto; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card { margin: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+    .card h4 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+    .kv { display: grid; grid-template-columns: 100px 1fr; gap: 3px 8px; font-size: 12px; }
+    .kv > div:nth-child(odd) { color: var(--muted); }
+    .kv > div { word-break: break-word; }
+    .pair { display: grid; grid-template-columns: 1fr; gap: 6px; }
+    #tests summary { cursor: pointer; list-style: revert; }
+    .el { border-radius: 8px; padding: 6px 8px; font-size: 12px; }
+    .el.a { background: #fef2f2; border: 1px solid #fecaca; }
+    .el.b { background: #f0fdf4; border: 1px solid #bbf7d0; }
+    .el b { display: block; word-break: break-word; }
+    .el small { color: var(--muted); display: block; }
+    .cl { display: grid; grid-template-columns: 50px 1fr auto; gap: 6px; padding: 4px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+    .cl:hover { background: #f6f8fb; }
+    .cl.sel { background: var(--accent-soft); }
+    .cl .s { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    textarea { width: 100%; min-height: 54px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; resize: vertical; }
+    .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .row select { padding: 3px 5px; border: 1px solid var(--line); border-radius: 6px; }
+    .empty { padding: 30px 16px; color: var(--muted); text-align: center; }
+    #busy { position: fixed; inset: 0; background: rgba(15,23,42,.35); display: none; place-items: center; z-index: 50; }
+    #busy .bx { background: #fff; border-radius: 12px; padding: 18px 22px; min-width: 360px; box-shadow: 0 10px 40px rgba(0,0,0,.2); }
+    #busy .bar2 { height: 6px; background: #e2e8f0; border-radius: 3px; margin-top: 10px; overflow: hidden; }
+    #busy .bar2 > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+    #busyT { font-weight: 700; } #busyA { color: var(--muted); font-size: 12px; margin-top: 4px; }
+    #toast { position: fixed; right: 16px; bottom: 16px; max-width: 460px; padding: 10px 14px; border-radius: 10px; color: #fff; background: #1e293b; display: none; z-index: 60; white-space: pre-line; box-shadow: 0 6px 24px rgba(0,0,0,.2); }
+    #toast.success { background: #047857; } #toast.warn { background: #b45309; } #toast.error { background: #b91c1c; }
+    #notice { display: none; background: #fef3c7; padding: 8px 12px; border-bottom: 1px solid #fcd34d; }
+  </style>
+</head>
+<body>
+<div id="notice"></div>
+<div id="app">
+  <header>
+    <div class="brand">
+      <div class="logo">MC</div>
+      <div><b>Model Compare</b><small>Clash check between disciplines · jump to Revit</small></div>
+    </div>
+    <div class="seg"><a href="/app">Compare / View</a><a class="on" href="#">Clash</a></div>
+    <button class="btn primary" id="btnRun" title="Run the ticked clash tests">Run clash tests</button>
+    <div class="spacer"></div>
+    <button class="btn" id="btnIssues" title="All team issues in a table, with filters">☰ Issues <span id="issueCount"></span></button>
+    <button class="btn green" id="btnExcel" title="Excel report of the clashes shown in the list">Export Excel</button>
+    <button class="btn green" id="btnPdf" title="PDF report: one block per clash group with a 3D picture">PDF report</button>
+    <button class="btn revit" id="btnJump" title="Section Box around the selected clash in Revit and select both elements (key J)">Jump to Revit ➜</button>
+    <span class="pill" title="Revit connection"><span class="dot" id="bridgeDot"></span><span id="bridgeText">Revit: checking...</span></span>
+  </header>
+  <main>
+    <aside id="left">
+      <div class="section">
+        <h4>Models by discipline</h4>
+        <div id="models"></div>
+        <input type="file" id="files" accept=".ifc" multiple hidden />
+      </div>
+      <details class="section" id="tests" open>
+        <summary><h4 style="display:inline">Clash tests</h4></summary>
+        <table id="testTable"></table>
+      </details>
+      <div class="section">
+        <div class="filters" id="fStatus"></div>
+        <div class="filters" id="fKind" style="margin-top:4px"></div>
+        <div class="row" style="margin-top:6px">
+          <select id="fTest"><option value="">All tests</option></select>
+          <select id="fStorey"><option value="">All storeys</option></select>
+          <input type="search" id="search" placeholder="Search name, ID..." style="flex:1;min-width:80px;padding:3px 6px;border:1px solid var(--line);border-radius:6px" />
+        </div>
+      </div>
+      <div id="list"><div class="empty">Add the IFC files of each discipline (ARC, MEP, CST), check the discipline of each file, then click <b>Run clash tests</b>.</div></div>
+    </aside>
+    <section id="viewer">
+      <div id="viewport"></div>
+      <div class="hud">
+        <div class="box">
+          <button class="btn" id="btnFit">Fit all</button>
+          <button class="btn" id="btnFitClash" title="Zoom to the clash (F)">Fit clash</button>
+          <label><input type="checkbox" id="optBox" checked /> Section box</label>
+          <button class="btn" id="btnBoxReset" title="Put the Section Box back to the original clash box" disabled>Reset box</button>
+          <label><input type="checkbox" id="optDim" checked /> Dim others</label>
+          <label><input type="checkbox" id="optOnly" /> Clash only</label>
+        </div>
+      </div>
+      <div id="legend">
+        <span><span class="dot" style="background:#ef4444"></span>Item 1</span>
+        <span><span class="dot" style="background:#22c55e"></span>Item 2</span>
+        <span class="help">Click a group · N / P: next / previous · J: Jump to Revit · F: fit clash · Left drag orbit · Right drag pan · Wheel zoom</span>
+      </div>
+    </section>
+    <aside id="right"><div class="empty">Select a clash group in the list.</div></aside>
+  </main>
+</div>
+<div id="busy"><div class="bx"><div id="busyT">Working...</div><div id="busyA"></div><div class="bar2"><div id="busyP"></div></div></div></div>
+<div id="toast"></div>
+<script>
+  if (location.protocol === 'file:') {
+    var n = document.getElementById('notice');
+    n.style.display = 'block';
+    n.innerHTML = 'This page was opened directly from disk and cannot run. Open it from Revit (Add-Ins > Model Compare) or run <b>Start-WebApp.bat</b>.';
+  }
+</script>
+<script type="module" src="./clash-app.js"></script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+# Model Compare – IFC (v2.1)
+
+## Install (once, and after every add-in update)
+1. Close Revit.
+2. Double-click **Install-ModelCompare.bat**. It copies the ready-built add-in (`prebuilt` folder) for every installed Revit from 2020 to 2027 (including 2026.5). No admin rights and no .NET SDK needed. In Revit 2020-2022 a linked element cannot be selected, so the Jump draws a temporary red box around it instead (removed by the next Jump or Clear Colors).
+3. Open Revit and choose **Always Load** if asked.
+
+## Daily use
+1. Export IFC from Revit for the old and the new version with **the same export settings** (same Coordinate Base). Ticking *Store the IFC GUID in an element parameter after export* is recommended.
+2. In Revit: **Add-Ins > Model Compare > Model Compare** (opens http://localhost:48591/app).
+   Without Revit, run **Start-WebApp.bat** (http://localhost:48592/app): compare works, Jump does not.
+3. Choose file A (old) and B (new), click **Compare**. A ~350 MB file takes about 30–60 s.
+4. Select an element in the list or in 3D and click **Jump to Revit** (key J). Revit opens view `Model_Compare_SectionBox`, sets the same Section Box as the web (the box shown on the web if it is on, otherwise the element plus the padding) and selects the element. Needs add-in 2.3.1 or newer.
+   The first Jump in a session indexes the model (a few seconds). Linked models are only indexed if an element is not found in the host model.
+
+## View mode (one model, no compare)
+- Click **View** at the top left (next to **Compare**), then **Open IFC** (or drag & drop an .ifc file). The model is shown in its own colours.
+- Left, **Model** tab: all elements grouped by storey, with search and storey / class filters. The **Filters** tab works as in Compare mode.
+- Click an element in 3D or in the list: the right panel shows its ElementId, GlobalId, type, storey, size and all property sets.
+- **Jump to Revit** (or key J) opens it in Revit. Tick **Auto jump** (bottom left) and every click jumps to Revit straight away.
+- Cut, Section Box, storey plan cut, Hide / Isolate, Measure and saved views all work. Click **Compare** to go back.
+
+## Clash check between disciplines (Clash page)
+- Click **Clash** at the top left of the app (or open `/web-ifc/clash.html`).
+- The left panel has one box per discipline: **ARC**, **CST** (structure / civil), **MEP**. Click **+ Add IFC** in the right box (or drop the file on that box). A box can hold several files (e.g. MEP split into electrical and plumbing). All files must be exported with the same Coordinate Base.
+- Sample project to try: `Test/Substation/` (ARC, CST, MEP and MEP_rev2 with 4 clashes fixed).
+- **Clash tests**: ready-made tests, edit them freely (kept in the browser):
+  - MEP × CST, Hard, tolerance 10 mm.
+  - MEP × ARC, Hard, 25 mm, ceilings (IFCCOVERING) ignored.
+  - ARC × CST, Hard, 50 mm (off by default: walls against slabs give a lot of noise).
+  - Clearance tests find items closer than X mm (e.g. duct to beam).
+  - Tolerance = overlaps smaller than this are ignored. Elements that only touch never count. IfcSpace and IfcOpeningElement are always ignored.
+- **Run clash tests**. Pipes, ducts and cable trays through walls or slabs are typed **Penetration** (they may need a sleeve or opening, not a redesign).
+- The list is grouped: one group = one element of the first discipline and everything it hits, sorted by storey and grid. Filter by status, type, test, storey or text.
+- Click a group: the 3D view cuts a Section Box around it, Item 1 red, Item 2 green (see-through). **Jump to Revit** (key J) selects both elements in Revit and uses the same Section Box. Drag the orange handles to push or pull a side, ✥ to move the box, and ⟲ or **Reset box** to go back to the original clash box.
+- Status New / Active / Approved / Resolved, an assignee (discipline) and a comment are kept between runs (in this browser). Run again after the models are updated: a clash found again becomes Active, a clash that is gone becomes **Resolved** automatically.
+- **Export Excel** and **PDF report** (one block per group with a 3D picture) use the clashes shown in the list.
+- Keys: N / P next / previous group, F fit clash, J jump.
+
+## Team issues (shared through OneDrive / SharePoint, Dalux-style)
+- Make one folder for the project's issues in SharePoint or OneDrive, for example `ModelCompare_Comments/<Project>`, share it with the team (Edit rights), and let each person **Sync** it.
+- Open the **Issues** tab (left) and click **Choose shared folder**, then pick that synced folder. Chrome / Edge remember it; after a browser restart click **Allow access** once.
+- **+ New issue** (Issues tab, the element's Details panel, or a clash group): title, description, Responsible, Deadline, Notify, and a screenshot of the current view. The camera and cut are saved too.
+- Each issue has a number (#1, #2...), status **Active / Resolved / Closed**, an **Activity** log (who created it, status / responsible / deadline changes, who was notified, comments) and a comment box. **3D** tab or **Show in 3D** goes back to the saved view; **Jump to Revit** works from there. **✉ E-mail** opens Outlook with a summary (the tool cannot send e-mail itself).
+- **☰ Table**: all issues with No., Title, Created, Deadline, Status, Responsible, Created by, Location. Click a column to sort. Filters: status, responsible, created by, deadline (overdue / next 7 days / none), search, **Mine**.
+- Issues are tied to the IFC GlobalId (clash issues to the clash group), so they stay on the element in the next IFC export and the next clash run. Elements with issues show 💬 in the list and in 3D.
+- Each issue version or comment is its own small file in `<folder>/comments/`; nobody edits another person's file, so OneDrive never makes conflict copies. Changes from others appear after OneDrive syncs (seconds to minutes); the page reads the folder every 30 s, or click ⟳.
+- Without a folder, issues stay in this browser and are copied into the folder when you choose one. **Export / Import** moves them by a .json file. Excel reports have an **Issues** sheet; PDF reports list issues per element / clash.
+- The folder is remembered per address: the single file `ModelCompare.html`, http://localhost:48591 and :48592 each ask for it once.
+
+## Cutting the model (Dalux-style)
+- **Click an element**: a green dot marks the point and a small menu opens with **Hide ▾**, **Isolate ▾** and **Cut ▾**.
+  - Hide / Isolate: this element (or the selection), same type, same category or same storey.
+  - Cut: **Add cut** (parallel to the clicked face), **Box cut** (Section Box around the element), **Ignore category** or **Ignore file** (those elements are never cut).
+- **✂ Cut** on the toolbar: click any face to cut there. No limit on the number of cuts.
+- The cut edges are outlined in yellow. A round **✂ button** sits on each cut: drag it to move the cut, click it for Flip side, Rotate, Select elements inside, Send cut to Revit, Turn off and Delete.
+- **Ctrl + mouse wheel** moves the active cut (add Shift for small steps).
+- **Remove cut** (bottom right) removes every cut, the Section Box and the ignore list.
+- **☰ Cuts** opens the list of cuts (type an exact position in mm, turn cuts on/off), the Section Box sliders, the ignore list, **Select inside** and **Send cut to Revit**. Revit boxes only rotate about the vertical axis, so tilted cuts are sent as the box that bounds them.
+- **Views ▾ / 💾 / 🗑**: save and reopen camera + cuts + Section Box + filters (stored in this browser).
+
+## Section Box handles
+- Every side of the Section Box has an orange round handle: drag it to push or pull that side. ✥ at the corner moves the whole box, ↻ turns it (snaps to 0° / 90°).
+- Choosing a storey in the **All storeys** list makes a plan cut just under the next floor, like Dalux: everything above is cut away, the storey and everything below stay visible. Choose **All storeys** again to see everything.
+
+## Change locations and PDF report (Locations tab)
+- Changed elements that are close together (same storey, within 1 / 3 / 5 / 10 m) are grouped into locations L01, L02, ...
+- Click a location (or ◀ ▶) to put a Section Box around it and select its elements. **Jump to Revit** does the same in Revit.
+- **PDF report**: a summary page plus one page per location with a 3D picture, a plan picture and the list of changed elements. The file goes to your Downloads folder.
+
+## Filters (left panel, Filters tab)
+- **Rule filters**: `parameter  operator  value` rules (=, ≠, contains, >, <, empty, ...), combined with AND / OR. Each filter can **Show only**, **Hide**, **Make transparent** or **Colour** the matching elements. Parameter names and values are suggested from the IFC files. Filters are saved in the browser and run top to bottom.
+- **Show / hide by value**: tick boxes for Storey, IFC class, Type and Material (numbers: all elements · changed).
+- **Right-click** an element in 3D or in the list: Hide, Show only, Hide/Show only the same type, Hide the same class, Select all of the type, Section Box around it, Jump. **Show all** resets everything.
+- Filters apply to the 3D view, the list, Select inside, box select and the Excel export.
+
+## Keys and tips
+- ↓/↑ or N/P: next/previous element. Tick **Auto jump** to make Revit follow.
+- Ctrl+Click: multi-select. Shift+Click in the list: select a range. **Shift+drag** in 3D: box select (add Ctrl to add to the selection).
+- F: zoom to selection. Esc: clear selection.
+- **Colorize Revit** colours changed elements in the SG view (green added, orange geometry, purple parameters). **Clear colours** removes them.
+- **Export Excel**: summary, list of changes (GUID, ElementId, offsets) and parameter details A/B.
+- **⚙ Settings**: parameters ignored when comparing (one regex per line), Section Box padding, colour on every Jump.
+
+## How elements are found in Revit
+1. By IFC GUID (IfcGUID parameter or the GUID Revit computes on export), in the open model and then in loaded links.
+2. By ElementId (IFC Tag), only when the position agrees.
+3. Otherwise (for example a deleted element) the Section Box is placed from the IFC coordinates. The coordinates are calibrated automatically from ~40 unchanged elements, so Shared, Survey and Internal exports all work.
+
+Each Jump result is shown in the Details panel. Add-in log: `%TEMP%\ModelCompareBridge.log`.
+
+## Folder layout
+- `index.html`, `web-ifc-assets/`: web app (works offline).
+- `ModelCompare.html` (in the release folder): the same web app in one file. Double-click to open in Chrome or Edge; it can be sent to anyone. Jump to Revit works when the add-in is installed and Revit is open.
+- `SGValidateRevitBridge/`: Revit add-in source. `prebuilt/`: ready-built add-in.
+- `_backup_v1/`: old version.

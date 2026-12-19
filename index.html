@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Model Compare - IFC</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./web-ifc/three/three.module.js",
+        "three/addons/": "./web-ifc/three/addons/"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --bg: #eef2f6; --panel: #fff; --line: #dfe5ec; --text: #142033; --muted: #66758a;
+      --accent: #2563eb; --accent-soft: #e8f0ff;
+      --added: #10b981; --deleted: #ef4444; --mod_geom: #f59e0b; --mod_param: #8b5cf6; --unchanged: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; font: 13px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--text); background: var(--bg); }
+    button, select, input, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    .mono { font-family: Consolas, "Cascadia Mono", monospace; }
+    #app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+
+    /* header */
+    header { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 8px; padding-right: 10px; border-right: 1px solid var(--line); }
+    .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center; font-size: 12px; }
+    .brand b { display: block; font-size: 13px; }
+    .brand small { color: var(--muted); font-size: 11px; }
+    .file-slot { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px dashed #b9c4d2; border-radius: 8px; background: #f7f9fb; cursor: pointer; max-width: 230px; min-width: 170px; }
+    .file-slot:hover, .file-slot.drag { border-color: var(--accent); background: var(--accent-soft); }
+    .file-slot .tagAB { font-weight: 700; font-size: 11px; border-radius: 4px; padding: 1px 6px; background: #e2e8f0; }
+    .file-slot.b .tagAB { background: #dbeafe; color: #1d4ed8; }
+    .file-slot .fname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .file-slot .fmeta { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .file-slot > div { min-width: 0; }
+    .btn { border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 5px 10px; font-weight: 600; white-space: nowrap; }
+    .btn:hover { background: #f3f6fa; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.primary:hover { background: #1d4ed8; }
+    .btn.revit { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    .btn.revit:hover { background: #4338ca; }
+    .btn.green { background: #059669; border-color: #059669; color: #fff; }
+    .btn:disabled { opacity: .5; cursor: default; }
+    .btn.small { padding: 2px 7px; font-size: 12px; }
+    .spacer { flex: 1; }
+    .field { display: flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 7px; padding: 3px 7px; background: #f7f9fb; }
+    .field select { border: 0; background: transparent; font-weight: 600; }
+    .pill { display: inline-flex; align-items: center; gap: 5px; border-radius: 99px; padding: 3px 9px; font-size: 11px; font-weight: 600; background: #eef2f6; border: 1px solid var(--line); white-space: nowrap; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; display: inline-block; }
+    .dot.ok { background: #10b981; } .dot.bad { background: #ef4444; } .dot.warn { background: #f59e0b; }
+
+    /* layout */
+    main { display: grid; grid-template-columns: 340px 1fr 360px; min-height: 0; }
+    main.no-left { grid-template-columns: 0 1fr 360px; }
+    main.no-right { grid-template-columns: 340px 1fr 0; }
+    main.no-left.no-right { grid-template-columns: 0 1fr 0; }
+    aside { background: var(--panel); min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    #left { border-right: 1px solid var(--line); }
+    #right { border-left: 1px solid var(--line); }
+    .section { padding: 8px 10px; border-bottom: 1px solid var(--line); }
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+    .stat { display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; background: #fff; font-weight: 600; font-size: 12px; }
+    .stat .dot { margin-right: 5px; }
+    .stat.off { opacity: .4; }
+    .stat b { font-variant-numeric: tabular-nums; }
+    .row-flex { display: flex; gap: 6px; align-items: center; }
+    input[type=search], input[type=number], select.full, textarea { width: 100%; border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; background: #f7f9fb; }
+    textarea { min-height: 90px; font-family: Consolas, monospace; font-size: 12px; }
+    #list { flex: 1; overflow-y: auto; position: relative; }
+    #listInner { position: relative; }
+    .li { position: absolute; left: 0; right: 0; height: 44px; padding: 4px 10px 4px 12px; border-bottom: 1px solid #eef1f5; cursor: pointer; display: flex; gap: 8px; align-items: center; }
+    .li:hover { background: #f6f8fb; }
+    .li.sel { background: #e8f0ff; }
+    .li.primary { box-shadow: inset 3px 0 0 var(--accent); }
+    .li .bar { width: 4px; align-self: stretch; border-radius: 2px; }
+    .li .t { min-width: 0; flex: 1; }
+    .li .n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .li .s { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .li .badge { font-size: 10px; font-weight: 700; border-radius: 4px; padding: 1px 5px; color: #fff; }
+    .li.group { background: #f1f4f8; font-weight: 700; color: #334155; cursor: default; height: 44px; }
+    .nav { display: flex; gap: 5px; align-items: center; padding: 6px 10px; border-top: 1px solid var(--line); background: #fafbfc; }
+    .empty { padding: 30px 16px; color: var(--muted); text-align: center; }
+
+    /* viewport */
+    #center { position: relative; min-width: 0; min-height: 0; background: linear-gradient(#e9eef4, #d9e1ea); }
+    #viewport { position: absolute; inset: 0; }
+    #viewport canvas { display: block; width: 100%; height: 100%; outline: none; }
+    .hud { position: absolute; display: flex; gap: 4px; align-items: center; background: rgba(255,255,255,.95); border: 1px solid var(--line); border-radius: 10px; padding: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.08); z-index: 5; flex-wrap: wrap; }
+    .hud .btn { border-color: transparent; padding: 3px 8px; }
+    .hud .btn.on { background: var(--accent-soft); color: #1d4ed8; }
+    .hud label { display: inline-flex; gap: 4px; align-items: center; padding: 0 4px; white-space: nowrap; }
+    .hud input[type=range] { width: 90px; }
+    #hudTop { top: 8px; left: 8px; right: 8px; justify-content: space-between; background: transparent; border: 0; box-shadow: none; padding: 0; }
+    #hudTop > div { display: flex; gap: 4px; align-items: center; background: rgba(255,255,255,.95); border: 1px solid var(--line); border-radius: 10px; padding: 4px; flex-wrap: wrap; }
+    #legend { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; display: flex; gap: 12px; align-items: center; padding: 0 10px; background: rgba(255,255,255,.95); border-top: 1px solid var(--line); font-size: 11px; z-index: 5; }
+    #legend span { display: inline-flex; gap: 4px; align-items: center; }
+    #legend .help { margin-left: auto; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    #legend > span { white-space: nowrap; }
+    @media (max-width: 1750px) { .brand small, .brand b { display: none; } .brand { padding-right: 4px; } .file-slot { min-width: 140px; max-width: 190px; } }
+    @media (max-width: 1500px) { #legend .help { display: none; } header .btn { padding: 5px 8px; } }
+    #measureInfo { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 6px 14px; border-radius: 99px; z-index: 6; display: none; }
+
+    /* inspector */
+    #inspector { flex: 1; overflow-y: auto; padding: 10px; }
+    .card { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; margin-bottom: 9px; background: #fff; }
+    .card h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+    .kv { display: grid; grid-template-columns: 105px 1fr; gap: 3px 8px; font-size: 12px; }
+    .kv div:nth-child(odd) { color: var(--muted); }
+    .kv div { word-break: break-all; }
+    table.params { width: 100%; border-collapse: collapse; font-size: 11.5px; table-layout: fixed; }
+    table.params td, table.params th { border-bottom: 1px solid #eef1f5; padding: 3px 4px; vertical-align: top; word-break: break-word; text-align: left; }
+    table.params th { color: var(--muted); font-weight: 600; }
+    table.params tr.chg td { background: #fff7e6; }
+    table.params td.k { width: 38%; color: #334155; }
+    .statusTag { display: inline-block; color: #fff; font-weight: 700; font-size: 11px; border-radius: 5px; padding: 2px 7px; }
+    .jumpResult { font-size: 12px; border-radius: 7px; padding: 6px 8px; margin-top: 6px; }
+    .jumpResult.ok { background: #ecfdf5; border: 1px solid #a7f3d0; }
+    .jumpResult.bad { background: #fef2f2; border: 1px solid #fecaca; }
+    .jumpResult.info { background: #eff6ff; border: 1px solid #bfdbfe; }
+    .tabs { display: flex; border-bottom: 1px solid var(--line); }
+    .tabs button { flex: 1; border: 0; background: #f7f9fb; padding: 7px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; }
+    .tabs button.on { background: #fff; color: var(--accent); border-bottom-color: var(--accent); }
+
+    /* overlays */
+    #busy { position: fixed; inset: 0; background: rgba(15,23,42,.45); display: none; place-items: center; z-index: 50; }
+    #busy .box { background: #fff; border-radius: 12px; padding: 18px 22px; min-width: 420px; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+    #busy .msgA, #busy .msgB { font-size: 12px; color: var(--muted); margin-top: 6px; }
+    .spinner { width: 18px; height: 18px; border: 3px solid #cbd5e1; border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; display: inline-block; vertical-align: middle; margin-right: 8px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #toast { position: fixed; right: 14px; bottom: 14px; max-width: 460px; background: #0f172a; color: #fff; padding: 10px 14px; border-radius: 10px; z-index: 60; display: none; box-shadow: 0 6px 20px rgba(0,0,0,.25); white-space: pre-line; }
+    #toast.warn { background: #92400e; } #toast.error { background: #991b1b; } #toast.success { background: #065f46; }
+    #notice { display: none; background: #fff7ed; border-bottom: 1px solid #fed7aa; color: #9a3412; padding: 8px 12px; }
+    dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; width: 560px; max-width: 95vw; }
+    dialog .dh { padding: 10px 14px; border-bottom: 1px solid var(--line); font-weight: 700; }
+    dialog .db { padding: 12px 14px; display: grid; gap: 10px; }
+    dialog .df { padding: 10px 14px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 6px; }
+    dialog small { color: var(--muted); }
+
+    /* section tool */
+    #hudSection { left: 8px; bottom: 34px; flex-direction: column; align-items: stretch; width: 380px; padding: 8px; gap: 6px; display: none; max-height: calc(100% - 90px); overflow-y: auto; }
+    #hudSection.open { display: flex; }
+    #hudSection .axis { display: grid; grid-template-columns: 14px 1fr 1fr; gap: 4px; align-items: center; font-size: 11px; }
+    #hudSection .axis input { width: 100%; }
+    #hudSection .btn.small.on { background: var(--accent-soft); color: #1d4ed8; border-color: #bfdbfe; }
+    #hudSection .btn.revit { color: #fff; }
+    .secBox { border-top: 1px solid var(--line); padding-top: 6px; display: grid; gap: 3px; }
+    #secList { display: grid; gap: 3px; max-height: 190px; overflow-y: auto; }
+    .secRow { display: grid; grid-template-columns: 18px minmax(0,1fr) 14px 92px auto auto; gap: 4px; align-items: center; border: 1px solid var(--line); border-radius: 7px; padding: 2px 4px; font-size: 12px; }
+    .secRow.on { border-color: var(--accent); background: var(--accent-soft); }
+    .secRow .secName { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+    .secRow input[type=number] { padding: 2px 4px; font-size: 12px; }
+    #viewSel { border: 1px solid var(--line); border-radius: 7px; padding: 3px 4px; max-width: 150px; background: #fff; }
+    #rubber { position: absolute; display: none; border: 1px solid #2563eb; background: rgba(37,99,235,.08); pointer-events: none; }
+    /* left tabs + filters */
+    #tabChanges { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+    #filtersPanel { flex: 1; overflow-y: auto; }
+    .fxSet { border: 1px solid var(--line); border-radius: 8px; padding: 6px; margin-top: 6px; display: grid; gap: 4px; background: #fbfcfe; }
+    .fxSet.off { opacity: .55; }
+    .fxSet select, .fxSet input:not([type=checkbox]) { border: 1px solid var(--line); border-radius: 6px; padding: 3px 5px; background: #fff; min-width: 0; font-size: 12px; }
+    .fxName { flex: 1; font-weight: 600; }
+    .fxCount { font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .fxRule { display: grid; grid-template-columns: minmax(0,1fr) 86px minmax(0,1fr) auto; gap: 3px; }
+    .fxSet .row-flex > * { min-width: 0; }
+    .fxSet { grid-template-columns: minmax(0,1fr); }
+    .fxRule > input, .fxRule > select { width: 100%; }
+    .fxSet .row-flex > input:not([type=checkbox]):not([type=color]) { width: 100%; }
+    .fxSet .row-flex > select { flex: 1; }
+    .fxSet input[type=color] { width: 34px; padding: 0 2px; flex: none; }
+    .fxNote { margin-top: 6px; font-size: 12px; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 7px; padding: 4px 8px; display: flex; justify-content: space-between; align-items: center; }
+    .fxGroup { margin-top: 6px; border: 1px solid var(--line); border-radius: 8px; }
+    .fxGroupHead { display: flex; gap: 5px; align-items: center; padding: 5px 8px; background: #f7f9fb; cursor: pointer; font-weight: 600; border-radius: 8px; }
+    .fxGroupHead small { color: var(--muted); font-weight: 400; }
+    .fxVals { max-height: 260px; overflow-y: auto; }
+    .fxVal { display: flex; gap: 6px; align-items: center; padding: 2px 8px; font-size: 12px; }
+    .fxVal:hover { background: #f6f8fb; }
+    .fxVal .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .fxVal .mono { color: var(--muted); font-size: 11px; }
+    #ctxMenu { position: fixed; display: none; z-index: 70; background: #fff; border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 8px 30px rgba(0,0,0,.18); padding: 4px; min-width: 220px; max-width: 360px; }
+    #ctxMenu .mh { padding: 4px 8px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line); margin-bottom: 3px; }
+    #ctxMenu button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 5px 8px; border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #ctxMenu button:hover { background: var(--accent-soft); }
+
+    /* Dalux-style direct cutting */
+    .cutBtn { position: absolute; z-index: 6; transform: translate(-50%, -50%); width: 40px; height: 40px; border-radius: 50%; border: 3px solid #facc15; background: #fff; color: #334155; display: none; place-items: center; cursor: grab; box-shadow: 0 2px 8px rgba(0,0,0,.25); padding: 0; }
+    .cutBtn.active { border-color: #eab308; box-shadow: 0 0 0 4px rgba(250,204,21,.35), 0 2px 8px rgba(0,0,0,.25); }
+    .cutBtn:active { cursor: grabbing; }
+    #cutHint { position: absolute; left: 50%; bottom: 36px; transform: translateX(-50%); color: #fff; font-weight: 600; text-shadow: 0 1px 3px rgba(0,0,0,.8); pointer-events: none; display: none; white-space: nowrap; }
+    #btnRemoveCut { position: absolute; right: 10px; bottom: 34px; display: none; align-items: center; gap: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+    #cutMenu { position: fixed; display: none; z-index: 70; background: #fff; border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 8px 30px rgba(0,0,0,.18); padding: 4px; min-width: 200px; }
+    #cutMenu button, #pickDrop button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 10px; border-radius: 6px; white-space: nowrap; }
+    #cutMenu button:hover, #pickDrop button:hover { background: var(--accent-soft); }
+    #pickDot { position: absolute; z-index: 6; width: 16px; height: 16px; border-radius: 50%; background: #65a30d; border: 2px solid #fff; transform: translate(-50%, -50%); display: none; pointer-events: none; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+    #pickMenu { position: absolute; z-index: 7; display: none; gap: 2px; background: #fff; border-radius: 10px; padding: 8px 10px 4px; box-shadow: 0 6px 24px rgba(0,0,0,.2); }
+    #pickMenu .pg { display: flex; flex-direction: column; align-items: stretch; }
+    #pickMenu .pg button { border: 0; background: none; color: #475569; border-radius: 6px; }
+    #pickMenu .pg .main { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px 14px; font-size: 12px; }
+    #pickMenu .pg .drop { font-size: 10px; color: #94a3b8; padding: 0 0 2px; }
+    #pickMenu .pg button:hover { background: #f1f5f9; color: var(--accent); }
+    #pickClose { position: absolute; right: -10px; top: -10px; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line); background: #fff; color: #334155; font-size: 12px; line-height: 1; padding: 0; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+    #pickDrop { position: absolute; display: none; background: #fff; border-radius: 9px; box-shadow: 0 8px 30px rgba(0,0,0,.18); padding: 4px; min-width: 170px; }
+    #secIgnore .chip { border: 1px solid #fde68a; background: #fefce8; border-radius: 99px; padding: 1px 8px; font-size: 11px; margin: 2px 2px 0 0; }
+    #btnCut.on { background: #fef9c3; color: #854d0e; }
+    .boxHandle { position: absolute; z-index: 6; transform: translate(-50%, -50%); width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: #f97316; display: none; place-items: center; padding: 0; cursor: grab; box-shadow: 0 1px 5px rgba(0,0,0,.35); }
+    .boxHandle:hover { background: #ea580c; transform: translate(-50%, -50%) scale(1.15); }
+    .boxHandle svg { display: block; }
+    .boxTool { position: absolute; z-index: 6; transform: translate(-50%, -50%); width: 26px; height: 26px; border-radius: 50%; border: 1px solid #94a3b8; background: #fff; color: #334155; display: none; place-items: center; padding: 0; font-size: 15px; line-height: 1; cursor: grab; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+    #locPanel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+    #locPanel[style*="none"] { display: none !important; }
+    #locList { flex: 1; overflow-y: auto; }
+    #commentsPanel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+    #commentsPanel[style*="none"] { display: none !important; }
+    .li .cm { flex: none; }
+    #locGap { border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; font-size: 12px; background: #fff; }
+    .locRow { padding: 7px 10px; border-bottom: 1px solid #eef1f5; cursor: pointer; }
+    .locRow:hover { background: #f6f8fb; }
+    .locRow.on { background: #e8f0ff; box-shadow: inset 3px 0 0 var(--accent); }
+    .locHead { display: flex; gap: 6px; align-items: center; }
+    .locStorey { color: #334155; font-size: 12px; }
+    .locChips { margin-left: auto; display: flex; gap: 3px; }
+    .locChip { color: #fff; font-size: 10px; font-weight: 700; border-radius: 4px; padding: 0 5px; }
+    .locSub { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 2px 0 4px; }
+    .locBtns { display: flex; gap: 4px; }
+    .locBtns .btn.revit { color: #fff; }
+    /* mode switch + View mode (one model, Dalux-like) */
+    .modeSw { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+    .modeSw button { border: 0; background: transparent; padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer; }
+    .modeSw button.on { background: #1e293b; color: #fff; }
+    .modeSw a { padding: 6px 12px; font-size: 12px; font-weight: 600; color: #b91c1c; text-decoration: none; border-left: 1px solid var(--line); }
+    .modeSw a:hover { background: #fef2f2; }
+    body.view-mode .cmpOnly, body.view-mode #slotA, body.view-mode #btnExport, body.view-mode #btnPdf,
+    body.view-mode #btnColorize, body.view-mode #btnClearColors, body.view-mode #legend > span:not(.help),
+    body.view-mode [data-ltab="locations"], body.view-mode #slotB .tagAB { display: none !important; }
+    body.view-mode #legend { justify-content: flex-end; }
+    body.view-mode #legend .help { display: block; }
+    details.pset { border-top: 1px solid var(--line); padding: 4px 0; }
+    details.pset:first-of-type { border-top: 0; }
+    details.pset summary { cursor: pointer; font-weight: 600; font-size: 12px; padding: 3px 0; list-style: revert; }
+    details.pset summary small { color: var(--muted); font-weight: 400; margin-left: 4px; }
+    details.pset table.params td.k { width: 45%; }
+  </style>
+</head>
+<body>
+<div id="notice"></div>
+<div id="app">
+  <header>
+    <div class="brand">
+      <div class="logo">MC</div>
+      <div><b>Model Compare</b><small id="brandSub">Compare 2 IFC versions · jump Section Box to Revit</small></div>
+    </div>
+    <div class="modeSw" id="modeSw" title="Compare two versions, or just view one model"><button data-mode="compare" class="on">Compare</button><button data-mode="view">View</button><a href="/web-ifc/clash.html" title="Clash check between disciplines (ARC, MEP, CST)">Clash</a></div>
+
+    <label class="file-slot a" id="slotA" title="Old IFC file (version A)">
+      <span class="tagAB">A</span>
+      <div><div class="fname" id="nameA">Choose old IFC</div><div class="fmeta" id="metaA">Drag & drop or click to browse</div></div>
+      <input type="file" id="fileA" accept=".ifc" hidden />
+    </label>
+    <label class="file-slot b" id="slotB" title="New IFC file (version B)">
+      <span class="tagAB">B</span>
+      <div><div class="fname" id="nameB">Choose new IFC</div><div class="fmeta" id="metaB">Drag & drop or click to browse</div></div>
+      <input type="file" id="fileB" accept=".ifc" hidden />
+    </label>
+    <div class="field cmpOnly" title="Moves / size changes below this are treated as unchanged">
+      <span>Tolerance</span>
+      <select id="tolerance">
+        <option value="1">1 mm</option>
+        <option value="5" selected>5 mm</option>
+        <option value="10">10 mm</option>
+        <option value="25">25 mm</option>
+        <option value="50">50 mm</option>
+      </select>
+    </div>
+    <button class="btn primary" id="btnCompare">Compare</button>
+    <button class="btn" id="btnSettings" title="Ignored parameters, Section Box padding">⚙ Settings</button>
+
+    <div class="spacer"></div>
+
+    <button class="btn" id="btnToggleLeft" title="Show/hide list">☰</button>
+    <button class="btn" id="btnToggleRight" title="Show/hide details panel">▤</button>
+    <button class="btn green" id="btnExport" title="Export Excel report (.xlsx)">Export Excel</button>
+    <button class="btn green" id="btnPdf" title="PDF report: summary + one page per change location with 3D pictures">PDF report</button>
+    <button class="btn" id="btnColorize" title="Colour changed elements in Revit view Model_Compare_SectionBox">Colorize Revit</button>
+    <button class="btn" id="btnClearColors" title="Clear colours in Revit">Clear colours</button>
+    <button class="btn revit" id="btnJump" title="Open a Section Box around the selected element(s) in Revit (key J)">Jump to Revit ➜</button>
+    <span class="pill" id="bridgePill" title="Revit connection"><span class="dot" id="bridgeDot"></span><span id="bridgeText">Revit: checking...</span></span>
+  </header>
+
+  <main id="main">
+    <aside id="left">
+      <div class="tabs" id="leftTabs"><button class="on" data-ltab="changes" id="tabChangesBtn">Changes</button><button data-ltab="locations">Locations</button><button data-ltab="filters">Filters</button><button data-ltab="comments" title="Team issues and comments, shared through a OneDrive / SharePoint folder">Issues <span id="cmtCount"></span></button></div>
+      <div id="commentsPanel" style="display:none">
+        <div id="cmtBar"></div>
+        <div class="section row-flex" style="gap:6px">
+          <button class="btn small primary" id="cmtNew" title="New issue on the selected element (or on the current view), with a screenshot">+ New issue</button>
+          <button class="btn small" id="cmtTable" title="All issues in a table, with filters">☰ Table</button>
+        </div>
+        <div class="section row-flex" style="gap:6px">
+          <select id="cmtFilter" class="full"><option value="active">Active</option><option value="resolved">Resolved</option><option value="closed">Closed</option><option value="all">All</option></select>
+          <select id="cmtWho" class="full"><option value="">Anyone</option><option value="me">Mine</option><option value="late">Overdue</option></select>
+        </div>
+        <div class="section" style="padding-top:0"><input type="search" id="cmtSearch" style="width:100%" placeholder="Search issues..." /></div>
+        <div id="cmtList" class="mcc-list"></div>
+      </div>
+      <div id="filtersPanel" style="display:none"></div>
+      <div id="locPanel" style="display:none">
+        <div class="section row-flex">
+          <button class="btn small" id="locPrev" title="Previous location">◀</button>
+          <span id="locPos" class="mono" style="font-size:11px;color:var(--muted)">– / 0</span>
+          <button class="btn small" id="locNext" title="Next location">▶</button>
+          <select id="locGap" title="Changed elements closer than this (same storey) form one location">
+            <option value="1000">group ≤ 1 m</option><option value="3000" selected>group ≤ 3 m</option><option value="5000">group ≤ 5 m</option><option value="10000">group ≤ 10 m</option>
+          </select>
+          <button class="btn small green" id="locPdf" title="PDF report: summary + one page per location with pictures" style="margin-left:auto">PDF report</button>
+        </div>
+        <div style="padding:4px 10px;font-size:11px;color:var(--muted)" id="locCount"></div>
+        <div id="locList"></div>
+      </div>
+      <div id="tabChanges">
+      <div class="section cmpOnly">
+        <div class="stats">
+          <button class="stat" data-status="added"><span><span class="dot" style="background:var(--added)"></span>Added</span><b id="cnt-added">0</b></button>
+          <button class="stat" data-status="deleted"><span><span class="dot" style="background:var(--deleted)"></span>Deleted</span><b id="cnt-deleted">0</b></button>
+          <button class="stat" data-status="mod_geom"><span><span class="dot" style="background:var(--mod_geom)"></span>Geometry changed</span><b id="cnt-mod_geom">0</b></button>
+          <button class="stat" data-status="mod_param"><span><span class="dot" style="background:var(--mod_param)"></span>Parameters changed</span><b id="cnt-mod_param">0</b></button>
+          <button class="stat off" data-status="unchanged" style="grid-column: span 2"><span><span class="dot" style="background:var(--unchanged)"></span>Unchanged (hidden in list)</span><b id="cnt-unchanged">0</b></button>
+        </div>
+      </div>
+      <div class="section" style="display:grid; gap:6px">
+        <input type="search" id="search" placeholder="Search name, GUID, ElementId, class, storey..." />
+        <div class="row-flex">
+          <select class="full" id="filterStorey"><option value="">All storeys</option></select>
+          <select class="full" id="filterClass"><option value="">All IFC classes</option></select>
+        </div>
+        <div class="row-flex">
+          <select class="full" id="groupBy">
+            <option value="">No grouping</option>
+            <option value="storey">Group by storey</option>
+            <option value="ifcType">Group by IFC class</option>
+            <option value="status" class="cmpOnly">Group by status</option>
+          </select>
+          <button class="btn small" id="btnSelectAll" title="Select all elements shown in the list">Select all</button>
+        </div>
+      </div>
+      <div id="list"><div id="listInner"></div></div>
+      <div class="nav">
+        <button class="btn small" id="btnPrev" title="Previous element (↑ or P)">◀ Prev</button>
+        <button class="btn small" id="btnNext" title="Next element (↓ or N)">Next ▶</button>
+        <span id="navPos" class="mono" style="font-size:11px;color:var(--muted)">0 / 0</span>
+        <label style="margin-left:auto; display:inline-flex; gap:4px; align-items:center; font-size:12px" title="Prev/Next also jumps to Revit">
+          <input type="checkbox" id="autoJump" /> Auto jump
+        </label>
+      </div>
+      </div>
+    </aside>
+
+    <section id="center">
+      <div id="viewport"></div>
+      <div class="hud" id="hudTop">
+        <div>
+          <button class="btn" data-cam="iso">3D</button>
+          <button class="btn" data-cam="top">Top</button>
+          <button class="btn" data-cam="front">Front</button>
+          <button class="btn" data-cam="right">Right</button>
+          <button class="btn" id="btnFitAll">Fit all</button>
+          <button class="btn" id="btnFitSel" title="Zoom to selection (key F)">Fit selection</button>
+          <button class="btn" id="btnMeasure" title="Measure distance between 2 points">📏 Measure</button>
+        </div>
+        <div>
+          <label class="cmpOnly" title="Show old position (A) of geometry-changed elements"><input type="checkbox" id="ghost" checked /> Old position</label>
+          <label class="cmpOnly" title="Opacity of unchanged elements">Unchanged <input type="range" id="opacity" min="0" max="100" value="25" /></label>
+          <button class="btn" id="btnCut" title="Cut: click a face of the model to cut there">✂ Cut</button>
+          <button class="btn" id="btnSection" title="List of cuts, Section Box, ignored categories">☰ Cuts</button>
+          <select id="viewSel" title="Saved views (camera, cuts, filters)"><option value="">Views...</option></select>
+          <button class="btn" id="btnViewSave" title="Save the current view">💾</button>
+          <button class="btn" id="btnViewDel" title="Delete the chosen view">🗑</button>
+        </div>
+      </div>
+      <div class="hud" id="hudSection">
+        <div class="row-flex" style="justify-content:space-between">
+          <b>Section <span id="secCount" style="font-weight:400;color:var(--muted)"></span></b>
+          <span class="row-flex">
+            <label title="Show the cut planes and the gizmo"><input type="checkbox" id="secShow" /> Show planes</label>
+            <button class="btn small" id="secClear" title="Delete all cut planes">Clear all</button>
+          </span>
+        </div>
+        <div class="row-flex">
+          <span style="font-size:11px;color:var(--muted)">Add cut:</span>
+          <button class="btn small" id="secX" title="Vertical cut across the X axis">X</button>
+          <button class="btn small" id="secY" title="Vertical cut across the Y axis">Y</button>
+          <button class="btn small" id="secZ" title="Horizontal cut (plan)">Z</button>
+          <button class="btn small" id="secFace" title="Click a face: the cut is parallel to it">By face</button>
+          <span style="margin-left:auto" class="row-flex">
+            <button class="btn small" id="secMove" title="Drag the arrow to slide the active cut">Move</button>
+            <button class="btn small" id="secRotate" title="Drag the rings to tilt the active cut">Rotate</button>
+          </span>
+        </div>
+        <div id="secList"></div>
+        <div id="secIgnore"></div>
+        <div class="secBox">
+          <div class="row-flex" style="justify-content:space-between">
+            <label style="font-weight:700"><input type="checkbox" id="boxOn" /> Section Box</label>
+            <span class="row-flex">
+              <button class="btn small" id="btnBoxSel" title="Section box around selection">Around selection</button>
+              <button class="btn small" id="btnBoxReset">Clear</button>
+            </span>
+          </div>
+          <div class="axis"><span>X</span><input type="range" id="bx0" min="0" max="1000" value="0" /><input type="range" id="bx1" min="0" max="1000" value="1000" /></div>
+          <div class="axis"><span>Y</span><input type="range" id="by0" min="0" max="1000" value="0" /><input type="range" id="by1" min="0" max="1000" value="1000" /></div>
+          <div class="axis"><span>Z</span><input type="range" id="bz0" min="0" max="1000" value="0" /><input type="range" id="bz1" min="0" max="1000" value="1000" /></div>
+        </div>
+        <div class="row-flex">
+          <button class="btn small" id="secSelect" title="Select every visible element inside the cut region">Select inside</button>
+          <button class="btn small revit" id="secSend" title="Set the Revit Section Box to the cut region">Send cut to Revit</button>
+        </div>
+      </div>
+      <div id="rubber"></div>
+      <div id="cutHint"></div>
+      <button class="btn" id="btnRemoveCut" title="Remove every cut, the Section Box and the ignore list"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg> Remove cut</button>
+      <div id="pickDot"></div>
+      <div id="pickMenu">
+        <div class="pg"><button data-pg="hide" class="main" title="Hide this element"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Hide</span></button><button data-pg="hide" class="drop" title="More">▾</button></div>
+        <div class="pg"><button data-pg="isolate" class="main" title="Show only this element"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5" opacity=".35"/><rect x="14" y="3" width="7" height="7" rx="1.5" opacity=".35"/><rect x="3" y="14" width="7" height="7" rx="1.5" opacity=".35"/><rect x="14" y="14" width="7" height="7" rx="1.5" fill="currentColor"/></svg><span>Isolate</span></button><button data-pg="isolate" class="drop" title="More">▾</button></div>
+        <div class="pg"><button data-pg="cut" class="main" title="Cut parallel to the clicked face"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg><span>Cut</span></button><button data-pg="cut" class="drop" title="More">▾</button></div>
+        <button id="pickClose" title="Close">✕</button>
+        <div id="pickDrop"></div>
+      </div>
+      <div id="measureInfo"></div>
+      <div id="legend">
+        <span><span class="dot" style="background:var(--added)"></span>Added</span>
+        <span><span class="dot" style="background:var(--deleted)"></span>Deleted</span>
+        <span><span class="dot" style="background:var(--mod_geom)"></span>Geometry changed</span>
+        <span><span class="dot" style="background:var(--mod_param)"></span>Parameters changed</span>
+        <span><span class="dot" style="background:var(--unchanged)"></span>Unchanged</span>
+        <span class="help">Left drag: orbit · Right: pan · Wheel: zoom · Click: select · Ctrl+Click: multi-select · Shift+drag: box select · Right-click: menu · J: Jump · F: fit selection</span>
+      </div>
+    </section>
+
+    <aside id="right">
+      <div class="tabs"><button class="on" data-tab="detail">Details</button><button data-tab="summary">Summary</button></div>
+      <div id="inspector"></div>
+    </aside>
+  </main>
+</div>
+
+<div id="busy"><div class="box">
+  <div><span class="spinner"></span><b id="busyTitle">Working...</b></div>
+  <div class="msgA" id="busyA"></div>
+  <div class="msgB" id="busyB"></div>
+</div></div>
+<div id="toast"></div>
+<div id="ctxMenu"></div>
+<datalist id="dlKeys"></datalist>
+
+<dialog id="settings">
+  <div class="dh">Settings</div>
+  <div class="db">
+    <div>
+      <b>Parameters ignored when comparing</b><br />
+      <small>One pattern per line (regular expression, case-insensitive), matched against parameter names in the form <span class="mono">Pset.Name</span>. Examples: <span class="mono">^\[Type\]</span> ignores all Type parameters, <span class="mono">\.Mark$</span>, <span class="mono">Phase</span>.</small>
+      <textarea id="setExclude" spellcheck="false"></textarea>
+    </div>
+    <div class="row-flex">
+      <div style="flex:1"><b>Section Box padding (mm)</b><br /><small>Added on every side around the elements when jumping to Revit.</small></div>
+      <input type="number" id="setPad" min="0" step="100" style="width:110px" />
+    </div>
+    <div class="row-flex">
+      <label style="flex:1"><input type="checkbox" id="setColorOnJump" /> Colour elements by status on every Jump</label>
+    </div>
+  </div>
+  <div class="df"><button class="btn" id="setCancel">Cancel</button><button class="btn primary" id="setSave">Save & re-compare</button></div>
+</dialog>
+
+<script>
+  if (location.protocol === 'file:') {
+    var n = document.getElementById('notice');
+    n.style.display = 'block';
+    n.innerHTML = 'This page was opened directly from disk and cannot run. Open <b>http://localhost:48591/app</b> (with Revit running, click Model Compare) or run <b>Start-WebApp.bat</b>.';
+  }
+</script>
+<script type="module" src="./web-ifc/app.js"></script>
+</body>
+</html>

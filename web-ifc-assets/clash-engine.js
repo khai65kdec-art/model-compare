@@ -1,0 +1,432 @@
+// Model Compare - clash engine (pure functions, no DOM): runs in clash-worker.js and in Node tests.
+//
+// Geometry is in scene metres (as produced by ifc-core.js). A model is
+//   { name, disc, pos: Float32Array (xyz...), idx: Uint32Array (global vertex indices),
+//     els: [{ i, guid, tag, name, ifcType, storey, idxStart, idxCount }] }
+// A test is
+//   { id, name, a: 'MEP', b: 'CST', type: 'hard' | 'clearance', tolMm, clearMm, ignore: ['IFCSPACE', ...] }
+// Result: [{ test, a: [model, el], b: [model, el], kind: 'Hard' | 'Penetration' | 'Clearance',
+//            distMm (negative = penetration depth), point: [x, y, z] (scene m) }]
+
+const EPS = 1e-7;
+
+// ------------------------------------------------------------------ classes
+
+/** MEP "runs": a duct / pipe / tray passing through a wall or slab is a penetration (needs an opening / sleeve). */
+const MEP_RUN = /^IFC(FLOWSEGMENT|PIPESEGMENT|DUCTSEGMENT|CABLECARRIERSEGMENT|CABLESEGMENT|FLOWFITTING|PIPEFITTING|DUCTFITTING|CABLECARRIERFITTING)$/;
+const HOST = /^IFC(WALL|WALLSTANDARDCASE|WALLELEMENTEDCASE|SLAB|SLABSTANDARDCASE|SLABELEMENTEDCASE|ROOF|PLATE|CURTAINWALL)$/;
+export const ALWAYS_IGNORED = ['IFCSPACE', 'IFCOPENINGELEMENT', 'IFCANNOTATION', 'IFCGRID', 'IFCSITE', 'IFCBUILDING', 'IFCBUILDINGSTOREY', 'IFCVIRTUALELEMENT', 'IFCZONE'];
+
+export function isPenetration(typeA, typeB) {
+  return (MEP_RUN.test(typeA) && HOST.test(typeB)) || (MEP_RUN.test(typeB) && HOST.test(typeA));
+}
+
+// ------------------------------------------------------------------ per element data (cached)
+
+function elementBox(model, el) {
+  if (el._box) return el._box;
+  const { pos, idx } = model;
+  const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let k = el.idxStart, e = el.idxStart + el.idxCount; k < e; k++) {
+    const v = idx[k] * 3;
+    const x = pos[v], y = pos[v + 1], z = pos[v + 2];
+    if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z;
+    if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z;
+  }
+  el._box = b;
+  return b;
+}
+
+/** Triangle corner coordinates of one element: Float64Array(9 per triangle) + per triangle boxes. */
+function elementTris(model, el) {
+  if (el._tris) return el._tris;
+  const { pos, idx } = model;
+  const n = Math.floor(el.idxCount / 3);
+  const t = new Float64Array(n * 9);
+  const bx = new Float64Array(n * 6);
+  for (let f = 0; f < n; f++) {
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let c = 0; c < 3; c++) {
+      const v = idx[el.idxStart + f * 3 + c] * 3;
+      const x = pos[v], y = pos[v + 1], z = pos[v + 2];
+      t[f * 9 + c * 3] = x; t[f * 9 + c * 3 + 1] = y; t[f * 9 + c * 3 + 2] = z;
+      if (x < minX) minX = x; if (y < minY) minY = y; if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x; if (y > maxY) maxY = y; if (z > maxZ) maxZ = z;
+    }
+    bx[f * 6] = minX; bx[f * 6 + 1] = minY; bx[f * 6 + 2] = minZ;
+    bx[f * 6 + 3] = maxX; bx[f * 6 + 4] = maxY; bx[f * 6 + 5] = maxZ;
+  }
+  el._tris = { n, t, bx };
+  return el._tris;
+}
+
+const boxesOverlap = (a, b, g = 0) =>
+  a[0] <= b[3] + g && a[3] + g >= b[0] && a[1] <= b[4] + g && a[4] + g >= b[1] && a[2] <= b[5] + g && a[5] + g >= b[2];
+
+// ------------------------------------------------------------------ triangle / triangle (Möller 1997)
+
+function sub(o, a, ai, b, bi) { o[0] = a[ai] - b[bi]; o[1] = a[ai + 1] - b[bi + 1]; o[2] = a[ai + 2] - b[bi + 2]; }
+function cross(o, a, b) { o[0] = a[1] * b[2] - a[2] * b[1]; o[1] = a[2] * b[0] - a[0] * b[2]; o[2] = a[0] * b[1] - a[1] * b[0]; }
+const e1 = [0, 0, 0], e2 = [0, 0, 0], n1 = [0, 0, 0], n2 = [0, 0, 0], dd = [0, 0, 0];
+
+function intervals(p0, p1, p2, d0, d1, d2, out) {
+  // returns false if the triangle is coplanar with the other plane
+  const isect = (va, vb, da, db) => va + (vb - va) * da / (da - db);
+  if (d0 * d1 > 0) { out[0] = isect(p2, p0, d2, d0); out[1] = isect(p2, p1, d2, d1); }
+  else if (d0 * d2 > 0) { out[0] = isect(p1, p0, d1, d0); out[1] = isect(p1, p2, d1, d2); }
+  else if (d1 * d2 > 0 || d0 !== 0) { out[0] = isect(p0, p1, d0, d1); out[1] = isect(p0, p2, d0, d2); }
+  else if (d1 !== 0) { out[0] = isect(p1, p0, d1, d0); out[1] = isect(p1, p2, d1, d2); }
+  else if (d2 !== 0) { out[0] = isect(p2, p0, d2, d0); out[1] = isect(p2, p1, d2, d1); }
+  else return false;
+  if (out[0] > out[1]) { const s = out[0]; out[0] = out[1]; out[1] = s; }
+  return true;
+}
+const ia = [0, 0], ib = [0, 0];
+
+/** Do triangles A (a[ai..ai+8]) and B (b[bi..bi+8]) properly intersect? Coplanar contact does not count. */
+export function triTri(a, ai, b, bi) {
+  sub(e1, b, bi + 3, b, bi); sub(e2, b, bi + 6, b, bi); cross(n2, e1, e2);
+  const d2 = -(n2[0] * b[bi] + n2[1] * b[bi + 1] + n2[2] * b[bi + 2]);
+  const s2 = Math.hypot(n2[0], n2[1], n2[2]) * EPS;
+  let da0 = n2[0] * a[ai] + n2[1] * a[ai + 1] + n2[2] * a[ai + 2] + d2;
+  let da1 = n2[0] * a[ai + 3] + n2[1] * a[ai + 4] + n2[2] * a[ai + 5] + d2;
+  let da2 = n2[0] * a[ai + 6] + n2[1] * a[ai + 7] + n2[2] * a[ai + 8] + d2;
+  if (Math.abs(da0) < s2) da0 = 0; if (Math.abs(da1) < s2) da1 = 0; if (Math.abs(da2) < s2) da2 = 0;
+  if (da0 * da1 > 0 && da0 * da2 > 0) return false;
+
+  sub(e1, a, ai + 3, a, ai); sub(e2, a, ai + 6, a, ai); cross(n1, e1, e2);
+  const d1 = -(n1[0] * a[ai] + n1[1] * a[ai + 1] + n1[2] * a[ai + 2]);
+  const s1 = Math.hypot(n1[0], n1[1], n1[2]) * EPS;
+  let db0 = n1[0] * b[bi] + n1[1] * b[bi + 1] + n1[2] * b[bi + 2] + d1;
+  let db1 = n1[0] * b[bi + 3] + n1[1] * b[bi + 4] + n1[2] * b[bi + 5] + d1;
+  let db2 = n1[0] * b[bi + 6] + n1[1] * b[bi + 7] + n1[2] * b[bi + 8] + d1;
+  if (Math.abs(db0) < s1) db0 = 0; if (Math.abs(db1) < s1) db1 = 0; if (Math.abs(db2) < s1) db2 = 0;
+  if (db0 * db1 > 0 && db0 * db2 > 0) return false;
+
+  cross(dd, n1, n2);
+  const ax = Math.abs(dd[0]), ay = Math.abs(dd[1]), az = Math.abs(dd[2]);
+  const k = ax >= ay && ax >= az ? 0 : (ay >= az ? 1 : 2);
+  if (!intervals(a[ai + k], a[ai + 3 + k], a[ai + 6 + k], da0, da1, da2, ia)) return false;
+  if (!intervals(b[bi + k], b[bi + 3 + k], b[bi + 6 + k], db0, db1, db2, ib)) return false;
+  // require a real overlap (not just touching at an edge / vertex)
+  const tol = 1e-6;
+  return ia[1] > ib[0] + tol && ib[1] > ia[0] + tol;
+}
+
+// ------------------------------------------------------------------ point / triangle distance (Ericson)
+
+const cp = [0, 0, 0];
+function closestOnTri(px, py, pz, t, o) {
+  const ax = t[o], ay = t[o + 1], az = t[o + 2];
+  const abx = t[o + 3] - ax, aby = t[o + 4] - ay, abz = t[o + 5] - az;
+  const acx = t[o + 6] - ax, acy = t[o + 7] - ay, acz = t[o + 8] - az;
+  const apx = px - ax, apy = py - ay, apz = pz - az;
+  const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+  if (d1 <= 0 && d2 <= 0) { cp[0] = ax; cp[1] = ay; cp[2] = az; return; }
+  const bpx = px - t[o + 3], bpy = py - t[o + 4], bpz = pz - t[o + 5];
+  const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+  if (d3 >= 0 && d4 <= d3) { cp[0] = t[o + 3]; cp[1] = t[o + 4]; cp[2] = t[o + 5]; return; }
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); cp[0] = ax + v * abx; cp[1] = ay + v * aby; cp[2] = az + v * abz; return; }
+  const cpx = px - t[o + 6], cpy = py - t[o + 7], cpz = pz - t[o + 8];
+  const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+  if (d6 >= 0 && d5 <= d6) { cp[0] = t[o + 6]; cp[1] = t[o + 7]; cp[2] = t[o + 8]; return; }
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); cp[0] = ax + w * acx; cp[1] = ay + w * acy; cp[2] = az + w * acz; return; }
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+    cp[0] = t[o + 3] + w * (t[o + 6] - t[o + 3]); cp[1] = t[o + 4] + w * (t[o + 7] - t[o + 4]); cp[2] = t[o + 5] + w * (t[o + 8] - t[o + 5]);
+    return;
+  }
+  const den = 1 / (va + vb + vc), v = vb * den, w = vc * den;
+  cp[0] = ax + abx * v + acx * w; cp[1] = ay + aby * v + acy * w; cp[2] = az + abz * v + acz * w;
+}
+
+// ------------------------------------------------------------------ point in closed mesh (ray parity along +X)
+
+function pointInside(px, py, pz, T) {
+  let hits = 0;
+  const { n, t, bx } = T;
+  for (let f = 0; f < n; f++) {
+    const b = f * 6;
+    if (py < bx[b + 1] || py > bx[b + 4] || pz < bx[b + 2] || pz > bx[b + 5] || px > bx[b + 3]) continue;
+    // Möller-Trumbore with direction (1, 0, 0)
+    const o = f * 9;
+    const e1x = t[o + 3] - t[o], e1y = t[o + 4] - t[o + 1], e1z = t[o + 5] - t[o + 2];
+    const e2x = t[o + 6] - t[o], e2y = t[o + 7] - t[o + 1], e2z = t[o + 8] - t[o + 2];
+    const hx = 0, hy = -e2z, hz = e2y; // dir x e2
+    const det = e1x * hx + e1y * hy + e1z * hz;
+    if (Math.abs(det) < 1e-12) continue;
+    const inv = 1 / det;
+    const sx = px - t[o], sy = py - t[o + 1], sz = pz - t[o + 2];
+    const u = inv * (sx * hx + sy * hy + sz * hz);
+    if (u < 0 || u > 1) continue;
+    const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
+    const v = inv * qx; // dir . q
+    if (v < 0 || u + v > 1) continue;
+    const tt = inv * (e2x * qx + e2y * qy + e2z * qz);
+    if (tt > 1e-9) hits++;
+  }
+  return (hits & 1) === 1;
+}
+
+// ------------------------------------------------------------------ narrow phase for one pair
+
+/** Triangles of T whose box overlaps region R (grown by g). */
+function trisIn(T, R, g) {
+  const out = [];
+  const { n, bx } = T;
+  for (let f = 0; f < n; f++) {
+    const b = f * 6;
+    if (bx[b] <= R[3] + g && bx[b + 3] + g >= R[0] && bx[b + 1] <= R[4] + g && bx[b + 4] + g >= R[1] && bx[b + 2] <= R[5] + g && bx[b + 5] + g >= R[2]) out.push(f);
+  }
+  return out;
+}
+
+/** Uniform grid of triangle ids over region R, for fast neighbour queries. */
+function gridOf(T, list, R, g) {
+  const nCell = Math.max(1, Math.min(24, Math.round(Math.cbrt(list.length / 4))));
+  const sx = (R[3] - R[0] + 2 * g) / nCell || 1, sy = (R[4] - R[1] + 2 * g) / nCell || 1, sz = (R[5] - R[2] + 2 * g) / nCell || 1;
+  const ox = R[0] - g, oy = R[1] - g, oz = R[2] - g;
+  const cells = new Map();
+  const cl = (v) => Math.max(0, Math.min(nCell - 1, Math.floor(v)));
+  for (const f of list) {
+    const b = f * 6;
+    const x0 = cl((T.bx[b] - ox) / sx), x1 = cl((T.bx[b + 3] - ox) / sx);
+    const y0 = cl((T.bx[b + 1] - oy) / sy), y1 = cl((T.bx[b + 4] - oy) / sy);
+    const z0 = cl((T.bx[b + 2] - oz) / sz), z1 = cl((T.bx[b + 5] - oz) / sz);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+      const key = (x * nCell + y) * nCell + z;
+      let c = cells.get(key);
+      if (!c) cells.set(key, (c = []));
+      c.push(f);
+    }
+  }
+  const stamp = new Int32Array(T.n);
+  let tick = 0;
+  return {
+    query(b0, b1, b2, b3, b4, b5, fn) {
+      tick++;
+      const x0 = cl((b0 - ox) / sx), x1 = cl((b3 - ox) / sx), y0 = cl((b1 - oy) / sy), y1 = cl((b4 - oy) / sy), z0 = cl((b2 - oz) / sz), z1 = cl((b5 - oz) / sz);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+        const c = cells.get((x * nCell + y) * nCell + z);
+        if (!c) continue;
+        for (const f of c) {
+          if (stamp[f] === tick) continue;
+          stamp[f] = tick;
+          if (fn(f) === true) return true;
+        }
+      }
+      return false;
+    }
+  };
+}
+
+const MAX_TRI_TESTS = 4e6;
+
+/**
+ * Hard clash between two elements. Returns null or { depth (m), point [x,y,z] }.
+ * depth ~ smallest extent of the overlap of the two element boxes: a pipe through a wall gives the
+ * pipe diameter or the wall thickness, a beam just touching a slab gives ~0 (filtered by tolerance).
+ */
+function hardPair(ma, ea, mb, eb) {
+  const A = elementBox(ma, ea), B = elementBox(mb, eb);
+  const R = [Math.max(A[0], B[0]), Math.max(A[1], B[1]), Math.max(A[2], B[2]), Math.min(A[3], B[3]), Math.min(A[4], B[4]), Math.min(A[5], B[5])];
+  const depth = Math.min(R[3] - R[0], R[4] - R[1], R[5] - R[2]);
+  const TA = elementTris(ma, ea), TB = elementTris(mb, eb);
+  const la = trisIn(TA, R, 1e-6), lb = trisIn(TB, R, 1e-6);
+  if (la.length && lb.length) {
+    const grid = gridOf(TB, lb, R, 1e-6);
+    let sx = 0, sy = 0, sz = 0, hits = 0, tests = 0;
+    for (const f of la) {
+      const b = f * 6;
+      grid.query(TA.bx[b], TA.bx[b + 1], TA.bx[b + 2], TA.bx[b + 3], TA.bx[b + 4], TA.bx[b + 5], (g) => {
+        const gb = g * 6;
+        if (TB.bx[gb] > TA.bx[b + 3] || TB.bx[gb + 3] < TA.bx[b] || TB.bx[gb + 1] > TA.bx[b + 4] || TB.bx[gb + 4] < TA.bx[b + 1] || TB.bx[gb + 2] > TA.bx[b + 5] || TB.bx[gb + 5] < TA.bx[b + 2]) return false;
+        tests++;
+        if (triTri(TA.t, f * 9, TB.t, g * 9)) {
+          const o = f * 9;
+          sx += (TA.t[o] + TA.t[o + 3] + TA.t[o + 6]) / 3; sy += (TA.t[o + 1] + TA.t[o + 4] + TA.t[o + 7]) / 3; sz += (TA.t[o + 2] + TA.t[o + 5] + TA.t[o + 8]) / 3;
+          hits++;
+          if (hits >= 64) return true; // enough to place the clash point
+        }
+        return tests > MAX_TRI_TESTS;
+      });
+      if (hits >= 64 || tests > MAX_TRI_TESTS) break;
+    }
+    if (hits) return { depth, point: [(R[0] + R[3]) / 2, (R[1] + R[4]) / 2, (R[2] + R[5]) / 2], surf: [sx / hits, sy / hits, sz / hits] };
+  }
+  // no surface crossing: one element may sit completely inside the other
+  const inside = (Bx, Tx, Ms, Es) => {
+    if (!(Bx[0] >= R[0] - 1e-6 && Bx[1] >= R[1] - 1e-6 && Bx[2] >= R[2] - 1e-6 && Bx[3] <= R[3] + 1e-6 && Bx[4] <= R[4] + 1e-6 && Bx[5] <= R[5] + 1e-6)) return false;
+    const T = elementTris(Ms, Es);
+    if (!T.n) return false;
+    const cx = (Bx[0] + Bx[3]) / 2, cy = (Bx[1] + Bx[4]) / 2, cz = (Bx[2] + Bx[5]) / 2;
+    return pointInside(cx + 1.234e-5, cy + 2.345e-5, cz + 3.456e-5, Tx);
+  };
+  if (inside(A, TB, ma, ea) || inside(B, TA, mb, eb)) {
+    return { depth, point: [(R[0] + R[3]) / 2, (R[1] + R[4]) / 2, (R[2] + R[5]) / 2] };
+  }
+  return null;
+}
+
+/** Smallest distance (m) between two elements if below `clear`, from vertices to triangles both ways. */
+function clearPair(ma, ea, mb, eb, clear) {
+  const A = elementBox(ma, ea), B = elementBox(mb, eb);
+  const R = [Math.max(A[0], B[0]) - clear, Math.max(A[1], B[1]) - clear, Math.max(A[2], B[2]) - clear,
+    Math.min(A[3], B[3]) + clear, Math.min(A[4], B[4]) + clear, Math.min(A[5], B[5]) + clear];
+  const TA = elementTris(ma, ea), TB = elementTris(mb, eb);
+  let best = clear, bp = null;
+  const one = (TP, TQ) => {
+    const lq = trisIn(TQ, R, clear);
+    if (!lq.length) return;
+    const grid = gridOf(TQ, lq, R, clear);
+    const lp = trisIn(TP, R, clear);
+    let tests = 0;
+    for (const f of lp) {
+      for (let c = 0; c < 3; c++) {
+        const o = f * 9 + c * 3;
+        const px = TP.t[o], py = TP.t[o + 1], pz = TP.t[o + 2];
+        const r = best;
+        grid.query(px - r, py - r, pz - r, px + r, py + r, pz + r, (g) => {
+          tests++;
+          closestOnTri(px, py, pz, TQ.t, g * 9);
+          const d = Math.hypot(cp[0] - px, cp[1] - py, cp[2] - pz);
+          if (d < best) { best = d; bp = [(cp[0] + px) / 2, (cp[1] + py) / 2, (cp[2] + pz) / 2]; }
+          return tests > MAX_TRI_TESTS;
+        });
+        if (tests > MAX_TRI_TESTS) return;
+      }
+    }
+  };
+  one(TA, TB);
+  one(TB, TA);
+  // edge to edge (two boxes crossing at right angles: the closest points are on edges, not vertices)
+  const lb = trisIn(TB, R, clear);
+  if (lb.length) {
+    const grid = gridOf(TB, lb, R, clear);
+    const la = trisIn(TA, R, clear);
+    let tests = 0;
+    for (const f of la) {
+      for (let c = 0; c < 3; c++) {
+        const o = f * 9 + c * 3, o2 = f * 9 + ((c + 1) % 3) * 3;
+        const ax = TA.t[o], ay = TA.t[o + 1], az = TA.t[o + 2], bx = TA.t[o2], by = TA.t[o2 + 1], bz = TA.t[o2 + 2];
+        const r = best;
+        grid.query(Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.min(az, bz) - r, Math.max(ax, bx) + r, Math.max(ay, by) + r, Math.max(az, bz) + r, (g) => {
+          for (let e = 0; e < 3; e++) {
+            tests++;
+            const q = g * 9 + e * 3, q2 = g * 9 + ((e + 1) % 3) * 3;
+            const d = segSeg(ax, ay, az, bx, by, bz, TB.t[q], TB.t[q + 1], TB.t[q + 2], TB.t[q2], TB.t[q2 + 1], TB.t[q2 + 2]);
+            if (d < best) { best = d; bp = [ss[0], ss[1], ss[2]]; }
+          }
+          return tests > MAX_TRI_TESTS;
+        });
+        if (tests > MAX_TRI_TESTS) break;
+      }
+      if (tests > MAX_TRI_TESTS) break;
+    }
+  }
+  return bp ? { dist: best, point: bp } : null;
+}
+
+// closest distance between segments P0P1 and Q0Q1; midpoint of the closest points goes to ss
+const ss = [0, 0, 0];
+function segSeg(p0x, p0y, p0z, p1x, p1y, p1z, q0x, q0y, q0z, q1x, q1y, q1z) {
+  const ux = p1x - p0x, uy = p1y - p0y, uz = p1z - p0z, vx = q1x - q0x, vy = q1y - q0y, vz = q1z - q0z;
+  const wx = p0x - q0x, wy = p0y - q0y, wz = p0z - q0z;
+  const a = ux * ux + uy * uy + uz * uz, b = ux * vx + uy * vy + uz * vz, c = vx * vx + vy * vy + vz * vz;
+  const d = ux * wx + uy * wy + uz * wz, e = vx * wx + vy * wy + vz * wz;
+  const D = a * c - b * b;
+  let sN, sD = D, tN, tD = D;
+  if (D < 1e-12) { sN = 0; sD = 1; tN = e; tD = c; } else {
+    sN = b * e - c * d; tN = a * e - b * d;
+    if (sN < 0) { sN = 0; tN = e; tD = c; } else if (sN > sD) { sN = sD; tN = e + b; tD = c; }
+  }
+  if (tN < 0) { tN = 0; if (-d < 0) sN = 0; else if (-d > a) sN = sD; else { sN = -d; sD = a; } }
+  else if (tN > tD) { tN = tD; if (-d + b < 0) sN = 0; else if (-d + b > a) sN = sD; else { sN = -d + b; sD = a; } }
+  const sc = Math.abs(sN) < 1e-12 ? 0 : sN / sD, tc = Math.abs(tN) < 1e-12 ? 0 : (tD ? tN / tD : 0);
+  const px = p0x + sc * ux, py = p0y + sc * uy, pz = p0z + sc * uz, qx = q0x + tc * vx, qy = q0y + tc * vy, qz = q0z + tc * vz;
+  ss[0] = (px + qx) / 2; ss[1] = (py + qy) / 2; ss[2] = (pz + qz) / 2;
+  return Math.hypot(px - qx, py - qy, pz - qz);
+}
+
+// ------------------------------------------------------------------ test runner
+
+/**
+ * Run one clash test. models: array of models; progress(fraction, text).
+ * Broad phase: sweep and prune on X over element boxes (grown by the clearance).
+ */
+export function runTest(models, test, progress = () => {}) {
+  const ignore = new Set([...ALWAYS_IGNORED, ...(test.ignore || []).map((s) => s.toUpperCase())]);
+  const pick = (disc) => {
+    const out = [];
+    models.forEach((m, mi) => {
+      if (m.disc !== disc) return;
+      m.els.forEach((el, ei) => {
+        if (!el.idxCount || ignore.has(el.ifcType)) return;
+        out.push({ mi, ei, box: elementBox(m, el) });
+      });
+    });
+    return out;
+  };
+  const A = pick(test.a), B = pick(test.b);
+  const same = test.a === test.b;
+  const tol = (test.tolMm || 0) / 1000;
+  const clear = test.type === 'clearance' ? (test.clearMm || 0) / 1000 : 0;
+  const events = [];
+  A.forEach((x, k) => events.push([x.box[0] - clear, 0, k]));
+  B.forEach((x, k) => events.push([x.box[0] - clear, 1, k]));
+  events.sort((p, q) => p[0] - q[0]);
+  const activeA = [], activeB = [];
+  const pairs = [];
+  for (const [x0, side, k] of events) {
+    const me = side === 0 ? A[k] : B[k];
+    const other = side === 0 ? activeB : activeA;
+    // drop boxes that ended before this one starts
+    for (let j = other.length - 1; j >= 0; j--) {
+      const o = side === 0 ? B[other[j]] : A[other[j]];
+      if (o.box[3] + clear < x0) { other[j] = other[other.length - 1]; other.pop(); }
+    }
+    for (const j of other) {
+      const o = side === 0 ? B[j] : A[j];
+      if (!boxesOverlap(me.box, o.box, clear)) continue;
+      const pa = side === 0 ? me : o, pb = side === 0 ? o : me;
+      if (same && (pa.mi > pb.mi || (pa.mi === pb.mi && pa.ei >= pb.ei))) continue; // each pair once, not itself
+      if (same && pa.mi === pb.mi) continue; // same file: not a coordination clash
+      pairs.push([pa, pb]);
+    }
+    (side === 0 ? activeA : activeB).push(k);
+  }
+
+  const out = [];
+  const t0 = Date.now();
+  for (let p = 0; p < pairs.length; p++) {
+    if (p % 200 === 0) progress(p / Math.max(1, pairs.length), `${test.name}: ${p.toLocaleString()} / ${pairs.length.toLocaleString()} candidate pairs, ${out.length} clashes (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+    const [pa, pb] = pairs[p];
+    const ma = models[pa.mi], ea = ma.els[pa.ei], mb = models[pb.mi], eb = mb.els[pb.ei];
+    const h = hardPair(ma, ea, mb, eb);
+    if (h) {
+      if (h.depth * 1000 + 1e-9 < (test.tolMm || 0) && test.type === 'hard') continue;
+      if (h.depth * 1000 + 1e-9 < (test.tolMm || 0)) continue;
+      out.push({
+        test: test.id, a: [pa.mi, pa.ei], b: [pb.mi, pb.ei],
+        kind: isPenetration(ea.ifcType, eb.ifcType) ? 'Penetration' : 'Hard',
+        distMm: -Math.round(h.depth * 1000), point: h.surf || h.point
+      });
+      continue;
+    }
+    if (test.type === 'clearance' && clear > 0) {
+      const c = clearPair(ma, ea, mb, eb, clear);
+      if (c) out.push({ test: test.id, a: [pa.mi, pa.ei], b: [pb.mi, pb.ei], kind: 'Clearance', distMm: Math.round(c.dist * 1000), point: c.point });
+    }
+  }
+  progress(1, `${test.name}: ${out.length} clashes`);
+  void tol;
+  return { clashes: out, pairs: pairs.length };
+}
+
+/** Free the per element caches (after a run, to give memory back). */
+export function clearCaches(models) {
+  for (const m of models) for (const el of m.els) { el._tris = null; }
+}

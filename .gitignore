@@ -1,0 +1,19 @@
+# Build output
+bin/
+obj/
+*.dll
+*.pdb
+# Release archives and builds
+*.zip
+release/
+prebuilt/
+# Test models and project data
+Test/
+*.ifc
+*.rvt
+*.rfa
+# OS / editor
+.vs/
+.vscode/
+Thumbs.db
+.DS_Store

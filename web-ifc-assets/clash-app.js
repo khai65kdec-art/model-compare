@@ -1,0 +1,1305 @@
+// Model Compare - Clash page: load the IFC of each discipline (ARC, MEP, CST), run clash tests in a worker,
+// review the clashes grouped like "smart issues", keep status / comments between runs, jump to Revit, report.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { pickAnchors } from './compare.js';
+import { buildXlsx } from './xlsx.js';
+import { createComments, createIssueUi, injectCommentCss, barHtml, bindBar, itemHtml, threadsText, issueRows } from './comments.js';
+
+const BRIDGE = location.port === '48591' ? '' : 'http://localhost:48591';
+const DISCS = ['ARC', 'CST', 'MEP', 'Other'];
+const STATUSES = ['New', 'Active', 'Approved', 'Resolved'];
+const KINDS = ['Hard', 'Penetration', 'Clearance'];
+const KIND_HELP = {
+  Hard: 'Elements cut into each other',
+  Penetration: 'Duct / pipe / tray passes through a wall or slab: needs an opening or sleeve',
+  Clearance: 'Closer than the required clearance'
+};
+const TESTS_KEY = 'mc.clash.tests.v1';
+const DB_KEY = 'mc.clash.db.v1';
+const COL_A = 0xef4444, COL_B = 0x22c55e;
+
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n, d = 0) => Number(n).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
+
+let toastTimer = null;
+function toast(msg, tone = 'info', ms = 5000) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = tone;
+  t.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.style.display = 'none'; }, ms);
+}
+function busy(on, title, text, frac) {
+  $('busy').style.display = on ? 'grid' : 'none';
+  if (title != null) $('busyT').textContent = title;
+  if (text != null) $('busyA').textContent = text;
+  $('busyP').style.width = frac != null ? `${Math.round(frac * 100)}%` : '0%';
+}
+
+// =====================================================================================
+// state
+// =====================================================================================
+const state = {
+  models: [],          // { id, file, name, disc, parsed, batch, coordinateBase }
+  origin: null,
+  nextId: 1,
+  tests: loadTests(),
+  clashes: [],         // current run
+  groups: [],
+  view: [],            // filtered groups
+  sel: { g: -1, c: 0 },
+  filters: { status: new Set(['New', 'Active']), kind: new Set(KINDS) },
+  bridge: { online: false, version: '' },
+  lastJump: null,
+  anchors: [],
+  ran: false
+};
+
+function defaultTests() {
+  return [
+    { id: 'mep-cst', on: true, a: 'MEP', b: 'CST', type: 'hard', tolMm: 10, clearMm: 50, ignore: '' },
+    { id: 'mep-arc', on: true, a: 'MEP', b: 'ARC', type: 'hard', tolMm: 25, clearMm: 50, ignore: 'IFCCOVERING' },
+    { id: 'arc-cst', on: false, a: 'ARC', b: 'CST', type: 'hard', tolMm: 50, clearMm: 50, ignore: '' },
+    { id: 'mep-mep', on: false, a: 'MEP', b: 'MEP', type: 'hard', tolMm: 10, clearMm: 50, ignore: '' },
+    { id: 'mep-cst-clr', on: false, a: 'MEP', b: 'CST', type: 'clearance', tolMm: 10, clearMm: 50, ignore: '' }
+  ];
+}
+function loadTests() {
+  try {
+    const t = JSON.parse(localStorage.getItem(TESTS_KEY) || 'null');
+    if (Array.isArray(t) && t.length) return t;
+  } catch (_) { /* ignore */ }
+  return defaultTests();
+}
+function saveTests() { try { localStorage.setItem(TESTS_KEY, JSON.stringify(state.tests)); } catch (_) { /* ignore */ } }
+const testName = (t) => `${t.a} × ${t.b}${t.type === 'clearance' ? ` clearance ${t.clearMm} mm` : ''}`;
+
+function loadDb() { try { return JSON.parse(localStorage.getItem(DB_KEY) || '{}'); } catch (_) { return {}; } }
+function saveDb(db) {
+  const now = Date.now();
+  for (const [k, r] of Object.entries(db)) if (r.status === 'Resolved' && now - (r.resolvedAt || r.last || now) > 90 * 864e5) delete db[k];
+  try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (_) { toast('Could not save clash statuses (browser storage full).', 'warn'); }
+}
+let db = loadDb();
+
+// =====================================================================================
+// 3D viewer (same look as View mode)
+// =====================================================================================
+const viewport = $('viewport');
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.setClearColor(0xb7cff0, 1);
+viewport.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 5000);
+camera.position.set(40, 30, 40);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.15;
+controls.zoomToCursor = true;
+controls.screenSpacePanning = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x6b7280, 1.15));
+const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+sun.position.set(0.6, 1, 0.4);
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0xffffff, 0.35);
+fill.position.set(-0.5, 0.3, -0.8);
+scene.add(fill);
+const marker = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xfacc15, depthTest: false, transparent: true, opacity: 0.9 }));
+marker.renderOrder = 10;
+marker.visible = false;
+scene.add(marker);
+const boxHelper = new THREE.Box3Helper(new THREE.Box3(), 0x334155);
+boxHelper.visible = false;
+scene.add(boxHelper);
+
+let needsRender = true;
+let afterRender = null; // set once the Section Box handles exist
+const redraw = () => { needsRender = true; };
+controls.addEventListener('change', redraw);
+function onResize() {
+  const w = viewport.clientWidth, h = viewport.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  renderer.domElement.style.width = '100%';
+  renderer.domElement.style.height = '100%';
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  redraw();
+}
+new ResizeObserver(onResize).observe(viewport);
+(function loop() {
+  requestAnimationFrame(loop);
+  controls.update();
+  if (marker.visible) {
+    const d = camera.position.distanceTo(marker.position);
+    marker.scale.setScalar(Math.max(0.03, d * 0.006));
+  }
+  if (needsRender) { renderer.render(scene, camera); afterRender?.(); needsRender = false; }
+})();
+
+// per instance RGBA: red > 1.5 = flat colour, otherwise multiplies the IFC colours
+function makeBatchMaterial() {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, depthWrite: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `
+#if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR ) || defined( USE_BATCHING_COLOR )
+  vColor = vec4( 1.0 );
+#endif
+#ifdef USE_COLOR
+  vColor.rgb *= color.rgb;
+#endif
+#ifdef USE_BATCHING_COLOR
+  vec4 sgBatch = getBatchingColor( getIndirectIndex( gl_DrawID ) );
+  if ( sgBatch.r > 1.5 ) { vColor = vec4( sgBatch.rgb - 2.0, sgBatch.a ); } else { vColor *= sgBatch; }
+#endif
+`);
+  };
+  m.customProgramCacheKey = () => 'mc-clash-batch-v1';
+  return m;
+}
+const tmpColor = new THREE.Color();
+const v4 = new THREE.Vector4();
+const flat = (hex, a) => { tmpColor.setHex(hex); return v4.set(tmpColor.r + 2, tmpColor.g + 2, tmpColor.b + 2, a); };
+const natural = (a) => v4.set(1, 1, 1, a);
+
+function buildBatch(parsed) {
+  let nV = 0, nI = 0;
+  for (const el of parsed.elements) { nV += el.positions.length / 3; nI += el.indices.length; }
+  const batch = new THREE.BatchedMesh(Math.max(1, parsed.elements.length), Math.max(3, nV), Math.max(3, nI), makeBatchMaterial());
+  batch.perObjectFrustumCulled = true;
+  batch.sortObjects = true;
+  parsed.byInstance = [];
+  for (let i = 0; i < parsed.elements.length; i++) {
+    const el = parsed.elements[i];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(el.positions, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(el.normals, 3, true));
+    g.setAttribute('color', new THREE.BufferAttribute(el.colors, 3, true));
+    g.setIndex(new THREE.BufferAttribute(el.indices, 1));
+    el.geometryId = batch.addGeometry(g);
+    el.instanceId = batch.addInstance(el.geometryId);
+    parsed.byInstance[el.instanceId] = i;
+    el.positions = el.normals = el.colors = el.indices = null;
+  }
+  batch.setColorAt(0, natural(1));
+  return batch;
+}
+
+/** Geometry for the clash worker (one copy, made before the batch frees the per element arrays). */
+function clashGeometry(parsed, disc, name) {
+  let nv = 0, ni = 0;
+  for (const e of parsed.elements) { nv += e.positions.length; ni += e.indices.length; }
+  const pos = new Float32Array(nv), idx = new Uint32Array(ni);
+  let ov = 0, oi = 0;
+  const els = parsed.elements.map((e) => {
+    pos.set(e.positions, ov);
+    const base = ov / 3, s = oi;
+    for (let k = 0; k < e.indices.length; k++) idx[oi++] = e.indices[k] + base;
+    ov += e.positions.length;
+    return { ifcType: e.ifcType, idxStart: s, idxCount: e.indices.length };
+  });
+  return { name, disc, pos, idx, els };
+}
+
+function sceneBounds() {
+  const box = new THREE.Box3();
+  for (const m of state.models) {
+    if (!m.batch) continue;
+    m.batch.computeBoundingBox();
+    box.union(m.batch.boundingBox);
+  }
+  return box;
+}
+function fitBox(box, keepDir = true) {
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3());
+  const r = Math.max(0.5, box.getSize(new THREE.Vector3()).length() / 2);
+  const dir = keepDir ? camera.position.clone().sub(controls.target).normalize() : new THREE.Vector3(1, 0.8, 1).normalize();
+  if (!isFinite(dir.x) || dir.lengthSq() < 0.5) dir.set(1, 0.8, 1).normalize();
+  const dist = r / Math.sin((camera.fov * Math.PI) / 360) * 1.05;
+  controls.target.copy(c);
+  camera.position.copy(c).addScaledVector(dir, dist);
+  camera.near = Math.max(0.02, dist / 2000);
+  camera.far = dist * 50 + 2000;
+  camera.updateProjectionMatrix();
+  redraw();
+}
+
+// IFC world mm (Z up) <-> scene m
+function toMm(p) {
+  const [ox, oy, oz] = state.origin || [0, 0, 0];
+  return [(p[0] + ox) * 1000, -(p[2] + oz) * 1000, (p[1] + oy) * 1000];
+}
+function boxMmToScene(b) {
+  const [ox, oy, oz] = state.origin || [0, 0, 0];
+  return new THREE.Box3(new THREE.Vector3(b[0] / 1000 - ox, b[2] / 1000 - oy, -b[4] / 1000 - oz), new THREE.Vector3(b[3] / 1000 - ox, b[5] / 1000 - oy, -b[1] / 1000 - oz));
+}
+
+// =====================================================================================
+// grid label ("E-2") from the IfcGrid of any loaded model
+// =====================================================================================
+function gridLabel(x, y) {
+  const m = state.models.find((q) => q.disc === 'ARC' && q.parsed?.grids?.length) || state.models.find((q) => q.parsed?.grids?.length);
+  const grids = m?.parsed.grids;
+  if (!grids || !grids.length) return '';
+  const info = grids.map((g) => {
+    const dx = g.x1 - g.x0, dy = g.y1 - g.y0, L = Math.hypot(dx, dy) || 1;
+    return { tag: g.tag, ux: dx / L, uy: dy / L, d: Math.abs((x - g.x0) * dy - (y - g.y0) * dx) / L };
+  }).sort((a, b) => a.d - b.d);
+  const a = info[0];
+  const b = info.find((g) => Math.abs(a.ux * g.uy - a.uy * g.ux) > 0.34);
+  if (!b) return a.tag;
+  const t = [a.tag, b.tag].sort((p, q) => (isNaN(Number(p)) ? 0 : 1) - (isNaN(Number(q)) ? 0 : 1));
+  return `${t[0]}-${t[1]}`;
+}
+
+// =====================================================================================
+// loading models
+// =====================================================================================
+const clashWorker = new Worker(new URL('./clash-worker.js', import.meta.url), { type: 'module' });
+let workerJob = null;
+clashWorker.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'progress') busy(true, 'Running clash tests...', m.text, m.fraction);
+  else if (m.type === 'done') { workerJob?.resolve(m.results); workerJob = null; }
+  else if (m.type === 'error') { workerJob?.reject(new Error(m.error)); workerJob = null; }
+};
+
+async function readCoordinateBase(file) {
+  try {
+    const head = await file.slice(0, 16384).text();
+    const m = /CoordinateBase:\s*([^\]',]+)/i.exec(head);
+    return m ? m[1].trim() : null;
+  } catch (_) { return null; }
+}
+
+function parseInWorker(file, origin, label) {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL('./ifc-worker.js', import.meta.url));
+    const t0 = performance.now();
+    w.onmessage = (ev) => {
+      const m = ev.data;
+      if (m.type === 'progress') busy(true, `Reading ${label}`, `${m.message} (${((performance.now() - t0) / 1000).toFixed(0)} s)`);
+      else if (m.type === 'done') { w.terminate(); resolve(m.result); }
+      else if (m.type === 'error') { w.terminate(); reject(new Error(m.error)); }
+    };
+    w.onerror = (err) => { w.terminate(); reject(new Error(err.message || 'Web worker error')); };
+    w.postMessage({ side: 'C', file, origin });
+  });
+}
+
+async function addFiles(files, disc) {
+  const list = [...files].filter((f) => /\.ifc$/i.test(f.name));
+  if (!list.length) { toast('Only .ifc files are supported.', 'warn'); return; }
+  if (location.protocol === 'file:') { toast('Open this page from Revit (Add-Ins > Model Compare) or Start-WebApp.bat.', 'error', 9000); return; }
+  for (let k = 0; k < list.length; k++) {
+    const file = list[k];
+    if (state.models.some((m) => m.file.name === file.name && m.file.size === file.size)) continue;
+    try {
+      busy(true, `Reading ${file.name} (${k + 1} / ${list.length})`, 'Starting...');
+      const parsed = await parseInWorker(file, state.origin, `${file.name} (${k + 1} / ${list.length})`);
+      if (!state.origin) state.origin = parsed.origin;
+      const id = state.nextId++;
+      const model = { id, file, name: file.name, disc, parsed, batch: null, coordinateBase: await readCoordinateBase(file) };
+      const geo = clashGeometry(parsed, disc, file.name);
+      clashWorker.postMessage({ type: 'add', id, model: geo }, [geo.pos.buffer, geo.idx.buffer]);
+      model.batch = buildBatch(parsed);
+      scene.add(model.batch);
+      state.models.push(model);
+    } catch (err) {
+      console.error(err);
+      const msg = String(err && err.message || err);
+      toast(/memory|allocation|Array buffer/i.test(msg)
+        ? `The browser ran out of memory reading ${file.name}. Close other tabs or use smaller IFC exports.`
+        : `Could not read ${file.name}: ${msg}`, 'error', 12000);
+    }
+  }
+  busy(false);
+  state.anchors = computeAnchors();
+  renderModels();
+  applyVisuals();
+  fitBox(sceneBounds(), false);
+  if (state.models.length) toast('Add the files of the other disciplines, then click "Run clash tests".', 'info', 5000);
+}
+
+function removeModel(id) {
+  const k = state.models.findIndex((m) => m.id === id);
+  if (k < 0) return;
+  const m = state.models[k];
+  scene.remove(m.batch);
+  m.batch.geometry.dispose();
+  m.batch.material.dispose();
+  m.batch.dispose();
+  state.models.splice(k, 1);
+  clashWorker.postMessage({ type: 'remove', id });
+  if (!state.models.length) state.origin = null;
+  state.clashes = state.clashes.filter((c) => c.a.m !== id && c.b.m !== id);
+  rebuildGroups();
+  renderModels();
+  applyVisuals();
+}
+
+const DISC_INFO = {
+  ARC: { label: 'Architecture', col: '#2563eb' },
+  CST: { label: 'Structure / Civil', col: '#64748b' },
+  MEP: { label: 'MEP services', col: '#d97706' },
+  Other: { label: 'Other', col: '#7c3aed' }
+};
+let addDisc = 'ARC';
+function renderModels() {
+  $('models').innerHTML = DISCS.map((d) => {
+    const ms = state.models.filter((m) => m.disc === d);
+    if (d === 'Other' && !ms.length) return '';
+    return `<div class="slot" data-slot="${d}">
+      <div class="hd"><b style="background:${DISC_INFO[d].col}">${d}</b><span>${DISC_INFO[d].label}</span>
+        <button class="btn small" data-add="${d}" title="Add IFC file(s) of ${DISC_INFO[d].label}">+ Add IFC</button></div>
+      ${ms.length ? ms.map((m) => `
+        <div class="m" data-id="${m.id}">
+          <div class="n" title="${esc(m.name)}">${esc(m.name)}<small>${fmt(m.parsed.elements.length)} elements · ${esc(m.parsed.schema || 'IFC')}</small></div>
+          <button data-rm="${m.id}" title="Remove this file">✕</button>
+        </div>`).join('') : '<div class="none">No file. Click + Add IFC or drop the file here.</div>'}
+    </div>`;
+  }).join('');
+  $('models').querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => { addDisc = b.dataset.add; $('files').click(); }));
+  $('models').querySelectorAll('button[data-rm]').forEach((b) => b.addEventListener('click', () => removeModel(Number(b.dataset.rm))));
+  $('models').querySelectorAll('.slot').forEach((el) => {
+    el.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); el.classList.add('drag'); });
+    el.addEventListener('dragleave', () => el.classList.remove('drag'));
+    el.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); el.classList.remove('drag'); addFiles(e.dataTransfer.files, el.dataset.slot); });
+  });
+}
+
+// =====================================================================================
+// tests
+// =====================================================================================
+function renderTests() {
+  const opt = (v, list) => list.map((d) => `<option${d === v ? ' selected' : ''}>${d}</option>`).join('');
+  $('testTable').innerHTML = state.tests.map((t, k) => `
+    <tr>
+      <td><input type="checkbox" data-k="${k}" data-f="on"${t.on ? ' checked' : ''} /></td>
+      <td><select data-k="${k}" data-f="a">${opt(t.a, DISCS)}</select> × <select data-k="${k}" data-f="b">${opt(t.b, DISCS)}</select></td>
+      <td><select data-k="${k}" data-f="type"><option value="hard"${t.type === 'hard' ? ' selected' : ''}>Hard</option><option value="clearance"${t.type === 'clearance' ? ' selected' : ''}>Clearance</option></select></td>
+      <td title="${t.type === 'clearance' ? 'Clearance: report elements closer than this' : 'Tolerance: ignore overlaps smaller than this'}">${t.type === 'clearance'
+        ? `<input type="number" min="1" step="5" data-k="${k}" data-f="clearMm" value="${t.clearMm}" /> mm`
+        : `<input type="number" min="0" step="5" data-k="${k}" data-f="tolMm" value="${t.tolMm}" /> mm`}</td>
+      <td><button class="btn small" data-del="${k}" title="Delete this test">✕</button></td>
+    </tr>
+    <tr><td></td><td colspan="4"><input class="ign" type="text" data-k="${k}" data-f="ignore" value="${esc(t.ignore)}" placeholder="Ignore IFC classes, e.g. IFCCOVERING, IFCFURNISHINGELEMENT" /></td></tr>`).join('') +
+    `<tr><td colspan="5"><button class="btn small" id="btnAddTest">+ Add test</button> <button class="btn small" id="btnResetTests" title="Back to the recommended tests">Reset</button></td></tr>`;
+  $('testTable').querySelectorAll('[data-f]').forEach((el) => el.addEventListener('change', () => {
+    const t = state.tests[Number(el.dataset.k)];
+    const f = el.dataset.f;
+    t[f] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value) || 0 : el.value);
+    if (f === 'a' || f === 'b' || f === 'type') t.id = `${t.a.toLowerCase()}-${t.b.toLowerCase()}${t.type === 'clearance' ? '-clr' : ''}`;
+    saveTests();
+    if (f === 'type') renderTests();
+  }));
+  $('testTable').querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => { state.tests.splice(Number(b.dataset.del), 1); saveTests(); renderTests(); }));
+  $('btnAddTest').onclick = () => { state.tests.push({ id: 'arc-arc', on: true, a: 'ARC', b: 'ARC', type: 'hard', tolMm: 10, clearMm: 50, ignore: '' }); saveTests(); renderTests(); };
+  $('btnResetTests').onclick = () => { state.tests = defaultTests(); saveTests(); renderTests(); };
+}
+
+async function runTests() {
+  if (!state.models.length) { toast('Add the IFC files first.', 'warn'); return; }
+  const discs = new Set(state.models.map((m) => m.disc));
+  const tests = state.tests.filter((t) => t.on).map((t) => ({
+    id: t.id, name: testName(t), a: t.a, b: t.b, type: t.type, tolMm: t.tolMm, clearMm: t.clearMm,
+    ignore: String(t.ignore || '').split(/[\s,;]+/).filter(Boolean)
+  }));
+  const usable = tests.filter((t) => discs.has(t.a) && discs.has(t.b));
+  if (!usable.length) { toast(`No ticked test has files for both disciplines. Loaded: ${[...discs].join(', ')}.`, 'warn', 8000); return; }
+  const skipped = tests.filter((t) => !usable.includes(t)).map((t) => t.name);
+  busy(true, 'Running clash tests...', 'Starting...', 0);
+  const t0 = performance.now();
+  let results;
+  try {
+    results = await new Promise((resolve, reject) => {
+      workerJob = { resolve, reject };
+      clashWorker.postMessage({ type: 'run', tests: usable });
+    });
+  } catch (err) {
+    busy(false);
+    toast('Clash test error: ' + err.message, 'error', 10000);
+    return;
+  }
+  busy(false);
+  const byId = new Map(usable.map((t) => [t.id, t]));
+  const clashes = [];
+  for (const r of results) {
+    for (const c of r.clashes) {
+      const ma = state.models.find((m) => m.id === c.a[0]), mb = state.models.find((m) => m.id === c.b[0]);
+      if (!ma || !mb) continue;
+      const ea = ma.parsed.elements[c.a[1]], eb = mb.parsed.elements[c.b[1]];
+      const pMm = toMm(c.point);
+      clashes.push({
+        key: `${r.test}|${ea.guid}|${eb.guid}`,
+        test: r.test, testName: byId.get(r.test).name, kind: c.kind, distMm: c.distMm, point: c.point, pointMm: pMm,
+        a: { m: ma.id, e: c.a[1] }, b: { m: mb.id, e: c.b[1] },
+        storey: ea.storey.startsWith('(') ? eb.storey : ea.storey,
+        grid: gridLabel(pMm[0], pMm[1])
+      });
+    }
+  }
+  updateDb(clashes, usable);
+  $('tests').open = false; // more room for the clash list; click the title to open again
+  state.clashes = clashes;
+  state.ran = true;
+  rebuildGroups();
+  const nNew = clashes.filter((c) => c.status === 'New').length;
+  const nRes = state.resolved.length;
+  toast(`${fmt(clashes.length)} clashes in ${fmt(state.groups.filter((g) => !g.resolved).length)} groups (${fmt(nNew)} new${nRes ? `, ${fmt(nRes)} resolved since last run` : ''}) · ${((performance.now() - t0) / 1000).toFixed(1)} s` +
+    (skipped.length ? `\nSkipped (no file for a discipline): ${skipped.join(', ')}` : ''), 'success', 9000);
+  if (state.view.length) selectGroup(0);
+}
+
+/** Keep status / comments by clash key; find clashes that disappeared since the last run (= Resolved). */
+function updateDb(clashes, tests) {
+  const now = Date.now();
+  const seen = new Set();
+  const el = (r) => state.models.find((m) => m.id === r.m).parsed.elements[r.e];
+  for (const c of clashes) {
+    seen.add(c.key);
+    const ea = el(c.a), eb = el(c.b);
+    let rec = db[c.key];
+    if (!rec) rec = db[c.key] = { status: 'New', comment: '', assignee: '', first: now };
+    else if (rec.status === 'Resolved') { rec.status = 'Active'; rec.resolvedAt = null; }
+    else if (rec.status === 'New') rec.status = 'Active'; // found again in a later run
+    rec.last = now;
+    rec.info = {
+      test: c.test, testName: c.testName, kind: c.kind, distMm: c.distMm, storey: c.storey, grid: c.grid, pointMm: c.pointMm.map(Math.round),
+      a: { guid: ea.guid, tag: ea.tag, name: ea.name, ifcType: ea.ifcType, model: state.models.find((m) => m.id === c.a.m).name },
+      b: { guid: eb.guid, tag: eb.tag, name: eb.name, ifcType: eb.ifcType, model: state.models.find((m) => m.id === c.b.m).name }
+    };
+    c.status = rec.status;
+    c.rec = rec;
+  }
+  const guids = new Set();
+  for (const m of state.models) for (const e of m.parsed.elements) guids.add(e.guid);
+  const testIds = new Set(tests.map((t) => t.id));
+  state.resolved = [];
+  for (const [k, rec] of Object.entries(db)) {
+    if (seen.has(k) || !rec.info || !testIds.has(rec.info.test)) continue;
+    if (!guids.has(rec.info.a.guid) && !guids.has(rec.info.b.guid)) continue; // another project
+    if (rec.status !== 'Resolved') { rec.status = 'Resolved'; rec.resolvedAt = now; }
+    state.resolved.push({ key: k, rec });
+  }
+  saveDb(db);
+}
+
+// =====================================================================================
+// groups ("smart issues"): all clashes of one element (item 1) in one test
+// =====================================================================================
+const STATUS_RANK = { New: 0, Active: 1, Approved: 2, Resolved: 3 };
+function storeyRank() {
+  // order storeys by the median height of their elements
+  const h = new Map();
+  for (const m of state.models) for (const e of m.parsed.elements) {
+    if (!h.has(e.storey)) h.set(e.storey, []);
+    const l = h.get(e.storey);
+    if (l.length < 200) l.push(e.bboxMm[2]);
+  }
+  const r = new Map();
+  for (const [s, l] of h) { l.sort((a, b) => a - b); r.set(s, l[Math.floor(l.length / 2)] ?? 0); }
+  return r;
+}
+
+function rebuildGroups() {
+  const map = new Map();
+  for (const c of state.clashes) {
+    const ea = elOf(c.a);
+    const gk = `${c.test}|${ea.guid}`;
+    if (!map.has(gk)) map.set(gk, []);
+    map.get(gk).push(c);
+  }
+  const sr = storeyRank();
+  const groups = [...map.values()].map((cl) => {
+    cl.sort((p, q) => p.pointMm[0] - q.pointMm[0]);
+    return { clashes: cl, test: cl[0].test, testName: cl[0].testName, storey: cl[0].storey, grid: cl[0].grid, a: cl[0].a, resolved: false };
+  });
+  for (const r of state.resolved || []) {
+    const i = r.rec.info;
+    groups.push({ clashes: [], resolvedRec: r, test: i.test, testName: i.testName, storey: i.storey, grid: i.grid, resolved: true });
+  }
+  groups.sort((p, q) => ((sr.get(p.storey) ?? 0) - (sr.get(q.storey) ?? 0)) || String(p.grid).localeCompare(String(q.grid), 'en', { numeric: true }) || p.test.localeCompare(q.test));
+  let n = 0;
+  groups.forEach((g, k) => {
+    g.id = `G${String(k + 1).padStart(3, '0')}`;
+    for (const c of g.clashes) c.id = `C${String(++n).padStart(4, '0')}`;
+    g.status = g.resolved ? 'Resolved' : g.clashes.reduce((s, c) => (STATUS_RANK[c.rec.status] < STATUS_RANK[s] ? c.rec.status : s), 'Resolved');
+    g.kinds = g.resolved ? [g.resolvedRec.rec.info.kind] : [...new Set(g.clashes.map((c) => c.kind))];
+  });
+  state.groups = groups;
+  fillFilters();
+  applyFilters();
+}
+
+const elOf = (r) => state.models.find((m) => m.id === r.m)?.parsed.elements[r.e];
+const modelOf = (r) => state.models.find((m) => m.id === r.m);
+
+function fillFilters() {
+  const cnt = (f) => state.groups.filter(f).length;
+  $('fStatus').innerHTML = STATUSES.map((s) => `<span class="chip${state.filters.status.has(s) ? '' : ' off'}" data-s="${s}"><span class="badge st-${s}">${s}</span><b>${fmt(cnt((g) => g.status === s))}</b></span>`).join('');
+  $('fKind').innerHTML = KINDS.map((k) => `<span class="chip${state.filters.kind.has(k) ? '' : ' off'}" data-k="${k}" title="${esc(KIND_HELP[k])}"><span class="badge k-${k}">${k}</span><b>${fmt(cnt((g) => g.kinds.includes(k)))}</b></span>`).join('');
+  $('fStatus').querySelectorAll('.chip').forEach((c) => c.onclick = () => { const s = c.dataset.s; state.filters.status.has(s) ? state.filters.status.delete(s) : state.filters.status.add(s); fillFilters(); applyFilters(); });
+  $('fKind').querySelectorAll('.chip').forEach((c) => c.onclick = () => { const k = c.dataset.k; state.filters.kind.has(k) ? state.filters.kind.delete(k) : state.filters.kind.add(k); fillFilters(); applyFilters(); });
+  const keep = (sel, values, label) => {
+    const cur = sel.value;
+    sel.innerHTML = `<option value="">${label}</option>` + values.map((v) => `<option${v === cur ? ' selected' : ''}>${esc(v)}</option>`).join('');
+  };
+  keep($('fTest'), [...new Set(state.groups.map((g) => g.testName))], 'All tests');
+  const sr = storeyRank();
+  keep($('fStorey'), [...new Set(state.groups.map((g) => g.storey))].sort((a, b) => (sr.get(a) ?? 0) - (sr.get(b) ?? 0)), 'All storeys');
+}
+
+function groupText(g) {
+  if (g.resolved) { const i = g.resolvedRec.rec.info; return `${i.a.name} ${i.a.tag} ${i.b.name} ${i.b.tag} ${g.id}`.toLowerCase(); }
+  return g.clashes.map((c) => { const a = elOf(c.a), b = elOf(c.b); return `${a.name} ${a.tag} ${b.name} ${b.tag} ${c.id}`; }).join(' ').toLowerCase() + ' ' + g.id.toLowerCase();
+}
+
+function applyFilters() {
+  const q = $('search').value.trim().toLowerCase();
+  const ft = $('fTest').value, fs = $('fStorey').value;
+  const cur = state.view[state.sel.g];
+  state.view = state.groups.filter((g) => state.filters.status.has(g.status) && g.kinds.some((k) => state.filters.kind.has(k)) &&
+    (!ft || g.testName === ft) && (!fs || g.storey === fs) && (!q || groupText(g).includes(q)));
+  state.sel.g = cur ? state.view.indexOf(cur) : -1;
+  renderList();
+}
+
+function renderList() {
+  const box = $('list');
+  if (!state.ran) return;
+  if (!state.view.length) { box.innerHTML = `<div class="empty">${state.groups.length ? 'No clash group matches the filters.' : 'No clashes found. 🎉'}</div>`; return; }
+  const MAX = 1500;
+  box.innerHTML = state.view.slice(0, MAX).map((g, k) => {
+    let title, sub;
+    if (g.resolved) {
+      const i = g.resolvedRec.rec.info;
+      title = `${i.a.name}`;
+      sub = `${g.testName} · ${i.kind} · ${g.storey}${g.grid ? ' · ' + g.grid : ''} · resolved`;
+    } else {
+      const a = elOf(g.a);
+      title = a.name;
+      sub = `${g.testName} · ${g.kinds.join(', ')} · ${g.clashes.length} clash${g.clashes.length > 1 ? 'es' : ''} · ${g.storey}${g.grid ? ' · ' + g.grid : ''}`;
+    }
+    const col = { New: '#ef4444', Active: '#f59e0b', Approved: '#10b981', Resolved: '#64748b' }[g.status];
+    return `<div class="g${k === state.sel.g ? ' sel' : ''}" data-k="${k}"><span class="bar" style="background:${col}"></span>
+      <div class="t"><div class="n">${g.id} · ${esc(title)}</div><div class="s">${esc(sub)}</div></div>
+      <span style="display:flex;gap:4px;align-items:flex-start">${cmtBadge(g)}<span class="badge st-${g.status}">${g.status}</span></span></div>`;
+  }).join('') + (state.view.length > MAX ? `<div class="empty">${fmt(state.view.length - MAX)} more groups: narrow the filters.</div>` : '');
+  box.querySelectorAll('.g').forEach((r) => r.addEventListener('click', () => selectGroup(Number(r.dataset.k))));
+}
+
+// =====================================================================================
+// selection, 3D highlight, section box
+// =====================================================================================
+function currentGroup() { return state.view[state.sel.g] || null; }
+function currentClash() { const g = currentGroup(); return g && !g.resolved ? g.clashes[state.sel.c] || g.clashes[0] : null; }
+
+function selectGroup(k, c = 0, opt = {}) {
+  if (k < 0 || k >= state.view.length) return;
+  state.sel = { g: k, c };
+  renderList();
+  const row = $('list').querySelector(`.g[data-k="${k}"]`);
+  if (row && !opt.noScroll) row.scrollIntoView({ block: 'nearest' });
+  showSelection(true);
+  renderDetails();
+}
+
+function clashBox(c) {
+  const p = new THREE.Vector3(...c.point);
+  const a = boxMmToScene(elOf(c.a).bboxMm), b = boxMmToScene(elOf(c.b).bboxMm);
+  const ov = a.clone().intersect(b);
+  const box = new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(3, 3, 3));
+  if (!ov.isEmpty()) box.union(ov.expandByScalar(0.6));
+  // keep it reasonable when two long elements overlap over a large length
+  const s = box.getSize(new THREE.Vector3());
+  if (Math.max(s.x, s.y, s.z) > 12) box.setFromCenterAndSize(p, new THREE.Vector3(Math.min(s.x, 8), Math.min(s.y, 8), Math.min(s.z, 8)));
+  return box;
+}
+
+function resolvedPair(g) {
+  // a resolved clash: show its elements if they still exist
+  const i = g.resolvedRec.rec.info;
+  const find = (guid) => { for (const m of state.models) { const e = m.parsed.elements.findIndex((x) => x.guid === guid); if (e >= 0) return { m: m.id, e }; } return null; };
+  return { a: find(i.a.guid), b: find(i.b.guid), pointMm: i.pointMm };
+}
+
+function showSelection(fit) {
+  const g = currentGroup();
+  const c = currentClash();
+  let box = null;
+  if (c) {
+    marker.position.set(...c.point);
+    marker.visible = true;
+    box = clashBox(c);
+  } else if (g && g.resolved) {
+    const r = resolvedPair(g);
+    const [ox, oy, oz] = state.origin || [0, 0, 0];
+    const p = new THREE.Vector3(r.pointMm[0] / 1000 - ox, r.pointMm[2] / 1000 - oy, -r.pointMm[1] / 1000 - oz);
+    marker.position.copy(p);
+    marker.visible = true;
+    box = new THREE.Box3().setFromCenterAndSize(p, new THREE.Vector3(4, 4, 4));
+  } else {
+    marker.visible = false;
+  }
+  secBox.orig = box ? box.clone() : null;
+  secBox.cur = box ? box.clone() : null;
+  setSectionBox($('optBox').checked ? secBox.cur : null);
+  applyVisuals();
+  if (fit && box) fitBox(box.clone().expandByScalar(0.5));
+}
+
+function setSectionBox(box) {
+  if (!box) {
+    renderer.clippingPlanes = [];
+    boxHelper.visible = false;
+  } else {
+    renderer.clippingPlanes = [
+      new THREE.Plane(new THREE.Vector3(1, 0, 0), -box.min.x), new THREE.Plane(new THREE.Vector3(-1, 0, 0), box.max.x),
+      new THREE.Plane(new THREE.Vector3(0, 1, 0), -box.min.y), new THREE.Plane(new THREE.Vector3(0, -1, 0), box.max.y),
+      new THREE.Plane(new THREE.Vector3(0, 0, 1), -box.min.z), new THREE.Plane(new THREE.Vector3(0, 0, -1), box.max.z)
+    ];
+    boxHelper.box.copy(box);
+    boxHelper.visible = true;
+  }
+  redraw();
+}
+
+// ---- Section Box handles: push / pull each side, move, reset (same handles as the Compare / View page)
+const secBox = { cur: null, orig: null };
+const BOX_FACES = [['x', 1], ['x', -1], ['y', 1], ['y', -1], ['z', 1], ['z', -1]];
+const CHEVRON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 5 16 12 9 19"/></svg>';
+const boxUi = { faces: [], move: null, reset: null };
+const pv = new THREE.Vector3();
+function makeBoxUi() {
+  if (boxUi.faces.length) return;
+  const host = $('viewer');
+  BOX_FACES.forEach((_, i) => {
+    const b = document.createElement('button');
+    b.className = 'boxHandle';
+    b.title = 'Drag to push or pull this side of the box';
+    b.innerHTML = CHEVRON;
+    b.addEventListener('pointerdown', (e) => dragFace(e, i));
+    host.appendChild(b);
+    boxUi.faces.push(b);
+  });
+  boxUi.move = document.createElement('button');
+  boxUi.move.className = 'boxTool';
+  boxUi.move.title = 'Drag to move the box';
+  boxUi.move.textContent = '✥';
+  boxUi.move.addEventListener('pointerdown', dragMove);
+  boxUi.reset = document.createElement('button');
+  boxUi.reset.className = 'boxTool';
+  boxUi.reset.title = 'Reset the box to the original clash box';
+  boxUi.reset.textContent = '⟲';
+  boxUi.reset.addEventListener('click', resetSectionBox);
+  host.append(boxUi.move, boxUi.reset);
+}
+function boxEdited() {
+  if (!secBox.cur || !secBox.orig) return false;
+  return !secBox.cur.equals(secBox.orig);
+}
+function placeBoxUi() {
+  makeBoxUi();
+  const on = $('optBox').checked && secBox.cur && !secBox.cur.isEmpty();
+  const all = [...boxUi.faces, boxUi.move, boxUi.reset];
+  if (!on) { for (const b of all) b.style.display = 'none'; $('btnBoxReset').disabled = true; return; }
+  $('btnBoxReset').disabled = !boxEdited();
+  const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
+  const toScreen = (p) => { pv.copy(p).project(camera); return pv.z > 1 ? null : [(pv.x + 1) / 2 * w, (1 - pv.y) / 2 * h]; };
+  const c = secBox.cur.getCenter(new THREE.Vector3());
+  const half = secBox.cur.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+  BOX_FACES.forEach(([ax, sg], i) => {
+    const d = new THREE.Vector3(); d[ax] = sg;
+    const p = c.clone().addScaledVector(d, half[ax]);
+    const sc = toScreen(p);
+    const b = boxUi.faces[i];
+    if (!sc || sc[0] < -20 || sc[1] < -20 || sc[0] > w + 20 || sc[1] > h + 20) { b.style.display = 'none'; return; }
+    const s2 = toScreen(p.clone().addScaledVector(d, Math.max(0.5, half[ax] * 0.2)));
+    b.style.display = 'grid';
+    b.style.left = `${sc[0]}px`;
+    b.style.top = `${sc[1]}px`;
+    b.firstChild.style.transform = `rotate(${s2 ? Math.atan2(s2[1] - sc[1], s2[0] - sc[0]) : 0}rad)`;
+  });
+  const sc = toScreen(c.clone().add(new THREE.Vector3(-half.x, half.y, -half.z))) || toScreen(c);
+  if (!sc) { boxUi.move.style.display = boxUi.reset.style.display = 'none'; return; }
+  boxUi.move.style.display = boxUi.reset.style.display = 'grid';
+  boxUi.move.style.left = `${sc[0] - 14}px`; boxUi.move.style.top = `${sc[1] - 22}px`;
+  boxUi.reset.style.left = `${sc[0] + 14}px`; boxUi.reset.style.top = `${sc[1] - 22}px`;
+}
+function trackBoxDrag(e, onMove) {
+  e.preventDefault();
+  e.stopPropagation();
+  const x0 = e.clientX, y0 = e.clientY;
+  const move = (ev) => { onMove(ev.clientX - x0, ev.clientY - y0); setSectionBox(secBox.cur); };
+  const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+}
+function worldPerPx(at) {
+  return 2 * camera.position.distanceTo(at) * Math.tan(camera.fov * Math.PI / 360) / renderer.domElement.clientHeight;
+}
+function dragFace(e, i) {
+  const [ax, sg] = BOX_FACES[i];
+  const c0 = secBox.cur.getCenter(new THREE.Vector3());
+  const half = secBox.cur.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+  const d = new THREE.Vector3(); d[ax] = sg;
+  const p = c0.clone().addScaledVector(d, half[ax]);
+  const rect = renderer.domElement.getBoundingClientRect();
+  const toPx = (v) => { pv.copy(v).project(camera); return new THREE.Vector2((pv.x + 1) / 2 * rect.width, (1 - pv.y) / 2 * rect.height); };
+  const L = Math.max(1, camera.position.distanceTo(p) * 0.1);
+  const dir = toPx(p.clone().addScaledVector(d, L)).sub(toPx(p));
+  const pxPerUnit = dir.length() / L;
+  dir.normalize();
+  const wpp = worldPerPx(p), h0 = half[ax];
+  trackBoxDrag(e, (dx, dy) => {
+    let t = pxPerUnit > 8 ? (dx * dir.x + dy * dir.y) / pxPerUnit : -dy * wpp;
+    t = Math.max(t, 0.05 - 2 * h0); // keep at least 5 cm
+    const cNew = c0.clone().addScaledVector(d, t / 2);
+    const hv = half.clone(); hv[ax] = h0 + t / 2;
+    secBox.cur.set(cNew.clone().sub(hv), cNew.clone().add(hv));
+  });
+}
+function dragMove(e) {
+  const c0 = secBox.cur.getCenter(new THREE.Vector3());
+  const half = secBox.cur.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+  const wpp = worldPerPx(c0);
+  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+  const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+  trackBoxDrag(e, (dx, dy) => {
+    const cNew = c0.clone().addScaledVector(right, dx * wpp).addScaledVector(up, -dy * wpp);
+    secBox.cur.set(cNew.clone().sub(half), cNew.clone().add(half));
+  });
+}
+afterRender = placeBoxUi;
+function resetSectionBox() {
+  if (!secBox.orig) return;
+  secBox.cur = secBox.orig.clone();
+  if (!$('optBox').checked) $('optBox').checked = true;
+  setSectionBox(secBox.cur);
+}
+
+function applyVisuals() {
+  const g = currentGroup();
+  const c = currentClash();
+  const hiA = new Map(), hiB = new Map(); // model id -> Set(element index)
+  const add = (map, r) => { if (!r) return; if (!map.has(r.m)) map.set(r.m, new Set()); map.get(r.m).add(r.e); };
+  if (g && !g.resolved) for (const x of g.clashes) { add(hiA, x.a); add(hiB, x.b); }
+  if (g && g.resolved) { const r = resolvedPair(g); add(hiA, r.a); add(hiB, r.b); }
+  const any = hiA.size + hiB.size > 0;
+  const dim = $('optDim').checked && any;
+  const only = $('optOnly').checked && any;
+  for (const m of state.models) {
+    const b = m.batch;
+    if (!b) continue;
+    const sa = hiA.get(m.id), sb = hiB.get(m.id);
+    m.parsed.elements.forEach((el, i) => {
+      const isA = sa?.has(i), isB = sb?.has(i);
+      if (isA || isB) {
+        const cur = c && ((isA && c.a.m === m.id && c.a.e === i) || (isB && c.b.m === m.id && c.b.e === i));
+        b.setVisibleAt(el.instanceId, true);
+        // item 2 is see-through so item 1 inside it (pipe in wall, sign in wall) stays visible
+        b.setColorAt(el.instanceId, flat(isA ? COL_A : COL_B, isA ? (cur || !c ? 1 : 0.55) : (cur || !c ? 0.5 : 0.3)));
+      } else if (only) {
+        b.setVisibleAt(el.instanceId, false);
+      } else {
+        const a = dim ? Math.min(0.12, el.color[3]) : el.color[3];
+        b.setVisibleAt(el.instanceId, a > 0.01);
+        if (a > 0.01) b.setColorAt(el.instanceId, natural(a));
+      }
+    });
+  }
+  redraw();
+}
+
+// picking: click an element that takes part in a clash to open its group
+const raycaster = new THREE.Raycaster();
+let downAt = null;
+renderer.domElement.addEventListener('pointerdown', (e) => { if (e.button === 0) downAt = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (!downAt || e.button !== 0) return;
+  const moved = Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]);
+  downAt = null;
+  if (moved > 5) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  const hits = raycaster.intersectObjects(state.models.map((m) => m.batch).filter(Boolean), false);
+  const planes = renderer.clippingPlanes;
+  for (const h of hits) {
+    if (planes.some((p) => p.distanceToPoint(h.point) < 0)) continue;
+    const m = state.models.find((x) => x.batch === h.object);
+    const ei = m.parsed.byInstance[h.batchId];
+    const el = m.parsed.elements[ei];
+    if (el.color[3] < 0.05) continue;
+    const k = state.view.findIndex((g) => !g.resolved && g.clashes.some((x) => (x.a.m === m.id && x.a.e === ei) || (x.b.m === m.id && x.b.e === ei)));
+    if (k >= 0) {
+      const ci = state.view[k].clashes.findIndex((x) => (x.a.m === m.id && x.a.e === ei) || (x.b.m === m.id && x.b.e === ei));
+      selectGroup(k, Math.max(0, ci));
+    } else {
+      toast(`${el.name}\nID ${el.tag || '-'} · ${el.ifcType} · ${m.disc} · no clash in the current list`, 'info', 4000);
+    }
+    return;
+  }
+});
+
+// =====================================================================================
+// details panel
+// =====================================================================================
+function elCard(cls, label, el, model) {
+  return `<div class="el ${cls}"><small>${label} · ${esc(model?.disc || '')}</small><b>${esc(el.name)}</b>
+    <small>ID ${esc(el.tag || '-')} · ${esc(el.ifcType)}</small><small>${esc(el.props?.Type || '')}</small><small>${esc(el.storey)} · ${esc(model?.name || '')}</small></div>`;
+}
+
+function renderDetails() {
+  const box = $('right');
+  const g = currentGroup();
+  if (!g) { box.innerHTML = '<div class="empty">Select a clash group in the list.</div>'; return; }
+  const statusSel = `<select id="dStatus">${STATUSES.map((s) => `<option${s === g.status ? ' selected' : ''}>${s}</option>`).join('')}</select>`;
+  const rec0 = g.resolved ? g.resolvedRec.rec : g.clashes[0].rec;
+  const assignee = `<select id="dAssign"><option value="">Assign to...</option>${['ARC', 'CST', 'MEP'].map((d) => `<option${rec0.assignee === d ? ' selected' : ''}>${d}</option>`).join('')}</select>`;
+  let body;
+  if (g.resolved) {
+    const i = g.resolvedRec.rec.info;
+    body = `<div class="card"><h4>Resolved since last run</h4>
+      <div class="pair"><div class="el a"><small>Item 1 · ${esc(i.a.model)}</small><b>${esc(i.a.name)}</b><small>ID ${esc(i.a.tag)} · ${esc(i.a.ifcType)}</small></div>
+      <div class="el b"><small>Item 2 · ${esc(i.b.model)}</small><b>${esc(i.b.name)}</b><small>ID ${esc(i.b.tag)} · ${esc(i.b.ifcType)}</small></div></div>
+      <div class="kv" style="margin-top:8px"><div>Type</div><div>${esc(i.kind)}</div><div>Was</div><div>${fmt(i.distMm)} mm</div><div>Location</div><div>${esc(g.grid || '-')} : ${esc(g.storey)}</div></div></div>`;
+  } else {
+    const c = currentClash();
+    const ea = elOf(c.a), eb = elOf(c.b);
+    const j = state.lastJump && state.lastJump.key === c.key ? state.lastJump.result : null;
+    body = `
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px"><b>${c.id} · <span class="badge k-${c.kind}" title="${esc(KIND_HELP[c.kind])}">${c.kind}</span></b>
+          <button class="btn revit small" id="dJump">Jump to Revit ➜</button></div>
+        <div class="pair">${elCard('a', 'Item 1', ea, modelOf(c.a))}${elCard('b', 'Item 2', eb, modelOf(c.b))}</div>
+        <div class="kv" style="margin-top:8px">
+          <div>${c.kind === 'Clearance' ? 'Distance' : 'Overlap'}</div><div>${c.kind === 'Clearance' ? fmt(c.distMm) + ' mm apart' : fmt(-c.distMm) + ' mm'}</div>
+          <div>Location</div><div>${esc(c.grid || '-')} : ${esc(c.storey)}</div>
+          <div>Test</div><div>${esc(c.testName)}</div>
+          <div>Found</div><div>${new Date(c.rec.first).toLocaleString('en-GB')}</div>
+        </div>
+        ${j ? `<div style="margin-top:8px;font-size:12px;padding:6px 8px;border-radius:6px;background:${j.ok ? '#ecfdf5' : '#fef2f2'}"><b>Revit:</b> ${esc(j.message)}</div>` : ''}
+      </div>
+      <div class="card"><h4>Clashes in this group (${g.clashes.length})</h4>
+        ${g.clashes.map((x, k) => { const b = elOf(x.b); return `<div class="cl${x === c ? ' sel' : ''}" data-c="${k}"><b>${x.id}</b><div style="min-width:0"><div class="s">${esc(b.name)}</div><div class="s">ID ${esc(b.tag || '-')} · ${x.kind}</div></div><span class="mono" style="font-size:11px">${fmt(x.distMm)}</span></div>`; }).join('')}
+      </div>`;
+  }
+  box.innerHTML = `
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><b style="font-size:14px">${g.id}</b><span class="badge st-${g.status}">${g.status}</span></div>
+      <div style="color:var(--muted);font-size:12px;margin:2px 0 8px">${esc(g.testName)} · ${esc(g.grid || '-')} : ${esc(g.storey)}</div>
+      <div class="row">${statusSel}${assignee}</div>
+    </div>${commentsCardHtml(g, rec0)}${body}`;
+  const recs = () => (g.resolved ? [g.resolvedRec.rec] : g.clashes.map((x) => x.rec));
+  $('dStatus').onchange = () => {
+    for (const r of recs()) r.status = $('dStatus').value;
+    for (const x of g.clashes) x.status = x.rec.status;
+    g.status = $('dStatus').value;
+    saveDb(db);
+    fillFilters();
+    renderList();
+    renderDetails();
+  };
+  $('dAssign').onchange = () => { for (const r of recs()) r.assignee = $('dAssign').value; saveDb(db); };
+  bindCommentsCard(g, recs);
+  if (!g.resolved) {
+    $('dJump').onclick = jumpToRevit;
+    box.querySelectorAll('.cl').forEach((r) => r.addEventListener('click', () => { state.sel.c = Number(r.dataset.c); showSelection(true); renderDetails(); }));
+  }
+}
+
+// =====================================================================================
+// team comments (shared folder, see comments.js). A comment belongs to a clash group: it keeps the keys of the
+// group's clashes (test + both GlobalIds), so it is found again in later runs.
+// =====================================================================================
+injectCommentCss();
+const comments = createComments({ toast, onChange: () => onCommentsChange() });
+window.__mcComments = comments;
+function groupKeys(g) { return g.resolved ? [g.resolvedRec.key] : g.clashes.map((c) => c.key); }
+function groupGuids(g) {
+  if (g.resolved) { const i = g.resolvedRec.rec.info; return [i.a.guid, i.b.guid]; }
+  const c = g.clashes[0];
+  return [elOf(c.a).guid, elOf(c.b).guid];
+}
+function groupComments(g) { return comments.forClash(groupKeys(g), groupGuids(g)); }
+function groupCommentText(g, old) {
+  const t = threadsText(groupComments(g));
+  return [t, old ? `(old note) ${old}` : ''].filter(Boolean).join('\n');
+}
+function cmtBadge(g) {
+  const list = groupComments(g);
+  if (!list.length) return '';
+  const open = list.filter((c) => c.status !== 'resolved').length;
+  return `<span class="mcc-badge${open ? '' : ' done'}" title="${list.length} comment(s), ${open} open">💬${open || list.length}</span>`;
+}
+function mmFromScene(v) {
+  const [ox, oy, oz] = state.origin || [0, 0, 0];
+  return [(v.x + ox) * 1000, -(v.z + oz) * 1000, (v.y + oy) * 1000];
+}
+function sceneFromMm(a) {
+  const [ox, oy, oz] = state.origin || [0, 0, 0];
+  return new THREE.Vector3(a[0] / 1000 - ox, a[2] / 1000 - oy, -a[1] / 1000 - oz);
+}
+function captureView() {
+  const b = secBox.cur && $('optBox').checked ? secBox.cur : null;
+  return { camera: mmFromScene(camera.position), target: mmFromScene(controls.target), box: b ? { min: mmFromScene(b.min), max: mmFromScene(b.max) } : null };
+}
+function clashTarget(g) {
+  const [guid, guid2] = groupGuids(g);
+  let name, model;
+  if (g.resolved) { const i = g.resolvedRec.rec.info; name = `${i.a.name} × ${i.b.name}`; model = `${i.a.model} × ${i.b.model}`; }
+  else { const c = g.clashes[0]; name = `${elOf(c.a).name} × ${elOf(c.b).name}`; model = `${modelOf(c.a).name} × ${modelOf(c.b).name}`; }
+  return { kind: 'clash', mode: 'clash', clashKeys: groupKeys(g), guid, guid2, name, group: g.id, testName: g.testName, storey: g.storey, grid: g.grid || '', model };
+}
+function commentsCardHtml(g, rec0) {
+  const list = groupComments(g);
+  const open = list.find((c) => c.id === state.cmtOpen);
+  const old = rec0.comment ? `<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px;margin:6px 0;font-size:12px"><b>Old note</b> <small style="color:#64748b">this browser only</small>
+    <div style="white-space:pre-wrap;margin:3px 0">${esc(rec0.comment)}</div><button class="mcc-link" id="dOldShare">Make it an issue for the team</button> <button class="mcc-link" id="dOldDel">Delete</button></div>` : '';
+  return `<div class="card" id="cmtCard"><h4 style="display:flex;align-items:center">Issues ${list.length ? `(${list.length})` : ''}
+      <span style="margin-left:auto;display:flex;gap:4px"><button class="btn small" id="cmtTable" title="All issues in a table, with filters">☰ Table</button><button class="btn small primary" id="cmtCardNew" title="New issue on this clash group, with a screenshot">+ New issue</button></span></h4>
+    <div style="margin:0 -4px 8px;border:1px solid #e2e8f0;border-radius:6px">${barHtml(comments)}</div>
+    ${old}${list.length ? list.map((c) => c === open ? `<div style="border:1px solid #bae6fd;border-radius:8px;padding:8px;margin:6px 0"><div class="mcc-link" data-close="1" style="float:right">▲</div>${issues.detailHtml(c, { tab: state.cmtTab })}</div>` : itemHtml(c, false)).join('')
+      : '<div style="color:var(--muted);font-size:12px">No issues on this clash group.</div>'}</div>`;
+}
+function bindCommentsCard(g, recs) {
+  const card = $('cmtCard');
+  if (!card) return;
+  bindBar(card, comments);
+  $('cmtCardNew').onclick = () => issues.openNew();
+  $('cmtTable').onclick = () => issues.openTable();
+  card.querySelectorAll('.mcc-item').forEach((el) => el.addEventListener('click', () => { state.cmtOpen = el.dataset.id; state.cmtTab = 'shot'; renderDetails(); }));
+  card.querySelector('[data-close]')?.addEventListener('click', () => { state.cmtOpen = null; renderDetails(); });
+  const c = groupComments(g).find((x) => x.id === state.cmtOpen);
+  if (c) issues.bindDetail(card, c, { rerender: (tab) => { state.cmtTab = tab; renderDetails(); }, onDeleted: () => { state.cmtOpen = null; } });
+  const clearOld = () => { for (const r of recs()) r.comment = ''; saveDb(db); renderDetails(); };
+  if ($('dOldShare')) $('dOldShare').onclick = async () => { const r = await issues.openNew({ title: recs()[0].comment.split('\n')[0].slice(0, 80), text: recs()[0].comment }); if (r) clearOld(); };
+  if ($('dOldDel')) $('dOldDel').onclick = () => { if (confirm('Delete this old note?')) clearOld(); };
+}
+function applyCommentView(c) {
+  const keys = new Set(c.target?.clashKeys || []);
+  const k = state.view.findIndex((g) => groupKeys(g).some((x) => keys.has(x)));
+  if (k < 0) { toast('This clash is not in the current list (run the tests or check the filters).', 'warn', 5000); return false; }
+  state.cmtOpen = c.id;
+  if (k !== state.sel.g) selectGroup(k, 0, {});
+  if (!c.view) return true;
+  if (c.view.box && $('optBox').checked) {
+    const a = sceneFromMm(c.view.box.min), b = sceneFromMm(c.view.box.max);
+    secBox.cur = new THREE.Box3(a.clone().min(b), a.clone().max(b));
+    setSectionBox(secBox.cur);
+  }
+  camera.position.copy(sceneFromMm(c.view.camera));
+  controls.target.copy(sceneFromMm(c.view.target));
+  controls.update();
+  redraw();
+  return true;
+}
+function onCommentsChange() {
+  if (!state.ran) return;
+  renderList();
+  const a = document.activeElement;
+  if (!(a && a.closest?.('#cmtCard') && a.matches('input,textarea,select'))) renderDetails();
+}
+const issues = createIssueUi({
+  cm: comments, toast,
+  newContext: () => { const g = currentGroup(); if (!g) { toast('Select a clash group first.', 'warn'); return null; } return { target: clashTarget(g), view: captureView() }; },
+  snapshot: () => snapshot(960, Math.round(960 * renderer.domElement.height / renderer.domElement.width)),
+  onView: (c) => applyCommentView(c),
+  onJump: (c) => { if (applyCommentView(c)) jumpToRevit(); },
+  onCreated: (r) => { state.cmtOpen = r.id; state.cmtTab = 'shot'; renderDetails(); }
+});
+window.__mcIssues = issues;
+$('btnIssues').addEventListener('click', () => issues.openTable());
+function updateIssueCount() {
+  const n = comments.threads().filter((c) => c.status === 'active').length;
+  $('issueCount').innerHTML = n ? `<span class="mcc-badge">${n}</span>` : '';
+}
+comments.subscribe(updateIssueCount);
+
+// =====================================================================================
+// Revit bridge
+// =====================================================================================
+async function bridgeFetch(path, body) {
+  const res = await fetch(BRIDGE + path, { method: body ? 'POST' : 'GET', headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+  return res.json();
+}
+async function pollBridge() {
+  try {
+    const h = await bridgeFetch('/health');
+    state.bridge = { online: true, version: h.bridgeVersion || '', revit: h.revit || '', document: h.document || '' };
+  } catch (_) {
+    state.bridge = { online: false, version: '' };
+  }
+  const b = state.bridge;
+  $('bridgeDot').className = 'dot ' + (b.online ? 'ok' : 'bad');
+  $('bridgeText').textContent = b.online ? `Revit ${String(b.revit).split(' ')[0]}${b.document ? ' · ' + b.document : ''}` : 'Revit: not connected';
+}
+function computeAnchors() {
+  const items = [];
+  for (const m of state.models) for (const e of m.parsed.elements) items.push({ guid: e.guid, bboxMm: e.bboxMm, status: 'unchanged' });
+  return pickAnchors(items, 40);
+}
+function payload(el) {
+  const bb = el.bboxMm;
+  return { globalId: el.guid, tag: el.tag, name: el.name, category: el.ifcType, status: null, bboxMm: { minX: bb[0], minY: bb[1], minZ: bb[2], maxX: bb[3], maxY: bb[4], maxZ: bb[5] } };
+}
+/** Scene box (metres, Y up) -> IFC mm box for the add-in, so Revit uses the same Section Box as this page. */
+function boxToSection(box) {
+  const [ox, oy, oz] = state.origin || [0, 0, 0];
+  const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
+  return {
+    centerMm: { x: (c.x + ox) * 1000, y: -(c.z + oz) * 1000, z: (c.y + oy) * 1000 },
+    halfMm: { x: s.x * 500, y: s.z * 500, z: s.y * 500 },
+    axisXDeg: 0
+  };
+}
+async function jumpToRevit() {
+  const c = currentClash();
+  if (!c) { toast('Select a clash first.', 'warn'); return; }
+  const ma = modelOf(c.a);
+  $('btnJump').disabled = true;
+  try {
+    const r = await bridgeFetch('/focus', {
+      items: [payload(elOf(c.a)), payload(elOf(c.b))],
+      anchors: state.anchors,
+      padMm: 500,
+      section: $('optBox').checked && secBox.cur ? boxToSection(secBox.cur) : null,
+      colorize: false,
+      coordinateBase: ma.coordinateBase || null,
+      sourceFile: ma.name
+    });
+    state.lastJump = { key: c.key, result: r };
+    renderDetails();
+    toast('Revit: ' + r.message, r.ok ? 'success' : 'warn', r.ok ? 4000 : 7000);
+  } catch (_) {
+    toast('Cannot connect to Revit (port 48591).\nOpen Revit with the Model Compare add-in and try again.', 'error', 8000);
+  } finally {
+    $('btnJump').disabled = false;
+  }
+}
+
+// =====================================================================================
+// reports
+// =====================================================================================
+function reportRows() {
+  const rows = [];
+  for (const g of state.view) {
+    if (g.resolved) {
+      const i = g.resolvedRec.rec.info, r = g.resolvedRec.rec;
+      rows.push({ g, id: '', kind: i.kind, status: 'Resolved', dist: i.distMm, grid: g.grid, storey: g.storey, a: i.a, b: i.b, comment: groupCommentText(g, r.comment), assignee: r.assignee, point: i.pointMm, test: i.testName });
+      continue;
+    }
+    for (const c of g.clashes) {
+      const ea = elOf(c.a), eb = elOf(c.b);
+      rows.push({
+        g, id: c.id, kind: c.kind, status: c.rec.status, dist: c.distMm, grid: c.grid, storey: c.storey, test: c.testName,
+        a: { tag: ea.tag, name: ea.name, ifcType: ea.ifcType, guid: ea.guid, model: modelOf(c.a).name, disc: modelOf(c.a).disc, type: ea.props?.Type || '' },
+        b: { tag: eb.tag, name: eb.name, ifcType: eb.ifcType, guid: eb.guid, model: modelOf(c.b).name, disc: modelOf(c.b).disc, type: eb.props?.Type || '' },
+        comment: groupCommentText(g, c.rec.comment), assignee: c.rec.assignee, point: c.pointMm.map(Math.round)
+      });
+    }
+  }
+  return rows;
+}
+const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '');
+
+function exportExcel() {
+  if (!state.view.length) { toast('No clashes to export (run the tests, check the filters).', 'warn'); return; }
+  const rows = reportRows();
+  const head = ['Group', 'Clash', 'Test', 'Type', 'Status', 'Distance (mm)', 'Grid', 'Storey', 'Assigned to', 'Comment',
+    'Item 1 discipline', 'Item 1 Element ID', 'Item 1 name', 'Item 1 IFC class', 'Item 1 file',
+    'Item 2 discipline', 'Item 2 Element ID', 'Item 2 name', 'Item 2 IFC class', 'Item 2 file',
+    'X (mm)', 'Y (mm)', 'Z (mm)', 'Item 1 GlobalId', 'Item 2 GlobalId'];
+  const data = [head, ...rows.map((r) => [r.g.id, r.id, r.test, r.kind, r.status, r.dist, r.grid, r.storey, r.assignee || '', r.comment || '',
+    r.a.disc || '', r.a.tag || '', r.a.name, r.a.ifcType, r.a.model, r.b.disc || '', r.b.tag || '', r.b.name, r.b.ifcType, r.b.model,
+    r.point?.[0] ?? '', r.point?.[1] ?? '', r.point?.[2] ?? '', r.a.guid, r.b.guid])];
+  const sum = [['Clash report - Model Compare'], ['Date', new Date().toLocaleString('en-GB')],
+    ...state.models.map((m) => [`File (${m.disc})`, m.name]),
+    ['Groups', state.view.length], ['Clashes', rows.length],
+    ...STATUSES.map((s) => [s, rows.filter((r) => r.status === s).length]),
+    ...KINDS.map((k) => [k, rows.filter((r) => r.kind === k).length])];
+  const blob = buildXlsx([
+    { name: 'Summary', rows: sum, widths: [22, 60] },
+    { name: 'Issues', rows: issueRows(comments.threads().filter((c) => c.target?.kind === 'clash')), widths: [6, 40, 10, 18, 11, 18, 16, 50, 40, 22, 11, 26, 16, 24, 60], freeze: true, filter: true },
+    { name: 'Clashes', rows: data, widths: [8, 8, 22, 12, 10, 12, 10, 16, 12, 60, 9, 12, 45, 22, 30, 9, 12, 45, 22, 30, 12, 12, 12, 24, 24], freeze: true, filter: true }
+  ]);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `Model_Compare_Clash_${stamp()}.xlsx`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast(`Excel saved: ${fmt(rows.length)} clashes.`, 'success');
+}
+
+let pdfLib = null;
+function loadScript(src) {
+  return new Promise((resolve, reject) => { const s = document.createElement('script'); s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('cannot load ' + src)); document.head.appendChild(s); });
+}
+async function loadPdf() {
+  if (pdfLib) return pdfLib;
+  const base = new URL('./vendor/', import.meta.url).href;
+  await loadScript(base + 'jspdf.umd.min.js');
+  await loadScript(base + 'jspdf.plugin.autotable.min.js');
+  const { jsPDF } = window.jspdf;
+  const auto = window.autoTable?.default || window.autoTable || ((doc, o) => doc.autoTable(o));
+  pdfLib = { jsPDF, autoTable: auto };
+  return pdfLib;
+}
+function snapshot(w, h) {
+  const old = renderer.getSize(new THREE.Vector2());
+  const oldAspect = camera.aspect;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.render(scene, camera);
+  const url = renderer.domElement.toDataURL('image/jpeg', 0.82);
+  renderer.setSize(old.x, old.y, false);
+  camera.aspect = oldAspect;
+  camera.updateProjectionMatrix();
+  redraw();
+  return url;
+}
+
+async function exportPdf() {
+  const groups = state.view.filter((g) => !g.resolved);
+  if (!groups.length) { toast('No clash groups to report (run the tests, check the filters).', 'warn'); return; }
+  const MAXG = 300;
+  if (groups.length > MAXG) toast(`${fmt(groups.length)} groups shown: the PDF takes the first ${MAXG}. Narrow the filters for the rest.`, 'warn', 8000);
+  let lib;
+  try { lib = await loadPdf(); } catch (e) { toast('Could not load the PDF library: ' + e.message, 'error'); return; }
+  const { jsPDF, autoTable } = lib;
+  const list = groups.slice(0, MAXG);
+  const saved = { sel: { ...state.sel }, cam: camera.position.clone(), target: controls.target.clone(), box: $('optBox').checked, dim: $('optDim').checked };
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const W = 297, H = 210, M = 12;
+  doc.setFontSize(18); doc.setTextColor(20, 32, 51); doc.text('Clash Report', M, 18);
+  doc.setFontSize(9); doc.setTextColor(90);
+  doc.text(`${new Date().toLocaleString('en-GB')}   ·   ${state.models.map((m) => `${m.disc}: ${m.name}`).join('   ')}`, M, 24, { maxWidth: W - 2 * M });
+  const allRows = list.flatMap((g) => g.clashes);
+  autoTable(doc, {
+    startY: 30, margin: { left: M }, tableWidth: 200, theme: 'grid',
+    head: [['Groups', 'Clashes', ...STATUSES.slice(0, 3), ...KINDS]],
+    body: [[list.length, allRows.length, ...STATUSES.slice(0, 3).map((s) => allRows.filter((c) => c.rec.status === s).length), ...KINDS.map((k) => allRows.filter((c) => c.kind === k).length)]],
+    styles: { fontSize: 9, halign: 'center' }, headStyles: { fillColor: [51, 65, 85] }
+  });
+  busy(true, 'Creating the PDF report...', '', 0);
+  $('optBox').checked = true;
+  $('optDim').checked = true;
+  const shotW = 640, shotH = 480, IMG_W = 46, IMG_H = IMG_W * shotH / shotW;
+  let y = doc.lastAutoTable.finalY + 6;
+  try {
+    for (let n = 0; n < list.length; n++) {
+      const g = list[n];
+      busy(true, 'Creating the PDF report...', `Group ${n + 1} of ${list.length}`, n / list.length);
+      await new Promise((r) => setTimeout(r, 0));
+      state.sel = { g: state.view.indexOf(g), c: 0 };
+      showSelection(false);
+      const c = g.clashes[0];
+      const bx = clashBox(c);
+      const ctr = bx.getCenter(new THREE.Vector3());
+      const r = bx.getSize(new THREE.Vector3()).length() / 2 + 0.5;
+      const dist = r / Math.sin((camera.fov * Math.PI) / 360);
+      controls.target.copy(ctr);
+      camera.position.copy(ctr).addScaledVector(new THREE.Vector3(1, 0.8, 1).normalize(), dist);
+      camera.near = Math.max(0.02, dist / 2000);
+      camera.updateProjectionMatrix();
+      const img = snapshot(shotW, shotH);
+      if (y + IMG_H + 20 > H - 12) { doc.addPage(); y = M; }
+      const body = g.clashes.map((x) => {
+        const ea = elOf(x.a), eb = elOf(x.b);
+        return [x.id, { content: x.kind, kind: x.kind }, x.rec.status, x.kind === 'Clearance' ? `${fmt(x.distMm)}` : `${fmt(x.distMm)}`,
+          `Element ID:\n${ea.tag || '-'}`, `${ea.name}\n${ea.ifcType.replace(/^IFC/, '')}`, `Element ID:\n${eb.tag || '-'}`, `${eb.name}\n${eb.ifcType.replace(/^IFC/, '')}`, groupCommentText(g, x.rec.comment)];
+      });
+      autoTable(doc, {
+        startY: y, margin: { left: M, right: M, bottom: 12, top: M }, theme: 'grid',
+        head: [
+          [{ content: `${g.id}    ${g.testName}    ${g.grid ? g.grid + ' : ' : ''}${g.storey}\n${g.clashes.length} clash${g.clashes.length > 1 ? 'es' : ''} · status ${g.status}${g.clashes[0].rec.assignee ? ' · assigned to ' + g.clashes[0].rec.assignee : ''}`,
+            colSpan: 9, img, styles: { minCellHeight: IMG_H + 3, fillColor: [241, 245, 249], fontSize: 9, textColor: [20, 32, 51], valign: 'middle', halign: 'left', cellPadding: { left: IMG_W + 5, top: 2, bottom: 2, right: 2 } } }],
+          ['Clash', 'Type', 'Status', 'Dist. (mm)', 'Item 1 ID', 'Item 1', 'Item 2 ID', 'Item 2', 'Comments']
+        ],
+        body,
+        showHead: 'everyPage',
+        rowPageBreak: 'avoid',
+        styles: { fontSize: 7.5, cellPadding: 1.3, overflow: 'linebreak', valign: 'middle', lineColor: [203, 213, 225] },
+        headStyles: { fillColor: [37, 99, 235], valign: 'middle' },
+        columnStyles: { 0: { cellWidth: 14, fontStyle: 'bold' }, 1: { cellWidth: 20 }, 2: { cellWidth: 16 }, 3: { cellWidth: 15 }, 4: { cellWidth: 22 }, 5: { cellWidth: 70 }, 6: { cellWidth: 22 }, 7: { cellWidth: 70 } },
+        didParseCell: (d) => {
+          if (d.section === 'body' && d.cell.raw && d.cell.raw.kind) {
+            d.cell.styles.textColor = { Hard: [220, 38, 38], Penetration: [37, 99, 235], Clearance: [147, 51, 234] }[d.cell.raw.kind];
+            d.cell.styles.fontStyle = 'bold';
+          }
+        },
+        didDrawCell: (d) => {
+          if (d.section === 'head' && d.cell.raw && d.cell.raw.img) {
+            const h = Math.min(IMG_H, d.cell.height - 2);
+            doc.addImage(d.cell.raw.img, 'JPEG', d.cell.x + 1.5, d.cell.y + (d.cell.height - h) / 2, h * shotW / shotH, h);
+          }
+        }
+      });
+      y = doc.lastAutoTable.finalY + 5;
+    }
+    const n = doc.getNumberOfPages();
+    for (let p = 1; p <= n; p++) {
+      doc.setPage(p); doc.setFontSize(8); doc.setTextColor(120);
+      doc.text('Model Compare · Clash report', M, H - 6);
+      doc.text(`Page ${p} / ${n}`, W - M, H - 6, { align: 'right' });
+    }
+    doc.save(`Model_Compare_Clash_${stamp()}.pdf`);
+    toast(`PDF report with ${list.length} groups saved to your Downloads folder.`, 'success', 6000);
+  } catch (e) {
+    toast('PDF error: ' + e.message, 'error', 10000);
+  } finally {
+    busy(false);
+    $('optBox').checked = saved.box;
+    $('optDim').checked = saved.dim;
+    state.sel = saved.sel;
+    showSelection(false);
+    camera.position.copy(saved.cam);
+    controls.target.copy(saved.target);
+    controls.update();
+    redraw();
+  }
+}
+
+// =====================================================================================
+// wiring
+// =====================================================================================
+$('files').addEventListener('change', (e) => { addFiles(e.target.files, addDisc); e.target.value = ''; });
+for (const el of [viewport, $('left')]) {
+  el.addEventListener('dragover', (e) => e.preventDefault());
+  el.addEventListener('drop', (e) => { e.preventDefault(); toast('Drop the file on the ARC, MEP or CST box on the left, so the discipline is clear.', 'warn', 6000); });
+}
+$('btnRun').onclick = runTests;
+$('btnJump').onclick = jumpToRevit;
+$('btnExcel').onclick = exportExcel;
+$('btnPdf').onclick = exportPdf;
+$('btnFit').onclick = () => fitBox(sceneBounds());
+$('btnFitClash').onclick = () => showSelection(true);
+$('optBox').onchange = () => setSectionBox($('optBox').checked ? secBox.cur : null);
+$('btnBoxReset').onclick = resetSectionBox;
+$('optDim').onchange = applyVisuals;
+$('optOnly').onchange = applyVisuals;
+$('search').addEventListener('input', applyFilters);
+$('fTest').onchange = applyFilters;
+$('fStorey').onchange = applyFilters;
+window.addEventListener('keydown', (e) => {
+  if (e.target.closest('input, textarea, select')) return;
+  if (document.querySelector('#mccOv.open, dialog.mcc-dlg[open]')) return;
+  const k = e.key.toLowerCase();
+  if (k === 'n' || k === 'arrowdown') { e.preventDefault(); selectGroup(Math.min(state.view.length - 1, state.sel.g + 1)); }
+  else if (k === 'p' || k === 'arrowup') { e.preventDefault(); selectGroup(Math.max(0, state.sel.g - 1)); }
+  else if (k === 'j') jumpToRevit();
+  else if (k === 'f') showSelection(true);
+});
+
+renderTests();
+renderModels();
+pollBridge();
+setInterval(pollBridge, 5000);
+window.__mcClash = state; // diagnostics in the browser console
