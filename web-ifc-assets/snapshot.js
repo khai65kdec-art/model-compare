@@ -127,7 +127,7 @@ export function snapshotToParsed(raw, origin) {
   const els = raw.elements;
   let org = origin;
   if (!org) {
-    const f = els.find((e) => Array.isArray(e.bbox));
+    const f = els.find((e) => Array.isArray(e.bbox) && e.bbox.length === 6 && !CAD_CAT_RE.test(String(e.cat || '')) && !NON_MODEL_CAT_RE.test(String(e.cat || '')));
     org = f ? [Math.round(((f.bbox[0] + f.bbox[3]) / 2000) / 100) * 100, Math.round(((f.bbox[2] + f.bbox[5]) / 2000) / 100) * 100, Math.round((-(f.bbox[1] + f.bbox[4]) / 2000) / 100) * 100] : [0, 0, 0];
   }
   const elements = [];

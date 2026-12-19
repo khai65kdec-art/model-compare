@@ -199,6 +199,15 @@ onResize();
 
 let needsRender = true;
 controls.addEventListener('change', () => { needsRender = true; });
+let userMovedCamera = false;
+controls.addEventListener('start', () => { userMovedCamera = true; });
+/** Fit the camera again once the layout and the geometry have settled, unless the user already moved it. */
+function refitSoon() {
+  userMovedCamera = false;
+  for (const ms of [120, 600]) {
+    setTimeout(() => { if (!userMovedCamera && state.items.length) fitBox(sceneBounds(), 'iso'); }, ms);
+  }
+}
 function loop() {
   requestAnimationFrame(loop);
   const moved = controls.update();
@@ -487,11 +496,26 @@ function updateSelectionOverlay() {
 // ---------------- clipping -----------------
 function sceneBounds(onlyChanged = false) {
   const box = new THREE.Box3();
-  const tmp = new THREE.Box3();
+  const boxes = [];
   for (const it of state.items) {
     if (onlyChanged && it.status === 'unchanged') continue;
-    box.union(bboxMmToScene(it.bboxMm, tmp));
+    boxes.push(bboxMmToScene(it.bboxMm, new THREE.Box3()).clone());
   }
+  // Ignore far-away outliers (one stray element can make the whole model look tiny):
+  // with 20+ elements, keep those that touch the 2%-98% range of the centres, widened by half its size.
+  let use = boxes;
+  if (boxes.length >= 20) {
+    const lo = [0, 0, 0], hi = [0, 0, 0];
+    ['x', 'y', 'z'].forEach((ax, k) => {
+      const c = boxes.map((b) => (b.min[ax] + b.max[ax]) / 2).sort((a, b) => a - b);
+      const a = c[Math.floor(c.length * 0.02)], z = c[Math.min(c.length - 1, Math.ceil(c.length * 0.98) - 1)];
+      const pad = Math.max(1, (z - a) * 0.5);
+      lo[k] = a - pad; hi[k] = z + pad;
+    });
+    use = boxes.filter((b) => b.max.x >= lo[0] && b.min.x <= hi[0] && b.max.y >= lo[1] && b.min.y <= hi[1] && b.max.z >= lo[2] && b.min.z <= hi[2]);
+    if (!use.length) use = boxes;
+  }
+  for (const b of use) box.union(b);
   if (box.isEmpty()) box.set(new THREE.Vector3(-10, 0, -10), new THREE.Vector3(10, 10, 10));
   return box;
 }
@@ -996,7 +1020,7 @@ function recompare(fit) {
   rebuildRows();
   applyVisuals();
   renderInspector();
-  if (fit) fitBox(sceneBounds(), 'iso');
+  if (fit) { fitBox(sceneBounds(), 'iso'); refitSoon(); }
   if (clip.boxOn) { boxFromSliders(); updateClipping(); }
   hooks.locations?.();
 }

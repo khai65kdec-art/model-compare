@@ -15,6 +15,7 @@ Compare Revit versions without exporting IFC (branch `feature/snapshot-compare`)
 - Not verified in real Revit: automatic snapshots after Sync / Save to cloud, opening older versions from Version history, and UniqueId stability across cloud versions. Verified: manual snapshot of a local model in Revit 2027.
 - Tests: `node --test tests/` (snapshot reading, comparison, meshes, 20 000 elements).
 - Comparing a snapshot with an IFC file only compares data, added and deleted elements (no geometry changes).
+- Web fix: after Compare the 3D view now frames the model correctly. Fit all ignores far-away outlier elements (2%-98% of the element centres), fits again after 0.1 s and 0.6 s unless you already moved the camera, and the scene origin comes from the first real model element (not a CAD import or sheet).
 
 ## [1.0.0] - 2026-12-19
 First version published on GitHub.
