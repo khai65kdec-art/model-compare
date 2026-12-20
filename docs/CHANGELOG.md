@@ -2,8 +2,8 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
-## [Unreleased] - add-in 2.6.0
-Compare Revit versions without exporting IFC (branch `feature/snapshot-compare`).
+## [1.1.0] - first public release (add-in 2.6.5)
+Compare Revit versions without exporting IFC (snapshots). The web app is open source (MIT); the Revit add-in is a free closed-source download.
 
 - Add-in: **Snapshot** button in the Model Compare ribbon panel. It saves the open model (identity, level, position box, volume/area, all instance and type parameters) as a compressed `.mcsnap.json.gz` file, in a few seconds.
 - Add-in: a snapshot is also saved automatically after every Sync with Central (switch off with `"autoSnapshot": false` in `%APPDATA%\ModelCompare\settings.json`). The last 50 per model are kept.

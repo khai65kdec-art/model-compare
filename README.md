@@ -1,36 +1,55 @@
 # Model Compare
 
-Compare two versions of a Revit model in a web viewer, then jump straight to any changed element in Revit: the add-in opens a 3D view with a Section Box around it, so you don't have to hunt for it.
+**See what changed between two versions of a Revit model, then jump straight to it in Revit.** Compare two IFC files (or two Revit snapshots), click a changed element, and the add-in opens a 3D view with a Section Box around it. No more hunting.
+
+![Model Compare demo: load two versions, compare, click a change](docs/images/demo.gif)
 
 - Compare two IFC files, or two Revit **snapshots** (no IFC export needed, also for cloud models).
 - Dalux-style viewer: section cuts on X / Y / Z, filters, isolate / hide / ghost, measure.
 - Clash page (ARC / CST / MEP), team issues shared through a synced folder, Excel and PDF reports.
 - Everything runs offline on your PC. No model data leaves the machine.
 
-> **Open and closed parts.** The web app in this repository (viewer, compare, clash, issues, reports) is open source under the MIT License.
-> The **Revit add-in is closed source**. It is not in this repository. It is free to use and is published as ready-built DLLs on the [Releases](../../releases) page, under the terms in `EULA.txt` inside each release.
+> **Open and closed parts.** The web app in this repository (viewer, compare, clash, issues, reports) is open source under the **MIT License**.
+> The **Revit add-in is closed source**. It is not in this repository. It is free to use and is published as ready-built DLLs on the [Releases](../../releases) page, under the terms of `EULA.txt` inside each release.
 
-![Compare two versions](docs/images/compare.png)
+## Quickstart (3 steps)
+**Needs:** Windows 10/11, Chrome or Edge, and for Jump / Section Box Autodesk Revit **2020 to 2027**. No admin rights, no .NET SDK.
 
-| Changed locations, each with Section Box / Jump | Clash groups between disciplines |
-|---|---|
-| ![Locations](docs/images/locations.png) | ![Clash](docs/images/clash.png) |
+1. Download `ModelCompare_<version>.zip` from [Releases](../../releases), right-click > **Extract All** into a normal folder (not inside the zip, not a network drive).
+2. Close Revit and double-click `Install-ModelCompare.bat`.
+3. Open Revit and choose **Always Load**. Click **Add-Ins > Model Compare > Model Compare**: the web app opens in your browser. Add two IFC files (or snapshots) and press **Compare**.
 
-*Screenshots use the synthetic Substation sample in `examples/`.*
+**Windows SmartScreen or antivirus warns?** The DLLs are not code-signed yet, so Windows may say "unknown publisher". Right-click the downloaded zip > Properties > tick **Unblock** before extracting (the installer also does this for the extracted files). Compare the zip's SHA-256 with the `.sha256` file on the release page if you want to verify it. In Revit, the "unsigned add-in" prompt appears once: choose **Always Load**.
 
-## Try it without Revit
-1. Install Chrome or Edge on Windows.
-2. Double-click `Start-WebApp.bat` and open http://localhost:48592/app (any static file server also works).
-3. Add the sample files from `examples/Substation/` (ARC, CST, MEP, MEP_rev2) in the Clash page, or two IFC files of your own in Compare.
+**No Revit, or just want to look first?** Double-click `Start-WebApp.bat` (in the zip or the repo), open http://localhost:48592/app and load the files in `examples/Substation/` (see below). Only Jump / Section Box / Snapshots need the add-in.
 
-Don't open `index.html` straight from disk (file://): the browser can't load IFC files that way. `node scripts/build-single-html.cjs` makes a single file that does open by double-click.
+## Try it in one minute (sample files)
+`examples/Substation/` has a small synthetic 2-storey substation (made by `examples/make-substation.py`, no real project data):
+- **Compare**: file A `Substation_MEP.ifc`, file B `Substation_MEP_rev2.ifc`. You get 3 geometry changes (a transformer, a light fitting, a duct).
+- **Clash**: add `Substation_ARC.ifc`, `Substation_CST.ifc`, `Substation_MEP.ifc` in their own discipline boxes and press **Run clash tests**. You get 10 clashes in 8 groups.
 
-## Add Jump / Section Box / Snapshots (needs the add-in)
-1. Download `ModelCompare_<version>.zip` from [Releases](../../releases) and unzip it into a normal folder.
-2. Close Revit, double-click `Install-ModelCompare.bat` (no admin rights, no SDK; Revit 2020 to 2027).
-3. Open Revit, choose **Always Load**. The ribbon shows **Add-Ins > Model Compare**.
+![Locations](docs/images/locations.png)
 
-The web app talks to the add-in over `http://localhost:48591` (`/health`, `/focus`, `/colorize`, `/section`, `/snapshot(s)`). Nothing is sent to the internet.
+![Clash groups](docs/images/clash.png)
+
+## Limits (so you know before you try)
+- Tested with IFC2X3 exports from Revit, about 10 000 elements and 1.5 million faces. Bigger models work but load slower and use more browser memory (the IFC is read in your browser).
+- Windows only for the add-in. Chrome or Edge only for the web app (shared issue folders use the File System Access API).
+- The first Jump in a Revit session takes about 30 s (the add-in indexes the model and loaded links); later jumps take under a second.
+- Snapshots keep a coarse 3D mesh per element (up to 4000 triangles, larger elements become boxes), so geometry changes are found by size, position, volume and area, not by exact surface.
+- Comparing a snapshot with an IFC file compares data, added and deleted elements only (no geometry changes).
+- Not yet verified in real Revit: automatic snapshots after Sync / Save to cloud, older cloud versions from Version history, and UniqueId stability across cloud versions. Manual snapshots are verified.
+
+## How it is built
+```
+ Browser (this repo, MIT)                       Revit (closed-source add-in)
+ index.html + web-ifc-assets/                   ModelCompare add-in (DLL from Releases)
+  - web-ifc (WASM) reads IFC                      - HTTP bridge on http://localhost:48591
+  - compare.js diff by GlobalId/geometry  <---->  - /focus     section box + select
+  - three.js viewer, section, filters             - /colorize  colour changed elements
+  - clash, issues, Excel / PDF                    - /snapshot(s) save and list snapshots
+```
+The web app is plain ES modules with no build step and works offline. It talks to the add-in only over `localhost`; if the add-in is not running, everything except Jump / Colorize / Snapshots still works. You can read and change the whole web side, or reuse `compare.js` and `snapshot.js` in your own workflow.
 
 ## Documentation
 [docs/GUIDE.md](docs/GUIDE.md) (English) · [docs/HUONG_DAN.md](docs/HUONG_DAN.md) (Tiếng Việt) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
@@ -38,11 +57,11 @@ The web app talks to the add-in over `http://localhost:48591` (`/health`, `/focu
 ## Tests
 `node --test tests/snapshot.test.mjs`, see [tests/README.md](tests/README.md).
 
-## Contributing
-Issues and pull requests are welcome for the web app. Bugs in the add-in can be reported as issues too, but its source is not public.
+## Feedback and contributing
+Found a bug or want a feature? [Open an issue](../../issues/new/choose) (the template asks for the tool version, Revit version and a screenshot). Pull requests are welcome for the web app. The add-in source is not public, but add-in bugs can be reported as issues too.
 
 ## License
-Web app: MIT, see [LICENSE](LICENSE). Bundled libraries keep their own licenses, see [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md). Revit add-in (release downloads only): see `EULA.txt` in the release.
+Web app: **MIT**, see [LICENSE](LICENSE). Bundled libraries keep their own licenses, see [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md). Revit add-in (release downloads only): **EULA**, see `EULA.txt` in the release.
 
 ## Support / Ủng hộ
 Model Compare is free. If it saves you time, you can support its development by a bank transfer:
