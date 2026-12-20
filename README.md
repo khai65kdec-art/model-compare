@@ -4,6 +4,7 @@
 
 ![Model Compare demo: load two versions, compare, click a change](docs/images/demo.gif)
 
+- **Jump to Revit** (the main feature): one click on a change opens a 3D view in Revit with the Section Box already around the element, found by its GUID / UniqueId.
 - Compare two IFC files, or two Revit **snapshots** (no IFC export needed, also for cloud models).
 - Dalux-style viewer: section cuts on X / Y / Z, filters, isolate / hide / ghost, measure.
 - Clash page (ARC / CST / MEP), team issues shared through a synced folder, Excel and PDF reports.
