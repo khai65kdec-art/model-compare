@@ -5,6 +5,14 @@
 2. Bấm đúp **Install-ModelCompare.bat**. Script chép add-in đã build sẵn (thư mục `prebuilt`) cho mọi bản Revit từ 2020 đến 2027 đã cài trên máy (kể cả 2026.5). Không cần quyền admin, không cần cài .NET SDK.
 3. Mở Revit, nếu được hỏi thì chọn **Always Load**.
 
+## Tự động cập nhật (từ bản 1.3.0)
+- Mỗi lần mở Revit (tối đa 6 giờ một lần), add-in hỏi GitHub xem có bản mới không. Có thì tải nền, kiểm tra mã sha256 (sai mã thì xóa), rồi hiện thông báo Windows **"Model Compare update ready"**.
+- Bản mới được cài **sau khi bạn đóng Revit** (Revit khóa file DLL khi đang chạy). Không cần quyền admin. Lần mở Revit sau sẽ hiện cửa sổ **What's new** một lần.
+- Bản cũ được lưu ở `%LOCALAPPDATA%\ModelCompare\backup` (giữ 3 bản). Nếu chép lỗi, bản cũ được khôi phục. Snapshot, project và cài đặt không bị đụng tới.
+- Tab **Add-Ins > Model Compare > Check for Updates**: xem bản đang cài / bản mới nhất, kiểm tra ngay, tải về, bật/tắt tự cập nhật.
+- Nhật ký: `%TEMP%\ModelCompareBridge.log` (dòng "update ..." và "updater: ...").
+- Bản 1.3.0 phải cài tay một lần (Install-ModelCompare.bat). Từ đó về sau là tự động.
+
 ## Dùng hằng ngày
 1. Xuất IFC từ Revit cho bản cũ và bản mới, **cùng một thiết lập xuất** (cùng Coordinate Base). Nên tick *Store the IFC GUID in an element parameter after export*.
 2. Trong Revit: tab **Add-Ins > Model Compare > Model Compare** (mở http://localhost:48591/app).

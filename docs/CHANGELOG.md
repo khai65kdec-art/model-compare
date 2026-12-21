@@ -2,6 +2,16 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
+## [1.3.0] - automatic updates (add-in 2.9.0)
+- **The add-in updates itself.** At Revit start-up (and at most every 6 hours) it asks the latest GitHub release of this project whether a newer version exists. If so, it downloads `ModelCompare_<version>.zip` in the background, checks it against the `.sha256` file (a wrong hash deletes the download), shows a Windows notification "Model Compare update ready", and installs it **after you close Revit** (Revit locks the DLL while it runs). No admin rights are needed.
+- The installer replaces the add-in for every Revit year that has Model Compare, and the web files in the folder used by the add-in. The previous version is saved in `%LOCALAPPDATA%\ModelCompare\backup` (3 kept); if a copy fails, that version is restored. Snapshots, projects and settings are never touched.
+- Next time you start Revit, a one-time **What's new** window shows this changelog section.
+- New ribbon button **Check for Updates**: shows installed / latest version, checks now, downloads on request, and switches automatic updates on or off (setting `autoUpdate` in `%LOCALAPPDATA%\ModelCompare\update.json`).
+- Works behind a company proxy (uses the Windows proxy and your sign-in). No network, no release or a bad file: nothing happens and the problem is only written to `%TEMP%\ModelCompareBridge.log`.
+- Only `github.com` hosts are accepted for downloads; zip entries that would leave the target folder are refused.
+- The first install of 1.3.0 is manual (Install-ModelCompare.bat); every update after it is automatic.
+- Tests: `tests/updater` (version compare, wrong hash, no network, missing files, zip-slip) in the add-in source repository.
+
 ## [1.2.0] - one window, many projects, Dalux-style visibility (add-in 2.8.0)
 - **Compare, View and Clash run in one window.** Clash opens inside the same page and is only hidden when you go back, so models loaded in View / Compare and everything loaded or computed in Clash stay loaded. Theme and panel layout apply to both at once. No layout shift when switching.
 - Clash: **Open model** on each discipline box reuses a model already open in Compare / View (no second IFC read).
