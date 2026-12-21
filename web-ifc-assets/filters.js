@@ -160,6 +160,7 @@ export function createFilters(ctx) {
       hide[i] = h ? 1 : 0;
     }
     state.fx = { hide, ghost, color, active: !!(sets.length || treeActive.length || f.hidden.size || f.isolate) };
+    ctx.afterEvaluate?.(state.fx); // visibility tree (vistree.js): switched-off elements
     for (const sel of [...state.selected]) if (hide[sel]) state.selected.delete(sel);
     if (state.primary >= 0 && hide[state.primary]) state.primary = state.selected.size ? [...state.selected][0] : -1;
   }

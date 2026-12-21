@@ -18,7 +18,7 @@
 A snapshot is a small file (`.mcsnap.json.gz`) that the add-in writes from the model open in Revit: every model element with its level, position box, volume / area and parameters.
 
 1. In Revit, click **Model Compare > Snapshot** (optionally type a note). A snapshot is also saved automatically after every **Sync with Central**. Files go to `Documents\Model Compare\Snapshots\<model name>`. To use another folder (for example a shared OneDrive folder) or to switch the automatic snapshot off, edit `%APPDATA%\ModelCompare\settings.json`: `{ "snapshotDir": "D:\\Snapshots", "autoSnapshot": true, "keep": 50, "includeMesh": true, "maxTriangles": 4000, "includeLinks": true }`.
-2. In the web app click **Snapshots**, then **Old (A)** on the earlier snapshot and **New (B)** on the later one. Click **Compare**. You can also drop snapshot files on the A / B boxes.
+2. In the web app click **Snapshots**. Choose the project (left), the model (middle), then click **A** on the older version and **B** on the newer one, or click **Latest vs previous**. Click **Compare**. A and B are always versions of the same model. Search, sort, rename, notes and delete are in the same dialog; **Open folder...** reads a snapshot folder without Revit. Since add-in 2.8.0 files go to `Documents\Model Compare\Snapshots\<project>\<model>`. You can also drop snapshot files on the A / B boxes.
 3. The lists, filters, cuts, issues and reports work as with IFC. **Jump to Revit** opens the Section Box around the exact element (found by its Revit UniqueId).
 
 Notes:
@@ -30,13 +30,13 @@ Notes:
 
 ## View mode (one model, no compare)
 - Click **View** at the top left (next to **Compare**), then **Open IFC** (or drag & drop an .ifc file). The model is shown in its own colours.
-- Left, **Model** tab: all elements grouped by storey, with search and storey / class filters. The **Filters** tab works as in Compare mode.
+- Left, **Model** tab: a visibility tree like Dalux: Model (host and each link) > Discipline > Category > Type, plus Levels. Click the eye on any row to show or hide it; toggles stack, so you can show e.g. Pipes + Pipe Fittings + Ducts together. **Only** shows just that row, **All / None / Reset**, search, "Off: hidden" or "Off: ghost", and named **presets**. The choice is remembered per model. Helper categories (center lines, etc.) start hidden. The **Filters** tab works as in Compare mode.
 - Click an element in 3D or in the list: the right panel shows its ElementId, GlobalId, type, storey, size and all property sets.
 - **Jump to Revit** (or key J) opens it in Revit. Tick **Auto jump** (bottom left) and every click jumps to Revit straight away.
 - Cut, Section Box, storey plan cut, Hide / Isolate, Measure and saved views all work. Click **Compare** to go back.
 
 ## Clash check between disciplines (Clash page)
-- Click **Clash** at the top left of the app (or open `/web-ifc/clash.html`).
+- Click **Clash** at the top left of the app. Clash opens in the same window: models loaded in Compare / View stay loaded, and **Open model** on a discipline box reuses them.
 - The left panel has one box per discipline: **ARC**, **CST** (structure / civil), **MEP**. Click **+ Add IFC** in the right box (or drop the file on that box). A box can hold several files (e.g. MEP split into electrical and plumbing). All files must be exported with the same Coordinate Base.
 - Sample project to try: `examples/Substation/` (ARC, CST, MEP and MEP_rev2 with 4 clashes fixed).
 - **Clash tests**: ready-made tests, edit them freely (kept in the browser):

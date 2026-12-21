@@ -6,7 +6,11 @@ import { compareModels, pickAnchors, STATUS_ORDER } from './compare.js';
 import { buildXlsx } from './xlsx.js';
 import { createSection } from './section.js';
 import { createFilters } from './filters.js';
+import { createVisTree } from './vistree.js';
 import { createLocations } from './locations.js';
+import { initLayout } from './layout.js';
+import { initShell } from './shell.js';
+import { createSnapshotManager } from './projects.js';
 import { SNAPSHOT_RE, readSnapshotFile, snapshotToParsed, fmtTaken } from './snapshot.js';
 import { createComments, createIssueUi, injectCommentCss, barHtml, bindBar, itemHtml, threadsText, issueRows } from './comments.js';
 
@@ -100,7 +104,8 @@ const viewport = $('viewport');
 const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: false });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.localClippingEnabled = true;
-renderer.setClearColor(0xe4e9ef, 1);
+const clearColor = (viewMode) => (document.documentElement.dataset.theme === 'dark' ? (viewMode ? 0x1c2a3d : 0x151d29) : (viewMode ? 0xb7cff0 : 0xe4e9ef));
+renderer.setClearColor(clearColor(false), 1);
 viewport.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -320,7 +325,7 @@ function applyVisuals() {
       const side = it.status === 'deleted' ? A : B;
       const el = side.elements[it.status === 'deleted' ? it.ia : it.ib];
       side.batch.setVisibleAt(el.instanceId, true);
-      setCol(side.batch, el.instanceId, it, ifcColor(0.07));
+      setCol(side.batch, el.instanceId, it, ifcColor(state.visOff?.[i] ? 0.03 : 0.07)); // tree-ghosts lighter: often most of the model
       continue;
     }
     if (fx.color[i] >= 0 && (show || it.status === 'unchanged')) {
@@ -929,6 +934,7 @@ function clearResults() {
   state.anchors = [];
   state.selected.clear();
   state.primary = -1;
+  vis.onNewResults();
   filters.onNewResults();
   section.onResultsChanged();
   fillFilterOptions();
@@ -947,7 +953,7 @@ function setMode(mode, init) {
   try { localStorage.setItem('sgv.mode', mode); } catch (_) { /* ignore */ }
   document.body.classList.toggle('view-mode', mode === 'view');
   // View mode looks like Dalux: sky-blue background, real colours with clear light / shade contrast
-  renderer.setClearColor(mode === 'view' ? 0xb7cff0 : 0xe4e9ef, 1);
+  renderer.setClearColor(clearColor(mode === 'view'), 1);
   hemi.intensity = mode === 'view' ? 1.15 : 2.2;
   hemi.groundColor.setHex(mode === 'view' ? 0x6b7280 : 0x8899aa);
   sun.intensity = mode === 'view' ? 1.1 : 1.6;
@@ -1008,6 +1014,7 @@ function recompare(fit) {
   });
   state.anchors = pickAnchors(state.items, 40);
   state.selected.clear();
+  vis.onNewResults();
   filters.onNewResults();
   section.onResultsChanged();
   state.primary = -1;
@@ -1133,6 +1140,7 @@ function filteredItemIndexes() {
     const it = state.items[i];
     if (!isView() && !state.filters.has(it.status)) continue;
     if (state.fx.hide[i]) continue;
+    if (state.visOff && state.visOff[i]) continue; // switched off in the visibility tree
     if (storey && it.storey !== storey) continue;
     if (cls && it.ifcType !== cls) continue;
     if (q && !(it.searchText.includes(q))) continue;
@@ -1755,7 +1763,31 @@ const toolCtx = {
   onChange: () => { rebuildRows(); applyVisuals(); renderInspector(); hooks.locations?.(); }
 };
 const section = createSection(toolCtx);
+toolCtx.afterEvaluate = (fx) => vis.applyTo(fx);
 const filters = createFilters(toolCtx);
+// visibility tree (Model tab): model > discipline > category > type, levels; eyes + Only, presets
+const vis = createVisTree({
+  state, $, esc, fmtNum, toast, cutToStorey,
+  storeyOrder: (a, b) => {
+    const lv = state.storeyLevels;
+    const la = lv?.get(a), lb = lv?.get(b);
+    if (la && lb) return la.base - lb.base;
+    return String(a).localeCompare(String(b), 'en', { numeric: true });
+  },
+  onChange: (fit) => {
+    filters.evaluate();
+    toolCtx.onChange();
+    if (fit) fitVisible();
+  }
+});
+/** Fit the camera to the elements that are switched on (the whole model when everything is on). */
+function fitVisible() {
+  if (!state.visOff) { fitBox(sceneBounds(), 'keep'); return; }
+  const box = new THREE.Box3();
+  const tmp = new THREE.Box3();
+  for (const i of vis.visibleIndexes()) box.union(bboxMmToScene(state.items[i].bboxMm, tmp));
+  if (!box.isEmpty()) fitBox(box.expandByScalar(1), 'keep');
+}
 const locations = createLocations({
   ...toolCtx, fitBox, setSlidersFromBox, jumpToRevit, padMetres, applyVisuals, busy, STATUS,
   typeOf: (i) => filters.typeOf(i),
@@ -2226,86 +2258,21 @@ for (const side of ['A', 'B']) {
 $('btnCompare').addEventListener('click', () => (isView() ? openView() : runCompare()));
 
 // =====================================================================================
-// Revit snapshots (list from the add-in, take one now)
-// =====================================================================================
-const snapPanel = document.createElement('div');
-snapPanel.id = 'snapPanel';
-snapPanel.style.cssText = 'display:none;position:fixed;inset:0;z-index:55;background:rgba(15,23,42,.45);align-items:center;justify-content:center;';
-document.body.appendChild(snapPanel);
-snapPanel.addEventListener('click', (e) => { if (e.target === snapPanel) snapPanel.style.display = 'none'; });
-
-const snapPick = { A: '', B: '' }; // 'model|file' of the snapshots chosen as Old / New in the panel
-
-async function openSnapshots() {
-  snapPanel.style.display = 'flex';
-  snapPanel.innerHTML = '<div style="background:#fff;border-radius:10px;padding:18px;min-width:420px">Loading snapshots from Revit...</div>';
-  let data = null;
-  try {
-    data = await bridgeFetch('/snapshots');
-  } catch (_) { /* offline */ }
-  if (!data || !data.ok) {
-    snapPanel.innerHTML = `<div style="background:#fff;border-radius:10px;padding:18px;max-width:460px">
-      <b>Revit is not connected.</b><div style="margin:8px 0">Open Revit with the Model Compare add-in (2.6.0 or newer), or choose snapshot files with the A / B boxes (drag and drop works too).</div>
-      <button class="btn" id="snapClose">Close</button></div>`;
-    $('snapClose').onclick = () => { snapPanel.style.display = 'none'; };
-    return;
-  }
-  const doc = data.document || '';
-  const list = (data.snapshots || []).slice().sort((a, b) => (b.model === doc) - (a.model === doc));
-  const view = isView();
-  const keyOf = (s) => s.model + '|' + s.name;
-  const rows = list.map((s, i) => `<tr style="border-top:1px solid #e5e9ef${keyOf(s) === snapPick.A ? ';background:#fee2e2' : keyOf(s) === snapPick.B ? ';background:#dcfce7' : ''}">
-      <td style="padding:5px 8px${s.model === doc ? '' : ';color:#64748b'}">${esc(s.model)}</td>
-      <td style="padding:5px 8px;white-space:nowrap">${esc(fmtTaken(s.takenAt))}</td>
-      <td style="padding:5px 8px">${esc(s.takenBy || '')}</td>
-      <td style="padding:5px 8px">${esc(s.trigger === 'sync' ? 'Sync' : 'Manual')}</td>
-      <td style="padding:5px 8px;max-width:200px;overflow:hidden;text-overflow:ellipsis">${esc(s.note || '')}</td>
-      <td style="padding:5px 8px;text-align:right">${fmtNum(s.count)}</td>
-      <td style="padding:5px 8px;white-space:nowrap">${view ? `<button class="btn" data-snap="${i}" data-side="B">Open</button>` : `<button class="btn" ${keyOf(s) === snapPick.A ? 'style="background:#dc2626;border-color:#dc2626;color:#fff;font-weight:600"' : ''} data-snap="${i}" data-side="A">${keyOf(s) === snapPick.A ? '&#10003; Old (A)' : 'Old (A)'}</button> <button class="btn" ${keyOf(s) === snapPick.B ? 'style="background:#16a34a;border-color:#16a34a;color:#fff;font-weight:600"' : ''} data-snap="${i}" data-side="B">${keyOf(s) === snapPick.B ? '&#10003; New (B)' : 'New (B)'}</button>`}</td>
-    </tr>`).join('');
-  snapPanel.innerHTML = `<div style="background:#fff;border-radius:10px;padding:16px 18px;max-width:900px;max-height:80vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.3)">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><b style="font-size:15px">Revit snapshots</b>
-      <span style="color:#64748b">Open model: ${esc(doc || '(none)')}</span><span style="flex:1"></span>
-      ${view ? '' : `<button class="btn primary" id="snapCompare" ${state.sides.A.file && state.sides.B.file ? "" : "disabled title=\"Choose Old (A) and New (B) first\""}>OK &ndash; Compare</button>`}
-      <button class="btn" id="snapClose">Close</button></div>
-    <div style="display:flex;gap:8px;margin-bottom:10px"><input id="snapNote" placeholder="Note for a new snapshot (optional)" style="flex:1;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px" />
-      <button class="btn primary" id="snapTake">Take snapshot now</button></div>
-    ${list.length ? `<table style="border-collapse:collapse;width:100%;font-size:12px"><thead><tr style="text-align:left;color:#64748b"><th style="padding:4px 8px">Model</th><th style="padding:4px 8px">Taken</th><th style="padding:4px 8px">By</th><th style="padding:4px 8px">When</th><th style="padding:4px 8px">Note</th><th style="padding:4px 8px;text-align:right">Elements</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
-      : '<div style="padding:14px;color:#64748b">No snapshots yet. Click "Take snapshot now", or use the Snapshot button in the Revit ribbon. Snapshots are also saved after every Sync.</div>'}
-    <div style="margin-top:10px;color:#64748b;font-size:11px">Folder: ${esc(data.dir || '')}</div></div>`;
-  $('snapClose').onclick = () => { snapPanel.style.display = 'none'; };
-  if ($('snapCompare')) $('snapCompare').onclick = () => { snapPanel.style.display = 'none'; runCompare(); };
-  $('snapTake').onclick = async () => {
-    $('snapTake').disabled = true;
-    $('snapTake').textContent = 'Taking snapshot...';
-    try {
-      const r = await bridgeFetch('/snapshot', { note: $('snapNote').value.trim() });
-      toast('Revit: ' + r.message, r.ok ? 'success' : 'warn', 6000);
-    } catch (_) {
-      toast('Cannot connect to Revit (port 48591).', 'error');
-    }
-    openSnapshots();
-  };
-  snapPanel.querySelectorAll('[data-snap]').forEach((b) => {
-    b.onclick = async () => {
-      const s = list[Number(b.dataset.snap)];
-      b.disabled = true;
-      try {
-        const res = await fetch(`${BRIDGE}/snapshots/file?model=${encodeURIComponent(s.model)}&name=${encodeURIComponent(s.name)}`);
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const file = new File([await res.blob()], s.name);
-        await chooseFile(b.dataset.side, file);
-        if (view) { snapPanel.style.display = 'none'; return; }
-        snapPick[b.dataset.side] = s.model + '|' + s.name;
-        openSnapshots(); // keep the panel open so the other side can be chosen
-      } catch (err) {
-        b.disabled = false;
-        toast('Could not load the snapshot: ' + String(err && err.message || err), 'error', 8000);
-      }
-    };
-  });
-}
-$('btnSnap').addEventListener('click', openSnapshots);
+// Revit snapshots: Project > Model > Versions (projects.js)
+const snapMgr = createSnapshotManager({
+  bridgeFetch: (path, body) => fetch(BRIDGE + path, {
+    method: body ? 'POST' : 'GET',
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined
+  }).then((r) => r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }))),
+  bridge: BRIDGE,
+  isView,
+  chooseFile,
+  runCompare: () => runCompare(),
+  toast
+});
+$('btnSnap').addEventListener('click', () => snapMgr.open());
+window.__mcSnap = snapMgr; // for tests
 document.querySelectorAll('#modeSw button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 $('tolerance').addEventListener('change', () => recompare(false));
 $('btnJump').addEventListener('click', jumpToRevit);
@@ -2336,7 +2303,7 @@ document.querySelectorAll('[data-cam]').forEach((b) => b.addEventListener('click
   fitBox(clip.boxOn ? clip.box.clone() : sceneBounds(), b.dataset.cam);
 }));
 $('btnFitAll').addEventListener('click', () => fitBox(sceneBounds(), 'keep'));
-$('btnFitSel').addEventListener('click', () => { if (state.selected.size) fitBox(selectionBox().expandByScalar(1.5)); });
+$('btnFitSel').addEventListener('click', () => { if (state.selected.size) fitBox(selectionBox().expandByScalar(1.5)); else fitVisible(); });
 $('btnMeasure').addEventListener('click', () => setMeasuring(!state.measuring));
 $('ghost').addEventListener('change', (e) => { state.ghost = e.target.checked; applyVisuals(); });
 let opacityTimer = null;
@@ -2374,8 +2341,60 @@ $('btnBoxReset').addEventListener('click', () => {
   updateClipping();
 });
 
-$('btnToggleLeft').addEventListener('click', () => { $('main').classList.toggle('no-left'); setTimeout(onResize, 0); });
-$('btnToggleRight').addEventListener('click', () => { $('main').classList.toggle('no-right'); setTimeout(onResize, 0); });
+// side panels: positions, sizes, dock modes, focus mode, drawers (layout.js)
+const panelLayout = initLayout();
+window.addEventListener('themechange', () => { renderer.setClearColor(clearColor(state.mode === 'view'), 1); needsRender = true; });
+renderer.setClearColor(clearColor(state.mode === 'view'), 1);
+$('btnToggleLeft').addEventListener('click', () => panelLayout.toggle(1));
+
+// Clash runs in this same window (shell.js): switching tabs never reloads, and Clash can use the models open here
+/** A parsed model with per-element geometry again (the batch holds it), as plain data for the Clash page. */
+function exportParsed(parsed) {
+  const batch = parsed.batch;
+  const P = batch.geometry.attributes.position.array, N = batch.geometry.attributes.normal.array;
+  const C = batch.geometry.attributes.color.array, I = batch.geometry.index.array;
+  const elements = parsed.elements.map((el) => {
+    const r = batch.getGeometryRangeAt(el.geometryId);
+    const idx = new Uint32Array(r.indexCount);
+    for (let i = 0; i < r.indexCount; i++) idx[i] = I[r.indexStart + i] - r.vertexStart;
+    const out = {};
+    for (const [k, v] of Object.entries(el)) {
+      if (v == null || typeof v === 'function' || (typeof v === 'object' && (v.isObject3D || v.isMaterial || v.isBufferGeometry))) continue;
+      if (k === 'geometryId' || k === 'instanceId') continue;
+      out[k] = v;
+    }
+    out.positions = P.slice(r.vertexStart * 3, (r.vertexStart + r.vertexCount) * 3);
+    out.normals = N.slice(r.vertexStart * 3, (r.vertexStart + r.vertexCount) * 3);
+    out.colors = C.slice(r.vertexStart * 3, (r.vertexStart + r.vertexCount) * 3);
+    out.indices = idx;
+    return out;
+  });
+  return { schema: parsed.schema, grids: parsed.grids || [], origin: parsed.origin, elements, stats: parsed.stats };
+}
+initShell({
+  setMode: (m) => setMode(m),
+  loadedFiles: () => {
+    const out = [];
+    const seen = new Set();
+    for (const side of ['A', 'B']) {
+      const s = state.sides[side];
+      if (!s.parsed || !s.parsed.batch || !s.file || seen.has(s.parsed)) continue;
+      seen.add(s.parsed);
+      const nm = s.snapRaw ? `${s.snapRaw.model?.title || s.file.name} · ${fmtTaken(s.snapRaw.takenAt)}` : s.file.name;
+      out.push({
+        key: (s.file.name || '') + '|' + (s.file.size || 0) + '|' + (s.snapRaw?.takenAt || ''),
+        name: nm,
+        label: isView() ? 'Open in View' : side === 'A' ? 'Old (A)' : 'New (B)',
+        kind: s.snapRaw ? 'snapshot' : 'ifc',
+        coordinateBase: s.coordinateBase || null,
+        file: s.file,
+        get: () => exportParsed(s.parsed)
+      });
+    }
+    return out;
+  }
+});
+$('btnToggleRight').addEventListener('click', () => panelLayout.toggle(2));
 
 // settings dialog
 $('btnSettings').addEventListener('click', () => {
@@ -2405,6 +2424,83 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'f') $('btnFitSel').click();
   else if (k === 'escape') { hideMenu(); hidePickMenu(); if (section.cancelPick()) return; if (state.measuring) setMeasuring(false); else selectItems([], -1); }
 });
+
+// =====================================================================================
+// Revit -> web ("Show in Web" ribbon button): the add-in keeps the elements picked in Revit,
+// this page fetches them twice a second and selects + zooms to the same elements.
+// =====================================================================================
+const showFromRevit = {
+  seq: null,            // last selection number handled; null until the first answer
+  pending: null,        // { seq, items, document } waiting for a model to be loaded
+  warned: 0,
+  fromHash: /(^|[#&])show\b/.test(location.hash)
+};
+
+function itemsForRevitSelection(list) {
+  const byUid = new Map();
+  const find = (e) => {
+    if (e.globalId) { const i = itemOfGuid(e.globalId); if (i !== undefined) return i; }
+    if (e.uniqueId) {
+      if (!byUid.size) {
+        state.items.forEach((it, i) => {
+          const el = it.ib >= 0 ? state.sides.B.parsed?.elements[it.ib] : state.sides.A.parsed?.elements[it.ia];
+          if (el?.uid) byUid.set(el.uid, i);
+        });
+      }
+      return byUid.get(e.uniqueId);
+    }
+    return undefined;
+  };
+  const found = [], missing = [];
+  for (const e of list) {
+    const i = find(e);
+    if (i === undefined) missing.push(e); else if (!found.includes(i)) found.push(i);
+  }
+  return { found, missing };
+}
+
+function applyRevitSelection(sel) {
+  if (!state.items.length) return false;
+  const { found, missing } = itemsForRevitSelection(sel.items);
+  if (found.length) {
+    selectItems(found, found[0], { focus: true, scrollList: true });
+    if (state.rightTab !== 'detail') document.querySelector('#right .tabs [data-tab="detail"]')?.click();
+    const label = found.length === 1 ? `"${state.items[found[0]].name || state.items[found[0]].guid}"` : `${found.length} elements`;
+    toast(`From Revit: ${label}` + (missing.length ? `\n${missing.length} more not found in this model (new since the file was made?).` : ''), missing.length ? 'warn' : 'success', 5000);
+    try { window.focus(); } catch (_) { /* browsers may refuse */ }
+  } else {
+    const first = sel.items[0];
+    toast(`From Revit: ${first?.name || 'the selected element'} was not found in the loaded model${sel.items.length > 1 ? ` (${sel.items.length} elements)` : ''}.\nIt may be newer than the IFC/snapshot, or in another model.`, 'warn', 8000);
+  }
+  return true;
+}
+
+async function pollRevitSelection() {
+  if (!state.bridge.online) return;
+  try {
+    // first call without #show only learns the current number, so an old selection is not replayed
+    const since = showFromRevit.seq === null ? (showFromRevit.fromHash ? 0 : 1e15) : showFromRevit.seq;
+    const r = await bridgeFetch('/selection?since=' + since);
+    if (!r || r.ok === false || typeof r.seq !== 'number') return;
+    if (showFromRevit.seq === null) {
+      showFromRevit.seq = showFromRevit.fromHash && r.items?.length ? r.seq - 1 : r.seq;
+      if (!(showFromRevit.fromHash && r.items?.length)) return;
+    }
+    if (r.seq > showFromRevit.seq && r.items?.length) showFromRevit.pending = { seq: r.seq, items: r.items, document: r.document };
+    else if (r.seq > showFromRevit.seq) showFromRevit.seq = r.seq;
+  } catch (_) { return; }
+  const p = showFromRevit.pending;
+  if (!p) return;
+  if (!state.items.length) {
+    if (!showFromRevit.warned) { showFromRevit.warned = 1; toast('Revit sent a selection. Load a model (IFC or snapshot) and it will be shown here.', 'info', 7000); }
+    return;
+  }
+  showFromRevit.pending = null;
+  showFromRevit.seq = p.seq;
+  showFromRevit.warned = 0;
+  applyRevitSelection(p);
+}
+setInterval(pollRevitSelection, 500);
 
 // =====================================================================================
 // start

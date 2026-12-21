@@ -569,8 +569,8 @@ export function barHtml(cm) {
   const s = cm.status();
   let folder;
   if (s.connected) folder = `<span class="mcc-dot ok"></span><span class="nm" title="Shared folder">📁 ${esc(s.folderName || 'shared folder')}</span><button class="mcc-link" data-cc="refresh" title="Read new comments now (also every 30 s)">⟳</button><button class="mcc-link" data-cc="change" title="Pick another folder">Change</button>`;
-  else if (s.needsPermission) folder = `<span class="mcc-dot warn"></span><span class="nm">📁 ${esc(s.folderName)}</span><button class="mcc-link" data-cc="reconnect" style="background:#fef3c7">Allow access</button><button class="mcc-link" data-cc="change">Change</button>`;
-  else folder = `<span class="mcc-dot"></span><span class="nm" style="font-weight:400;color:#64748b">Not shared: issues stay in this browser</span>${s.supported ? '<button class="mcc-link" data-cc="change" style="background:#e0f2fe">Choose shared folder</button>' : ''}`;
+  else if (s.needsPermission) folder = `<span class="mcc-dot warn"></span><span class="nm">📁 ${esc(s.folderName)}</span><button class="mcc-link warn" data-cc="reconnect">Allow access</button><button class="mcc-link" data-cc="change">Change</button>`;
+  else folder = `<span class="mcc-dot"></span><span class="nm" style="font-weight:400;color:#64748b">Not shared: issues stay in this browser</span>${s.supported ? '<button class="mcc-link info" data-cc="change">Choose shared folder</button>' : ''}`;
   return `<div class="mcc-bar">
     <div class="mcc-folder">${folder}</div>
     <span>You: <a href="#" data-cc="user">${esc(s.user || 'set name')}</a></span>

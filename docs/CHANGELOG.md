@@ -2,6 +2,16 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
+## [1.2.0] - one window, many projects, Dalux-style visibility (add-in 2.8.0)
+- **Compare, View and Clash run in one window.** Clash opens inside the same page and is only hidden when you go back, so models loaded in View / Compare and everything loaded or computed in Clash stay loaded. Theme and panel layout apply to both at once. No layout shift when switching.
+- Clash: **Open model** on each discipline box reuses a model already open in Compare / View (no second IFC read).
+- New **Snapshots** dialog: Projects > Models > Versions, for people who work on many projects. Search, sort, the project and model open in Revit first. A / B are always two versions of the same model; **Latest vs previous** picks both. Rename and add notes to projects, models and versions; move older snapshots to a project; delete a version (moved to `_deleted`, not erased). **Open folder...** lists a snapshot folder without Revit.
+- New **visibility tree** in the Model tab (like Dalux or Revit Visibility/Graphics): Model (host and each link) > Discipline > Category > Type, plus Levels. An eye on every node (parents show mixed), **Only**, All / None / Reset, search, hidden or ghosted, named presets (e.g. "Plumbing + Ducts"), remembered per model. Toggles stack, so you can show several categories at once. Helper categories (center lines, etc.) start hidden. **Fit selection** with nothing selected fits what is visible.
+- Dockable / floating panels, Light / Dark / System theme.
+- Add-in 2.8.0: snapshots are stored as `<Snapshots>\<Project> [id]\<Model> [id]\` (project from ACC, else Project Information, else the model folder; model from the cloud model / central file, so local copies are one model). Same model name in two projects no longer mixes. New endpoints `POST /snapshots/delete`, `POST /snapshots/catalog`, `GET /snapshots/file?rel=`. Older snapshots are not moved; the web still lists them.
+- Add-in: **Show in Web** ribbon button selects the Revit selection in the web app.
+- Not yet verified in real Revit: the new snapshot folders with cloud (ACC) models.
+
 ## [1.1.0] - first public release (add-in 2.6.5)
 Compare Revit versions without exporting IFC (snapshots). The web app is open source (MIT); the Revit add-in is a free closed-source download.
 

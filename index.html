@@ -12,6 +12,9 @@
       }
     }
   </script>
+  <script>(function(){try{var p=localStorage.getItem("sgv.theme")||"system";var d=p==="dark"||(p==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";}catch(e){}setTimeout(function(){document.documentElement.classList.add("layout-ready")},6000);})();</script>
+  <style>html{background:#eef2f6}html[data-theme="dark"]{background:#0d131c}</style>
+  <link rel="stylesheet" href="./web-ifc/theme.css" />
   <style>
     :root {
       --bg: #eef2f6; --panel: #fff; --line: #dfe5ec; --text: #142033; --muted: #66758a;
@@ -26,6 +29,16 @@
     #app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
 
     /* header */
+    /* shell: identical header geometry on every page (also injected by layout.js) */
+    header { height: 92px; align-content: flex-start; overflow: hidden; }
+    header::before { content: ""; width: 0; height: 44px; }
+    @media (max-width: 1300px) { header { overflow-y: auto; } }
+    @media (min-width: 1751px) { #brandSub { display: block; white-space: nowrap; } }
+    #brandSub::after { /* longest subtitle reserves the width */ content: "Compare 2 IFC versions \00b7  jump Section Box to Revit"; display: block; height: 0; overflow: hidden; visibility: hidden; }
+    @media (max-width: 1750px) { header .brand small, header .brand b { display: none !important; } header .brand { padding-right: 4px; } }
+    .modeSw { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+    .modeSw button, .modeSw a { border: 0; background: transparent; padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer; text-decoration: none; }
+    .modeSw button.on, .modeSw a.on { background: #1e293b; color: #fff; }
     header { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
     .brand { display: flex; align-items: center; gap: 8px; padding-right: 10px; border-right: 1px solid var(--line); }
     .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center; font-size: 12px; }
@@ -56,10 +69,8 @@
 
     /* layout */
     main { display: grid; grid-template-columns: 340px 1fr 360px; min-height: 0; }
-    main.no-left { grid-template-columns: 0 1fr 360px; }
-    main.no-right { grid-template-columns: 340px 1fr 0; }
-    main.no-left.no-right { grid-template-columns: 0 1fr 0; }
     aside { background: var(--panel); min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    #left, #right { border: 0; }
     #left { border-right: 1px solid var(--line); }
     #right { border-left: 1px solid var(--line); }
     .section { padding: 8px 10px; border-bottom: 1px solid var(--line); }
@@ -232,9 +243,12 @@
     .modeSw button.on { background: #1e293b; color: #fff; }
     .modeSw a { padding: 6px 12px; font-size: 12px; font-weight: 600; color: #b91c1c; text-decoration: none; border-left: 1px solid var(--line); }
     .modeSw a:hover { background: #fef2f2; }
-    body.view-mode .cmpOnly, body.view-mode #slotA, body.view-mode #btnExport, body.view-mode #btnPdf,
-    body.view-mode #btnColorize, body.view-mode #btnClearColors, body.view-mode #legend > span:not(.help),
-    body.view-mode [data-ltab="locations"], body.view-mode #slotB .tagAB { display: none !important; }
+    /* View mode: nothing may move. Compare-only controls keep their space (hidden / greyed out), never display:none. */
+    body.view-mode .cmpOnly, body.view-mode #slotA, body.view-mode #slotB .tagAB { visibility: hidden !important; }
+    body.view-mode #btnExport, body.view-mode #btnPdf, body.view-mode #btnColorize, body.view-mode #btnClearColors,
+    body.view-mode [data-ltab="locations"] { opacity: .4; pointer-events: none; }
+    body.view-mode #legend > span:not(.help) { display: none !important; }
+    #list, #inspector, #filtersPanel, #locList, #commentsPanel, #tabChanges { scrollbar-gutter: stable; }
     body.view-mode #legend { justify-content: flex-end; }
     body.view-mode #legend .help { display: block; }
     details.pset { border-top: 1px solid var(--line); padding: 4px 0; }
@@ -282,6 +296,9 @@
 
     <button class="btn" id="btnToggleLeft" title="Show/hide list">☰</button>
     <button class="btn" id="btnToggleRight" title="Show/hide details panel">▤</button>
+    <button class="btn" id="btnLayout" title="Panel layout: one on each side, both on one side (stacked or tabs), swap sides">⊞ Layout</button>
+    <button class="btn" id="btnFocus" title="Hide both panels, viewport fills the window (key H)">⛶ Focus</button>
+    <div class="modeSw" id="themeSw" title="Colour theme"><button data-theme="light" title="Light" aria-label="Light theme">☀</button><button data-theme="dark" title="Dark" aria-label="Dark theme">☾</button><button data-theme="system" title="System: follow the device setting" aria-label="System theme">Auto</button></div>
     <button class="btn green" id="btnExport" title="Export Excel report (.xlsx)">Export Excel</button>
     <button class="btn green" id="btnPdf" title="PDF report: summary + one page per change location with 3D pictures">PDF report</button>
     <button class="btn" id="btnColorize" title="Colour changed elements in Revit view Model_Compare_SectionBox">Colorize Revit</button>
@@ -289,6 +306,7 @@
     <button class="btn revit" id="btnJump" title="Open a Section Box around the selected element(s) in Revit (key J)">Jump to Revit ➜</button>
     <span class="pill" id="bridgePill" title="Revit connection"><span class="dot" id="bridgeDot"></span><span id="bridgeText">Revit: checking...</span></span>
   </header>
+  <script>(function(){try{if(localStorage.getItem("sgv.mode")==="view"){document.body.classList.add("view-mode");var b=document.querySelectorAll("#modeSw button[data-mode]");for(var i=0;i<b.length;i++)b[i].classList.toggle("on",b[i].dataset.mode==="view");}}catch(e){}})();</script>
 
   <main id="main">
     <aside id="left">
@@ -332,10 +350,11 @@
       </div>
       <div class="section" style="display:grid; gap:6px">
         <input type="search" id="search" placeholder="Search name, GUID, ElementId, class, storey..." />
-        <div class="row-flex">
+        <div class="row-flex" style="display:none">
           <select class="full" id="filterStorey"><option value="">All storeys</option></select>
           <select class="full" id="filterClass"><option value="">All IFC classes</option></select>
         </div>
+        <div id="visTree" class="vt" hidden></div>
         <div class="row-flex">
           <select class="full" id="groupBy">
             <option value="">No grouping</option>

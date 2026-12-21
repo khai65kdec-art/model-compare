@@ -35,7 +35,7 @@ const addText = (p, kind, text) => { files[p] = { kind, type: 'text/javascript',
 
 // ES modules (imports are resolved at runtime by the loader)
 const MODULES = [
-  'compare.js', 'snapshot.js', 'xlsx.js', 'section.js', 'filters.js', 'clash-engine.js', 'comments.js',
+  'compare.js', 'layout.js', 'shell.js', 'projects.js', 'vistree.js', 'snapshot.js', 'xlsx.js', 'section.js', 'filters.js', 'clash-engine.js', 'comments.js',
   'three/three.module.js', 'three/three.core.js',
   'three/addons/controls/OrbitControls.js', 'three/addons/controls/TransformControls.js',
   'three/addons/lines/LineMaterial.js', 'three/addons/lines/LineSegments2.js', 'three/addons/lines/LineSegmentsGeometry.js',
@@ -91,14 +91,15 @@ files['web-ifc.wasm'] = { kind: 'bin', type: 'application/wasm', data: read('web
 function page(file, linkPatches) {
   let html = fs.readFileSync(file, 'utf8');
   const title = (html.match(/<title>([\s\S]*?)<\/title>/) || [, 'Model Compare'])[1];
-  const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n');
+  const linked = [...html.matchAll(/<link rel="stylesheet" href="[^"]*?([^\/"]+\.css)"[^>]*>/g)].map((m) => readText(m[1])).join('\n');
+  const css = linked + '\n' + [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n');
   let body = html.match(/<body[^>]*>([\s\S]*)<\/body>/)[1].replace(/<script[\s\S]*?<\/script>/g, '');
   body = patch(path.basename(file), body, linkPatches);
   return { title, css, body };
 }
 const pages = {
   index: page(path.join(ROOT, 'index.html'), [['href="/web-ifc/clash.html"', 'href="#clash"', 1]]),
-  clash: page(path.join(ASSETS, 'clash.html'), [['href="/app"', 'href="#app"', 1], ['<a class="on" href="#">Clash</a>', '<a class="on" href="#clash">Clash</a>', 1]]),
+  clash: page(path.join(ASSETS, 'clash.html'), [['href="/app"', 'href="#app"', 2], ['<a class="on" href="#" style=', '<a class="on" href="#clash" style=', 1]]),
 };
 
 const payload = { files: {}, pages };
@@ -109,12 +110,27 @@ const json = JSON.stringify(payload).replace(/</g, '\\u003c');
 
 const loader = String.raw`
 (async () => {
-  const say = (t) => { const e = document.getElementById('mcBoot'); if (e) e.textContent = t; };
+  const say = (t) => {
+    let e = document.getElementById('mcBoot');
+    if (!e) { e = document.createElement('div'); e.id = 'mcBoot'; e.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:9999;padding:14px 20px;background:#fef2f2;color:#991b1b;font:14px Segoe UI,system-ui,sans-serif'; document.body.appendChild(e); }
+    e.textContent = t;
+  };
   try {
     if (!('DecompressionStream' in window)) throw new Error('This browser is too old. Use a current Chrome or Edge.');
     const data = JSON.parse(document.getElementById('mcData').textContent);
-    const want = location.hash === '#clash' ? 'clash' : 'index';
-    say('Loading Model Compare...');
+    const want = 'index'; // Clash opens inside this page (#clash is handled by shell.js)
+    // Paint the page chrome (header, panels, colours) immediately, before the 6 MB of scripts are unpacked,
+    // so switching Compare / View / Clash never shows a blank or half-built page.
+    const pg = data.pages[want];
+    document.title = pg.title;
+    const st = document.createElement('style'); st.textContent = pg.css; document.head.appendChild(st);
+    document.body.innerHTML = pg.body;
+    try {
+      if (want === 'index' && localStorage.getItem('sgv.mode') === 'view') {
+        document.body.classList.add('view-mode');
+        document.querySelectorAll('#modeSw button[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === 'view'));
+      }
+    } catch (_) { /* ignore */ }
     const unzip = async (b64) => {
       const bin = atob(b64); const u8 = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
@@ -157,14 +173,21 @@ const loader = String.raw`
       }
     }
 
-    const pg = data.pages[want];
-    document.title = pg.title;
-    const st = document.createElement('style'); st.textContent = pg.css; document.head.appendChild(st);
-    document.body.innerHTML = pg.body;
-    window.addEventListener('hashchange', () => {
-      if ((location.hash === '#clash') !== (want === 'clash') && (location.hash === '#clash' || location.hash === '#app')) location.reload();
-    });
-    await import('mc/' + (want === 'clash' ? 'clash-app.js' : 'app.js'));
+    // Clash is a frame inside this window (shell.js), made from this srcdoc: it reuses the unpacked scripts,
+    // so switching Compare / View / Clash never reloads and nothing that is loaded is lost.
+    const themeHead = document.head.querySelector('script:not([id])');
+    window.__MC.imports = imports;
+    window.__MC.clashDoc = () => {
+      const c = data.pages.clash;
+      return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><title>' + c.title + '</title>' +
+        (themeHead ? '<script>' + themeHead.textContent + '<\/script>' : '') +
+        '<style>html,body{margin:0;height:100%;overflow:hidden}html{background:#eef2f6}html[data-theme="dark"]{background:#0d131c}</style>' +
+        '<style>' + c.css + '</style>' +
+        '<script type="importmap">' + JSON.stringify({ imports }) + '<\/script>' +
+        '<script>window.__MC = parent.__MC;<\/script>' +
+        '</head><body>' + c.body + '<script type="module">import "mc/clash-app.js";<\/script></body></html>';
+    };
+    await import('mc/app.js');
   } catch (err) {
     console.error(err);
     say('Model Compare could not start: ' + ((err && err.message) || err));
@@ -178,10 +201,12 @@ const html = `<!DOCTYPE html>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Model Compare</title>
+<script>(function(){try{var p=localStorage.getItem("sgv.theme")||"system";var d=p==="dark"||(p==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";}catch(e){}setTimeout(function(){document.documentElement.classList.add("layout-ready")},8000);})();</script>
+<style>html,body{margin:0;height:100%;overflow:hidden}html{background:#eef2f6}html[data-theme="dark"]{background:#0d131c}</style>
 <!-- Model Compare single-file build ${new Date().toISOString().slice(0, 10)}. Generated by scripts/build-single-html.cjs; edit the sources in v2/, not this file. -->
 </head>
 <body>
-<div id="mcBoot" style="font:14px Segoe UI,system-ui,sans-serif;padding:40px;color:#334">Loading Model Compare...</div>
+
 <script id="mcData" type="application/json">${json}</script>
 <script>${loader}</script>
 </body>

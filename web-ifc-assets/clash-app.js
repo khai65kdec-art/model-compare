@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { pickAnchors } from './compare.js';
+import { initLayout } from './layout.js';
 import { buildXlsx } from './xlsx.js';
 import { createComments, createIssueUi, injectCommentCss, barHtml, bindBar, itemHtml, threadsText, issueRows } from './comments.js';
 
@@ -91,7 +92,8 @@ let db = loadDb();
 const viewport = $('viewport');
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-renderer.setClearColor(0xb7cff0, 1);
+const clearColor = () => (document.documentElement.dataset.theme === 'dark' ? 0x1c2a3d : 0xb7cff0);
+renderer.setClearColor(clearColor(), 1);
 viewport.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 5000);
@@ -326,6 +328,66 @@ async function addFiles(files, disc) {
   if (state.models.length) toast('Add the files of the other disciplines, then click "Run clash tests".', 'info', 5000);
 }
 
+// ---- models already open in Compare / View (same window, see shell.js) ----------------------------------
+const shell = (() => { try { return window.parent !== window && window.parent.__mcShell ? window.parent.__mcShell : null; } catch (_) { return null; } })();
+function openModels() {
+  if (!shell) return [];
+  const have = new Set(state.models.map((m) => m.srcKey).filter(Boolean));
+  return shell.loadedFiles().filter((o) => !have.has(o.key));
+}
+
+/** Adds a model that is already open in Compare / View: no second IFC read, the geometry is copied. */
+async function useOpenModel(o, disc) {
+  try {
+    busy(true, `Adding ${o.name}`, 'Copying the model from View / Compare...');
+    await new Promise((r) => setTimeout(r, 30));
+    const parsed = structuredClone(o.get()); // into this page's memory, so it stays valid whatever the other page does
+    if (!state.origin) state.origin = parsed.origin;
+    else if (parsed.origin && (parsed.origin[0] !== state.origin[0] || parsed.origin[1] !== state.origin[1] || parsed.origin[2] !== state.origin[2])) {
+      const d = [parsed.origin[0] - state.origin[0], parsed.origin[1] - state.origin[1], parsed.origin[2] - state.origin[2]];
+      for (const e of parsed.elements) for (let i = 0; i < e.positions.length; i += 3) { e.positions[i] += d[0]; e.positions[i + 1] += d[1]; e.positions[i + 2] += d[2]; }
+      parsed.origin = state.origin.slice();
+    }
+    const id = state.nextId++;
+    const model = { id, file: o.file, srcKey: o.key, name: o.name, disc, parsed, batch: null, coordinateBase: o.coordinateBase || null };
+    const geo = clashGeometry(parsed, disc, o.name);
+    clashWorker.postMessage({ type: 'add', id, model: geo }, [geo.pos.buffer, geo.idx.buffer]);
+    model.batch = buildBatch(parsed);
+    scene.add(model.batch);
+    state.models.push(model);
+    const kinds = new Set(state.models.map((m) => (m.coordinateBase === 'Revit internal coordinates' ? 'snap' : 'ifc')));
+    if (kinds.size > 1) toast('A Revit snapshot and IFC files are mixed. Their coordinates differ, so they may not line up. Use IFC files for all disciplines, or snapshots for all.', 'warn', 12000);
+  } catch (err) {
+    console.error(err);
+    toast(`Could not use ${o.name}: ${String(err && err.message || err)}`, 'error', 9000);
+  }
+  busy(false);
+  state.anchors = computeAnchors();
+  renderModels();
+  applyVisuals();
+  fitBox(sceneBounds(), false);
+}
+
+let openMenuEl = null;
+function closeOpenMenu() { if (openMenuEl) { openMenuEl.remove(); openMenuEl = null; } }
+function showOpenMenu(btn, disc) {
+  closeOpenMenu();
+  const list = openModels();
+  const m = document.createElement('div');
+  m.className = 'mc-openmenu';
+  m.innerHTML = list.length
+    ? `<div class="t">Models open in Compare / View</div>` + list.map((o, i) => `<button data-i="${i}" title="${esc(o.name)}"><b>${esc(o.label)}</b><span>${esc(o.name)}</span></button>`).join('')
+    : '<div class="t">No model is open in Compare / View.</div>';
+  document.body.appendChild(m);
+  const r = btn.getBoundingClientRect();
+  m.style.top = Math.round(r.bottom + 4) + 'px';
+  m.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - 330, r.left))) + 'px';
+  m.querySelectorAll('button[data-i]').forEach((b) => b.addEventListener('click', () => { closeOpenMenu(); useOpenModel(list[Number(b.dataset.i)], disc); }));
+  openMenuEl = m;
+}
+document.addEventListener('click', (e) => { if (openMenuEl && !openMenuEl.contains(e.target) && !e.target.closest('[data-use]')) closeOpenMenu(); });
+window.addEventListener('mc-shown', () => renderModels());
+
 function removeModel(id) {
   const k = state.models.findIndex((m) => m.id === id);
   if (k < 0) return;
@@ -356,7 +418,7 @@ function renderModels() {
     if (d === 'Other' && !ms.length) return '';
     return `<div class="slot" data-slot="${d}">
       <div class="hd"><b style="background:${DISC_INFO[d].col}">${d}</b><span>${DISC_INFO[d].label}</span>
-        <button class="btn small" data-add="${d}" title="Add IFC file(s) of ${DISC_INFO[d].label}">+ Add IFC</button></div>
+        ${shell ? `<button class="btn small" data-use="${d}" title="Use a model that is already open in Compare / View (no second read)"${openModels().length ? '' : ' disabled'}>⇣ Open</button>` : ''}<button class="btn small" data-add="${d}" title="Add IFC file(s) of ${DISC_INFO[d].label}">+ Add IFC</button></div>
       ${ms.length ? ms.map((m) => `
         <div class="m" data-id="${m.id}">
           <div class="n" title="${esc(m.name)}">${esc(m.name)}<small>${fmt(m.parsed.elements.length)} elements · ${esc(m.parsed.schema || 'IFC')}</small></div>
@@ -365,6 +427,7 @@ function renderModels() {
     </div>`;
   }).join('');
   $('models').querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => { addDisc = b.dataset.add; $('files').click(); }));
+  $('models').querySelectorAll('[data-use]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); showOpenMenu(b, b.dataset.use); }));
   $('models').querySelectorAll('button[data-rm]').forEach((b) => b.addEventListener('click', () => removeModel(Number(b.dataset.rm))));
   $('models').querySelectorAll('.slot').forEach((el) => {
     el.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); el.classList.add('drag'); });
@@ -856,7 +919,7 @@ function elCard(cls, label, el, model) {
 }
 
 function renderDetails() {
-  const box = $('right');
+  const box = $('rightBody');
   const g = currentGroup();
   if (!g) { box.innerHTML = '<div class="empty">Select a clash group in the list.</div>'; return; }
   const statusSel = `<select id="dStatus">${STATUSES.map((s) => `<option${s === g.status ? ' selected' : ''}>${s}</option>`).join('')}</select>`;
@@ -960,7 +1023,7 @@ function clashTarget(g) {
 function commentsCardHtml(g, rec0) {
   const list = groupComments(g);
   const open = list.find((c) => c.id === state.cmtOpen);
-  const old = rec0.comment ? `<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px;margin:6px 0;font-size:12px"><b>Old note</b> <small style="color:#64748b">this browser only</small>
+  const old = rec0.comment ? `<div class="oldNote" style="border-radius:8px;padding:8px;margin:6px 0;font-size:12px"><b>Old note</b> <small style="color:#64748b">this browser only</small>
     <div style="white-space:pre-wrap;margin:3px 0">${esc(rec0.comment)}</div><button class="mcc-link" id="dOldShare">Make it an issue for the team</button> <button class="mcc-link" id="dOldDel">Delete</button></div>` : '';
   return `<div class="card" id="cmtCard"><h4 style="display:flex;align-items:center">Issues ${list.length ? `(${list.length})` : ''}
       <span style="margin-left:auto;display:flex;gap:4px"><button class="btn small" id="cmtTable" title="All issues in a table, with filters">☰ Table</button><button class="btn small primary" id="cmtCardNew" title="New issue on this clash group, with a screenshot">+ New issue</button></span></h4>
@@ -1271,6 +1334,18 @@ async function exportPdf() {
 // wiring
 // =====================================================================================
 $('files').addEventListener('change', (e) => { addFiles(e.target.files, addDisc); e.target.value = ''; });
+// dockable / resizable / floating side panels, shared with the Compare page (same saved layout)
+window.addEventListener('themechange', () => { renderer.setClearColor(clearColor(), 1); needsRender = true; });
+initLayout({ main: $('main'), center: $('viewer'), panels: [{ el: $('left'), title: 'Clashes' }, { el: $('right'), title: 'Details' }] });
+if (shell) {
+  // inside the one-window app: Compare / View go back to the main page instead of loading it again
+  document.querySelectorAll('#modeSw a[data-mode]').forEach((a) => a.addEventListener('click', (e) => {
+    e.preventDefault();
+    try { localStorage.setItem('sgv.mode', a.dataset.mode); } catch (_) { /* ignore */ }
+    shell.show(a.dataset.mode);
+  }));
+  requestAnimationFrame(() => requestAnimationFrame(() => shell.ready()));
+}
 for (const el of [viewport, $('left')]) {
   el.addEventListener('dragover', (e) => e.preventDefault());
   el.addEventListener('drop', (e) => { e.preventDefault(); toast('Drop the file on the ARC, MEP or CST box on the left, so the discipline is clear.', 'warn', 6000); });

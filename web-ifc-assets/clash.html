@@ -7,6 +7,9 @@
   <script type="importmap">
     { "imports": { "three": "./three/three.module.js", "three/addons/": "./three/addons/" } }
   </script>
+  <script>(function(){try{var p=localStorage.getItem("sgv.theme")||"system";var d=p==="dark"||(p==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";}catch(e){}setTimeout(function(){document.documentElement.classList.add("layout-ready")},6000);})();</script>
+  <style>html{background:#eef2f6}html[data-theme="dark"]{background:#0d131c}</style>
+  <link rel="stylesheet" href="./theme.css" />
   <style>
     :root {
       --bg: #eef2f6; --panel: #fff; --line: #dfe5ec; --text: #142033; --muted: #66758a;
@@ -21,6 +24,16 @@
     #app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
 
     /* header */
+    /* shell: identical header geometry on every page (also injected by layout.js) */
+    header { height: 92px; align-content: flex-start; overflow: hidden; }
+    header::before { content: ""; width: 0; height: 44px; }
+    @media (max-width: 1300px) { header { overflow-y: auto; } }
+    @media (min-width: 1751px) { #brandSub { display: block; white-space: nowrap; } }
+    #brandSub::after { /* longest subtitle reserves the width */ content: "Compare 2 IFC versions \00b7  jump Section Box to Revit"; display: block; height: 0; overflow: hidden; visibility: hidden; }
+    @media (max-width: 1750px) { header .brand small, header .brand b { display: none !important; } header .brand { padding-right: 4px; } }
+    .modeSw { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+    .modeSw button, .modeSw a { border: 0; background: transparent; padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer; text-decoration: none; }
+    .modeSw button.on, .modeSw a.on { background: #1e293b; color: #fff; }
     header { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
     .brand { display: flex; align-items: center; gap: 8px; padding-right: 10px; border-right: 1px solid var(--line); }
     .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center; font-size: 12px; }
@@ -56,7 +69,8 @@
     main { display: grid; grid-template-columns: 380px 1fr 380px; min-height: 0; }
     aside { background: var(--panel); min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
     #left { border-right: 1px solid var(--line); }
-    #right { border-left: 1px solid var(--line); overflow: auto; }
+    #left, #right { border: 0; }
+    #rightBody { flex: 1; overflow: auto; min-height: 0; scrollbar-gutter: stable; }
     .section { padding: 8px 10px; border-bottom: 1px solid var(--line); }
     .section h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); display: flex; align-items: center; gap: 6px; }
     .section h4 .btn { margin-left: auto; text-transform: none; letter-spacing: 0; }
@@ -66,6 +80,13 @@
     .slot .hd b { font-size: 12px; padding: 1px 7px; border-radius: 5px; color: #fff; }
     .slot .hd span { color: var(--muted); font-size: 11px; }
     .slot .hd .btn { margin-left: auto; }
+    .slot .hd .btn + .btn { margin-left: 4px; }
+    .mc-openmenu { position: fixed; z-index: 90; width: 320px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.25); padding: 4px; }
+    .mc-openmenu .t { padding: 6px 8px; font-size: 11px; color: var(--muted); }
+    .mc-openmenu button { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 6px; padding: 6px 8px; color: inherit; font: inherit; cursor: pointer; }
+    .mc-openmenu button:hover { background: var(--hover, var(--accent-soft)); }
+    .mc-openmenu button b { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
+    .mc-openmenu button span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .slot .none { color: var(--muted); font-size: 11px; padding: 2px 0; }
     #models .m { display: grid; grid-template-columns: 1fr 22px; gap: 6px; align-items: center; padding: 3px 0; }
     #models .m .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
@@ -83,7 +104,7 @@
     .chip { border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; font-size: 11px; font-weight: 600; background: #fff; cursor: pointer; user-select: none; }
     .chip.off { opacity: .4; }
     .chip b { font-weight: 700; margin-left: 3px; }
-    #list { flex: 1; overflow: auto; min-height: 0; }
+    #list { flex: 1; overflow: auto; min-height: 0; scrollbar-gutter: stable; }
     .g { padding: 6px 10px; border-bottom: 1px solid #eef1f5; cursor: pointer; display: grid; grid-template-columns: 6px 1fr auto; gap: 8px; }
     .g:hover { background: #f6f8fb; }
     .g.sel { background: var(--accent-soft); }
@@ -143,18 +164,21 @@
   <header>
     <div class="brand">
       <div class="logo">MC</div>
-      <div><b>Model Compare</b><small>Clash check between disciplines · jump to Revit</small></div>
+      <div><b>Model Compare</b><small id="brandSub">Clash check between disciplines · jump to Revit</small></div>
     </div>
-    <div class="seg"><a href="/app">Compare / View</a><a class="on" href="#">Clash</a></div>
+    <div class="modeSw" id="modeSw"><a href="/app" data-mode="compare" style="border-left:0">Compare</a><a href="/app" data-mode="view" style="border-left:0">View</a><a class="on" href="#" style="border-left:1px solid var(--line)">Clash</a></div>
     <button class="btn primary" id="btnRun" title="Run the ticked clash tests">Run clash tests</button>
     <div class="spacer"></div>
+    <button class="btn" id="btnLayout" title="Panel layout: one on each side, both on one side (stacked or tabs), swap sides">⊞ Layout</button>
+    <button class="btn" id="btnFocus" title="Hide both panels, viewport fills the window (key H)">⛶ Focus</button>
+    <div class="modeSw" id="themeSw" title="Colour theme"><button data-theme="light" title="Light" aria-label="Light theme">☀</button><button data-theme="dark" title="Dark" aria-label="Dark theme">☾</button><button data-theme="system" title="System: follow the device setting" aria-label="System theme">Auto</button></div>
     <button class="btn" id="btnIssues" title="All team issues in a table, with filters">☰ Issues <span id="issueCount"></span></button>
     <button class="btn green" id="btnExcel" title="Excel report of the clashes shown in the list">Export Excel</button>
     <button class="btn green" id="btnPdf" title="PDF report: one block per clash group with a 3D picture">PDF report</button>
     <button class="btn revit" id="btnJump" title="Section Box around the selected clash in Revit and select both elements (key J)">Jump to Revit ➜</button>
     <span class="pill" title="Revit connection"><span class="dot" id="bridgeDot"></span><span id="bridgeText">Revit: checking...</span></span>
   </header>
-  <main>
+  <main id="main">
     <aside id="left">
       <div class="section">
         <h4>Models by discipline</h4>
@@ -194,7 +218,7 @@
         <span class="help">Click a group · N / P: next / previous · J: Jump to Revit · F: fit clash · Left drag orbit · Right drag pan · Wheel zoom</span>
       </div>
     </section>
-    <aside id="right"><div class="empty">Select a clash group in the list.</div></aside>
+    <aside id="right"><div id="rightBody"><div class="empty">Select a clash group in the list.</div></div></aside>
   </main>
 </div>
 <div id="busy"><div class="bx"><div id="busyT">Working...</div><div id="busyA"></div><div class="bar2"><div id="busyP"></div></div></div></div>
@@ -206,6 +230,8 @@
     n.innerHTML = 'This page was opened directly from disk and cannot run. Open it from Revit (Add-Ins > Model Compare) or run <b>Start-WebApp.bat</b>.';
   }
 </script>
+<script>if (window.top === window && /^https?:$/.test(location.protocol) && !/[?&]standalone\b/.test(location.search)) location.replace('/app#clash');</script>
+<script>document.querySelectorAll('#modeSw a[data-mode]').forEach(function (a) { a.addEventListener('click', function () { try { localStorage.setItem('sgv.mode', a.dataset.mode); } catch (e) {} }); });</script>
 <script type="module" src="./clash-app.js"></script>
 </body>
 </html>
