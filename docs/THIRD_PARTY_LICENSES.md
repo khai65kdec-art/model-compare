@@ -14,4 +14,4 @@ and the full license text is kept next to the library.
 Notes
 - `web-ifc-assets/xlsx.js` is Model Compare's own small .xlsx writer, not the SheetJS library. It is covered by [LICENSE](../LICENSE).
 - web-ifc is MPL-2.0: its files are used unmodified. If they are ever changed, the changed source files must stay available under MPL-2.0.
-- The Revit add-in is not part of this repository and is distributed separately as closed-source DLLs (see the release's `EULA.txt`). It builds against the Autodesk Revit API; Revit API use is governed by Autodesk's own terms.
+- The Revit add-in (`SGValidateRevitBridge/`) builds against the Autodesk Revit API through the Nice3point.Revit.Api NuGet packages with `ExcludeAssets="runtime"`. No Autodesk files are included in this repository; Revit API use is governed by Autodesk's own terms.

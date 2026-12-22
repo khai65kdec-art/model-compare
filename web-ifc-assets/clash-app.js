@@ -194,10 +194,18 @@ function buildBatch(parsed) {
 /** Geometry for the clash worker (one copy, made before the batch frees the per element arrays). */
 function clashGeometry(parsed, disc, name) {
   let nv = 0, ni = 0;
-  for (const e of parsed.elements) { nv += e.positions.length; ni += e.indices.length; }
+  for (const e of parsed.elements) if (!e.exact) { nv += e.positions.length; ni += e.indices.length; }
   const pos = new Float32Array(nv), idx = new Uint32Array(ni);
   let ov = 0, oi = 0;
+  const meshes = new Map(); // one { mv, mi } per different mesh, shared by all elements that use it
   const els = parsed.elements.map((e) => {
+    if (e.exact) {
+      const { mv, mi, off } = e.exact;
+      let m = meshes.get(mv);
+      if (!m || m.mi !== mi) meshes.set(mv, m = { mv, mi });
+      e.exact = null;
+      return { ifcType: e.ifcType, idxStart: 0, idxCount: mi.length, mesh: m, off };
+    }
     pos.set(e.positions, ov);
     const base = ov / 3, s = oi;
     for (let k = 0; k < e.indices.length; k++) idx[oi++] = e.indices[k] + base;
@@ -341,11 +349,25 @@ async function useOpenModel(o, disc) {
   try {
     busy(true, `Adding ${o.name}`, 'Copying the model from View / Compare...');
     await new Promise((r) => setTimeout(r, 30));
-    const parsed = structuredClone(o.get()); // into this page's memory, so it stays valid whatever the other page does
+    // exportParsed builds fresh geometry arrays, so they stay valid whatever the other page does. They come from the other
+    // page's JavaScript realm (three.js here checks instanceof), so the small data is cloned and each array is re-wrapped
+    // over the same memory: no second copy of the geometry.
+    const src = o.get();
+    const rawGeo = src.elements.map((e) => { const g = [e.positions, e.normals, e.colors, e.indices, e.exact]; e.positions = e.normals = e.colors = e.indices = e.exact = null; return g; });
+    const parsed = structuredClone(src);
+    parsed.elements.forEach((e, i) => {
+      const [p, n, c, ix, exact] = rawGeo[i];
+      e.positions = new Float32Array(p.buffer, p.byteOffset, p.length);
+      e.normals = new Int8Array(n.buffer, n.byteOffset, n.length);
+      e.colors = new Uint8Array(c.buffer, c.byteOffset, c.length);
+      e.indices = new Uint32Array(ix.buffer, ix.byteOffset, ix.length);
+      e.exact = exact; // only for the clash worker, dropped once it is sent
+    });
     if (!state.origin) state.origin = parsed.origin;
     else if (parsed.origin && (parsed.origin[0] !== state.origin[0] || parsed.origin[1] !== state.origin[1] || parsed.origin[2] !== state.origin[2])) {
       const d = [parsed.origin[0] - state.origin[0], parsed.origin[1] - state.origin[1], parsed.origin[2] - state.origin[2]];
       for (const e of parsed.elements) for (let i = 0; i < e.positions.length; i += 3) { e.positions[i] += d[0]; e.positions[i + 1] += d[1]; e.positions[i + 2] += d[2]; }
+      for (const e of parsed.elements) if (e.exact) e.exact.off = e.exact.off.map((v, k) => v + d[k]);
       parsed.origin = state.origin.slice();
     }
     const id = state.nextId++;

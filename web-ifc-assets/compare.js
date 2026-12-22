@@ -31,6 +31,9 @@ function indexByGuid(elements) {
   return { map, duplicates };
 }
 
+const collator = new Intl.Collator('en', { numeric: true }); // one collator: many times faster than localeCompare per pair
+const byText = (a, b) => (a === b ? 0 : collator.compare(a, b));
+
 /**
  * @param {Array} elsA elements of the old model (from ifc-core.js)
  * @param {Array} elsB elements of the new model
@@ -75,6 +78,7 @@ export function compareModels(elsA, elsB, opts = {}) {
     }
     const ea = elsA[a];
     const eb = elsB[b];
+    if (ea === eb) { push(guid, 'unchanged', a, b, { deltaMm: { x: 0, y: 0, z: 0, dist: 0, bboxDiff: 0 } }); continue; } // View mode: one model
 
     // ---- geometry
     const reasons = [];
@@ -114,8 +118,8 @@ export function compareModels(elsA, elsB, opts = {}) {
 
   items.sort((x, y) =>
     PRIORITY[x.status] - PRIORITY[y.status] ||
-    x.storey.localeCompare(y.storey, 'en', { numeric: true }) ||
-    x.name.localeCompare(y.name, 'en', { numeric: true }));
+    byText(x.storey, y.storey) ||
+    byText(x.name, y.name));
 
   return { items, duplicates: { A: ia.duplicates, B: ib.duplicates } };
 }

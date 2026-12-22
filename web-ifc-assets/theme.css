@@ -260,3 +260,20 @@ html[data-theme="dark"] .oldNote { background: #3b3512; border-color: #6b5e1a; c
 .vt .vtOnly { visibility: hidden; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 5px; font-size: 10px; padding: 0 5px; height: 18px; cursor: pointer; }
 .vt .vtRow:hover .vtOnly, .vt .vtOnly:focus { visibility: visible; }
 .vt .vtEmpty { padding: 8px 10px; color: var(--muted); font-size: 12px; }
+
+/* discipline dots in the visibility tree + colour legend (same palette as discipline-colors.js, per theme) */
+:root { --dc-Architecture:#d6d6d4; --dc-Structure:#6b6fd6; --dc-Site:#b9c79a; --dc-Mechanical:#b620e0; --dc-Plumbing:#3b4fd8; --dc-Electrical:#d9a400; --dc-Helpers:#bfc5cc; }
+html[data-theme="dark"] { --dc-Architecture:#b4b6ba; --dc-Structure:#8a8ef0; --dc-Site:#8fa36f; --dc-Mechanical:#cf5af2; --dc-Plumbing:#6f82f5; --dc-Electrical:#f2c230; --dc-Helpers:#6b7480; }
+.vt .vtDot { box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
+#discLegend { position: absolute; left: 10px; bottom: 34px; z-index: 4; display: none; flex-direction: column; gap: 3px; padding: 6px 9px; font-size: 11px; line-height: 1.2;
+  background: rgba(255,255,255,.93); border: 1px solid var(--line); border-radius: 8px; color: var(--text); max-width: 190px; pointer-events: none; }
+#discLegend .lgH { pointer-events: auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 0; margin: 0 0 2px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+#discLegend .lgH:hover { color: var(--text); }
+#discLegend .lgC::before { content: '\25BE'; }
+#discLegend.folded .lgC::before { content: '\25B8'; }
+#discLegend .lgB { display: flex; flex-direction: column; gap: 3px; }
+#discLegend.folded .lgB { display: none; }
+#discLegend.folded .lgH { margin: 0; }
+html[data-theme="dark"] #discLegend { background: rgba(21,28,40,.94); }
+#discLegend.on { display: flex; }
+#discLegend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: -2px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.3); }

@@ -2,7 +2,9 @@
 //
 // Geometry is in scene metres (as produced by ifc-core.js). A model is
 //   { name, disc, pos: Float32Array (xyz...), idx: Uint32Array (global vertex indices),
-//     els: [{ i, guid, tag, name, ifcType, storey, idxStart, idxCount }] }
+//     els: [{ i, guid, tag, name, ifcType, storey, idxStart, idxCount, mesh?, off? }] }
+// An element of a Revit snapshot has `mesh` { mv, mi } (mm, Z up, relative to its box corner, shared by identical
+// elements) and `off` (scene metres) instead of a range in pos / idx.
 // A test is
 //   { id, name, a: 'MEP', b: 'CST', type: 'hard' | 'clearance', tolMm, clearMm, ignore: ['IFCSPACE', ...] }
 // Result: [{ test, a: [model, el], b: [model, el], kind: 'Hard' | 'Penetration' | 'Clearance',
@@ -23,13 +25,24 @@ export function isPenetration(typeA, typeB) {
 
 // ------------------------------------------------------------------ per element data (cached)
 
+/** Reads corner k (0 .. idxCount - 1) of an element into cor. */
+const cor = [0, 0, 0];
+function corner(model, el, k) {
+  if (el.mesh) {
+    const mv = el.mesh.mv, v = el.mesh.mi[k] * 3;
+    cor[0] = mv[v] / 1000 + el.off[0]; cor[1] = mv[v + 2] / 1000 + el.off[1]; cor[2] = -mv[v + 1] / 1000 + el.off[2];
+  } else {
+    const v = model.idx[el.idxStart + k] * 3;
+    cor[0] = model.pos[v]; cor[1] = model.pos[v + 1]; cor[2] = model.pos[v + 2];
+  }
+}
+
 function elementBox(model, el) {
   if (el._box) return el._box;
-  const { pos, idx } = model;
   const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  for (let k = el.idxStart, e = el.idxStart + el.idxCount; k < e; k++) {
-    const v = idx[k] * 3;
-    const x = pos[v], y = pos[v + 1], z = pos[v + 2];
+  for (let k = 0; k < el.idxCount; k++) {
+    corner(model, el, k);
+    const x = cor[0], y = cor[1], z = cor[2];
     if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z;
     if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z;
   }
@@ -37,18 +50,21 @@ function elementBox(model, el) {
   return b;
 }
 
+// Expanded triangles take 120 bytes each: keep those of the elements used last, not of the whole model.
+const CACHE_TRIS = 3e6;
+let cached = [], cachedTris = 0;
+
 /** Triangle corner coordinates of one element: Float64Array(9 per triangle) + per triangle boxes. */
 function elementTris(model, el) {
   if (el._tris) return el._tris;
-  const { pos, idx } = model;
   const n = Math.floor(el.idxCount / 3);
   const t = new Float64Array(n * 9);
   const bx = new Float64Array(n * 6);
   for (let f = 0; f < n; f++) {
     let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     for (let c = 0; c < 3; c++) {
-      const v = idx[el.idxStart + f * 3 + c] * 3;
-      const x = pos[v], y = pos[v + 1], z = pos[v + 2];
+      corner(model, el, f * 3 + c);
+      const x = cor[0], y = cor[1], z = cor[2];
       t[f * 9 + c * 3] = x; t[f * 9 + c * 3 + 1] = y; t[f * 9 + c * 3 + 2] = z;
       if (x < minX) minX = x; if (y < minY) minY = y; if (z < minZ) minZ = z;
       if (x > maxX) maxX = x; if (y > maxY) maxY = y; if (z > maxZ) maxZ = z;
@@ -56,8 +72,14 @@ function elementTris(model, el) {
     bx[f * 6] = minX; bx[f * 6 + 1] = minY; bx[f * 6 + 2] = minZ;
     bx[f * 6 + 3] = maxX; bx[f * 6 + 4] = maxY; bx[f * 6 + 5] = maxZ;
   }
-  el._tris = { n, t, bx };
-  return el._tris;
+  const T = el._tris = { n, t, bx };
+  cached.push(el);
+  cachedTris += n;
+  if (cachedTris > CACHE_TRIS) {
+    const old = cached.splice(0, cached.length >> 1); // the callers hold T itself, so dropping it here is safe
+    for (const e of old) { if (e !== el && e._tris) { cachedTris -= e._tris.n; e._tris = null; } else if (e === el) cached.push(e); }
+  }
+  return T;
 }
 
 const boxesOverlap = (a, b, g = 0) =>
@@ -429,4 +451,5 @@ export function runTest(models, test, progress = () => {}) {
 /** Free the per element caches (after a run, to give memory back). */
 export function clearCaches(models) {
   for (const m of models) for (const el of m.els) { el._tris = null; }
+  cached = []; cachedTris = 0;
 }

@@ -379,6 +379,7 @@
 
     <section id="center">
       <div id="viewport"></div>
+      <div id="discLegend" aria-label="Colour legend"></div>
       <div class="hud" id="hudTop">
         <div>
           <button class="btn" data-cam="iso">3D</button>
@@ -393,6 +394,9 @@
           <label class="cmpOnly" title="Show old position (A) of geometry-changed elements"><input type="checkbox" id="ghost" checked /> Old position</label>
           <label class="cmpOnly" title="Opacity of unchanged elements">Unchanged <input type="range" id="opacity" min="0" max="100" value="25" /></label>
           <button class="btn" id="btnCut" title="Cut: click a face of the model to cut there">✂ Cut</button>
+          <select id="colorMode" title="Colours in 3D: the model's own colours, or by discipline (like Dalux)"><option value="original">🎨 Original</option><option value="discipline">🎨 Discipline</option></select>
+          <button class="btn" id="btnUndo" title="Undo (Ctrl+Z)" disabled>↶</button>
+          <button class="btn" id="btnRedo" title="Redo (Ctrl+Y)" disabled>↷</button>
           <button class="btn" id="btnSection" title="List of cuts, Section Box, ignored categories">☰ Cuts</button>
           <select id="viewSel" title="Saved views (camera, cuts, filters)"><option value="">Views...</option></select>
           <button class="btn" id="btnViewSave" title="Save the current view">💾</button>
@@ -489,6 +493,10 @@
     </div>
     <div class="row-flex">
       <label style="flex:1"><input type="checkbox" id="setColorOnJump" /> Colour elements by status on every Jump</label>
+    </div>
+    <div class="row-flex">
+      <div style="flex:1"><b>Snapshots kept for fast reopening</b><br /><small id="cacheInfo">Stored in this browser, on this computer only.</small></div>
+      <button class="btn" id="cacheClear" type="button">Clear</button>
     </div>
   </div>
   <div class="df"><button class="btn" id="setCancel">Cancel</button><button class="btn primary" id="setSave">Save & re-compare</button></div>

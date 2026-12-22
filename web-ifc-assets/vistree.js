@@ -11,18 +11,19 @@ const OPEN_KEY = 'mc.vis.open';
 
 // Revit category (upper case, from snapshots) or IFC class -> discipline
 const DISC = [
+  ['Site', /^(TOPOGRAPHY|SITE|TOPOSOLID|PARKING|PLANTING|ROADS|ENTOURAGE|IFCSITE|IFCGEOGRAPHICELEMENT|IFCROAD|IFCCIVILELEMENT)$/],
   ['Helpers', /^(CENTER ?LINE|LINES|SPACES|ROOMS|AREAS|INTERNAL ORIGIN|SURVEY POINT|PROJECT BASE POINT|LEGEND COMPONENTS|DETAIL ITEMS|MATCHLINE|REFERENCE PLANES|GRIDS|LEVELS|ANALYTICAL .*|.*TAGS|IFCSPACE|IFCANNOTATION|IFCGRID|IFCVIRTUALELEMENT)$/],
   ['Plumbing', /^(PIPES|PIPE FITTINGS|PIPE ACCESSORIES|PIPE INSULATIONS|FLEX PIPES|PLUMBING FIXTURES|PLUMBING EQUIPMENT|SPRINKLERS|PIPING SYSTEMS|IFCPIPE.*|IFCSANITARYTERMINAL|IFCVALVE|IFCPUMP|IFCTANK|IFCFIRESUPPRESSIONTERMINAL|IFCWASTETERMINAL)$/],
-  ['Mechanical', /^(DUCTS|DUCT FITTINGS|DUCT ACCESSORIES|DUCT INSULATIONS|DUCT LININGS|FLEX DUCTS|AIR TERMINALS|MECHANICAL EQUIPMENT|MECHANICAL CONTROL DEVICES|DUCT SYSTEMS|IFCDUCT.*|IFCAIRTERMINAL.*|IFCDAMPER|IFCFAN|IFCUNITARYEQUIPMENT|IFCAIRTOAIRHEATRECOVERY|IFCCOIL|IFCCHILLER|IFCBOILER|IFCCOOLINGTOWER)$/],
+  ['Mechanical', /^(IFCFLOW(SEGMENT|FITTING|TERMINAL|CONTROLLER|MOVINGDEVICE|STORAGEDEVICE|TREATMENTDEVICE)|IFCENERGYCONVERSIONDEVICE|IFCDISTRIBUTION(FLOW|CHAMBER)?ELEMENT|DUCTS|DUCT FITTINGS|DUCT ACCESSORIES|DUCT INSULATIONS|DUCT LININGS|FLEX DUCTS|AIR TERMINALS|MECHANICAL EQUIPMENT|MECHANICAL CONTROL DEVICES|DUCT SYSTEMS|IFCDUCT.*|IFCAIRTERMINAL.*|IFCDAMPER|IFCFAN|IFCUNITARYEQUIPMENT|IFCAIRTOAIRHEATRECOVERY|IFCCOIL|IFCCHILLER|IFCBOILER|IFCCOOLINGTOWER)$/],
   ['Electrical', /^(CABLE TRAYS|CABLE TRAY FITTINGS|CABLE TRAY RUNS|CONDUITS|CONDUIT FITTINGS|CONDUIT RUNS|ELECTRICAL EQUIPMENT|ELECTRICAL FIXTURES|LIGHTING DEVICES|LIGHTING FIXTURES|DATA DEVICES|FIRE ALARM DEVICES|COMMUNICATION DEVICES|SECURITY DEVICES|NURSE CALL DEVICES|TELEPHONE DEVICES|AUDIO VISUAL DEVICES|WIRES|IFCCABLE.*|IFCLIGHTFIXTURE|IFCLAMP|IFCELECTRIC.*|IFCSWITCHINGDEVICE|IFCOUTLET|IFCJUNCTIONBOX|IFCPROTECTIVEDEVICE|IFCALARM|IFCSENSOR|IFCCOMMUNICATIONSAPPLIANCE|IFCAUDIOVISUALAPPLIANCE|IFCDISTRIBUTIONCONTROLELEMENT)$/],
-  ['Structure', /^(STRUCTURAL .*|STRUCTURAL|FOUNDATIONS?|REBAR.*|STRUCTURAL REBAR|IFCBEAM.*|IFCFOOTING|IFCPILE|IFCREINFORCING.*|IFCTENDON.*|IFCMEMBER|IFCPLATE)$/]
+  ['Structure', /^(STRUCTURAL .*|STRUCTURAL|FOUNDATIONS?|REBAR.*|STRUCTURAL REBAR|IFCBEAM.*|IFCFOOTING|IFCCOLUMN|IFCPILE|IFCSTRUCTURAL.*|IFCREINFORCING.*|IFCTENDON.*|IFCMEMBER|IFCPLATE)$/]
 ];
 export function disciplineOf(cat) {
   const c = String(cat || '').toUpperCase().trim();
   for (const [d, re] of DISC) if (re.test(c)) return d;
   return 'Architecture';
 }
-const DISC_ORDER = ['Architecture', 'Structure', 'Mechanical', 'Plumbing', 'Electrical', 'Helpers'];
+const DISC_ORDER = ['Architecture', 'Structure', 'Site', 'Mechanical', 'Plumbing', 'Electrical', 'Helpers'];
 const DEFAULT_OFF_DISC = new Set(['Helpers']); // centre lines, spaces, origin points: noise in 3D
 
 /** "PIPE FITTINGS" -> "Pipe Fittings"; IFC classes stay as they are. */
@@ -79,11 +80,34 @@ export function buildIndex(items, info) {
   return { leaves, leafOf, storeys, storeyOf, root };
 }
 
+/**
+ * The leaves that a node's eye and "Only" switch on. For a whole model these leave out the helpers (Rooms, Spaces, origin
+ * points...): a Room is a solid volume that can stand higher than the roof and would cover the model. They are switched
+ * on at their own row. A model that holds nothing but helpers, and every row below the model, is taken as a whole.
+ */
+export function leavesToShow(leaves, node) {
+  if (node.kind !== 'S') return node.leaves;
+  const main = node.leaves.filter((li) => !DEFAULT_OFF_DISC.has(leaves[li].disc));
+  return main.length ? main : node.leaves;
+}
+/** 'on' (all of leavesToShow are on), 'off' (nothing at all is on) or 'mixed'. */
+export function nodeState(leaves, leafOn, node) {
+  if (!node.leaves.some((li) => leafOn[li])) return 'off';
+  return leavesToShow(leaves, node).every((li) => leafOn[li]) ? 'on' : 'mixed';
+}
+/** Click on the eye of a node: off = everything in it, helpers too; on = leavesToShow, the rest stays as it is. */
+export function toggleLeaves(leaves, leafOn, node) {
+  if (nodeState(leaves, leafOn, node) === 'on') for (const li of node.leaves) leafOn[li] = 0;
+  else for (const li of leavesToShow(leaves, node)) leafOn[li] = 1;
+}
+
 export function createVisTree(o) {
   const { state, $, esc, fmtNum } = o;
   let ix = null;
   let leafOn = new Uint8Array(0);
   let storeyOn = new Uint8Array(0);
+  let wsets = []; // worksets that are off in Revit: { key, label, src, n, on }
+  let wsOf = new Int32Array(0); // item -> index in wsets, -1 = its workset is on
   let mode = localStorage.getItem(MODE_KEY) === 'ghost' ? 'ghost' : 'hide'; // default: switched-off elements are hidden (like Dalux)
   let q = '';
   let open = new Set();
@@ -117,10 +141,36 @@ export function createVisTree(o) {
     return f ? 'file:' + f.name.toLowerCase() : '';
   }
 
+  /**
+   * Worksets that Revit does not show ("Visible in all views" off, or closed), from the snapshot header (add-in 2.10.2+).
+   * Their elements start hidden, like in Revit; each workset can be switched on in the tree.
+   */
+  function indexWorksets() {
+    const offOf = (raw) => new Set((raw?.offWorksets || []).map((w) => (w.link || '') + '\u0001' + w.name));
+    const off = { A: offOf(state.sides.A.snapRaw), B: offOf(state.sides.B.snapRaw) };
+    wsets = [];
+    wsOf = new Int32Array(state.items.length).fill(-1);
+    if (!off.A.size && !off.B.size) return;
+    const at = new Map();
+    for (let i = 0; i < state.items.length; i++) {
+      const it = state.items[i];
+      const side = it.status === 'deleted' ? 'A' : 'B';
+      const props = state.sides[side].parsed?.elements[side === 'A' ? it.ia : it.ib]?.props;
+      if (!props?.Workset || !off[side].has((props['Linked model'] || '') + '\u0001' + props.Workset)) continue;
+      const src = props['Linked model'] ? 'Link: ' + linkName(props['Linked model']) : hostName();
+      const key = src + '\u0001' + props.Workset;
+      let k = at.get(key);
+      if (k === undefined) { k = wsets.length; at.set(key, k); wsets.push({ key, label: props.Workset, src, n: 0, on: 0 }); }
+      wsets[k].n++;
+      wsOf[i] = k;
+    }
+  }
+
   /** New compare / model: index the items, restore this model's last choice. */
   function onNewResults() {
-    if (!state.items.length) { ix = null; state.visOff = null; render(); return; }
+    if (!state.items.length) { ix = null; wsets = []; state.visOff = null; render(); return; }
     ix = buildIndex(state.items, itemInfo);
+    indexWorksets();
     leafOn = new Uint8Array(ix.leaves.length).fill(1);
     storeyOn = new Uint8Array(ix.storeys.length).fill(1);
     modelKey = currentModelKey();
@@ -137,7 +187,7 @@ export function createVisTree(o) {
     let any = false;
     const off = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
-      if (!leafOn[ix.leafOf[i]] || !storeyOn[ix.storeyOf[i]]) { off[i] = 1; any = true; }
+      if (!leafOn[ix.leafOf[i]] || !storeyOn[ix.storeyOf[i]] || (wsOf[i] >= 0 && !wsets[wsOf[i]].on)) { off[i] = 1; any = true; }
     }
     state.visOff = any ? off : null;
   }
@@ -158,12 +208,14 @@ export function createVisTree(o) {
     const offLeaves = []; const offStoreys = [];
     ix.leaves.forEach((L, li) => { if (!leafOn[li]) offLeaves.push(L.key); });
     ix.storeys.forEach((S, si) => { if (!storeyOn[si]) offStoreys.push(S.name); });
-    return { offLeaves, offStoreys, t: Date.now() };
+    return { offLeaves, offStoreys, onWorksets: wsets.filter((w) => w.on).map((w) => w.key), t: Date.now() };
   }
   function applySaved(m) {
     const offL = new Set(m.offLeaves || []); const offS = new Set(m.offStoreys || []);
     ix.leaves.forEach((L, li) => { leafOn[li] = offL.has(L.key) ? 0 : 1; });
     ix.storeys.forEach((S, si) => { storeyOn[si] = offS.has(S.name) ? 0 : 1; });
+    const onW = new Set(m.onWorksets || []);
+    for (const w of wsets) w.on = onW.has(w.key) ? 1 : 0;
   }
   function remember() {
     if (!ix || !modelKey) return;
@@ -202,26 +254,21 @@ export function createVisTree(o) {
     for (const part of id.split('\u0001')) { const v = part.slice(2); node = node.kids.get(v); if (!node) return null; }
     return node;
   }
-  function stateOf(leaves) {
-    let on = 0;
-    for (const li of leaves) on += leafOn[li];
-    return on === 0 ? 'off' : on === leaves.length ? 'on' : 'mixed';
-  }
   function toggleNode(id) {
     const node = nodeById(id); if (!node) return;
-    const v = stateOf(node.leaves) === 'on' ? 0 : 1;
-    for (const li of node.leaves) leafOn[li] = v;
+    toggleLeaves(ix.leaves, leafOn, node);
     changed(false);
   }
   function onlyNode(id) {
     const node = nodeById(id); if (!node) return;
     leafOn.fill(0);
-    for (const li of node.leaves) leafOn[li] = 1;
+    for (const li of leavesToShow(ix.leaves, node)) leafOn[li] = 1;
     changed(true);
   }
-  function all(v) { leafOn.fill(v ? 1 : 0); if (v) storeyOn.fill(1); changed(false); }
+  function all(v) { leafOn.fill(v ? 1 : 0); if (v) { storeyOn.fill(1); for (const w of wsets) w.on = 1; } changed(false); }
   function reset() {
     leafOn.fill(1); storeyOn.fill(1);
+    for (const w of wsets) w.on = 0;
     ix.leaves.forEach((L, li) => { if (DEFAULT_OFF_DISC.has(L.disc)) leafOn[li] = 0; });
     changed(true);
   }
@@ -238,7 +285,6 @@ export function createVisTree(o) {
   const EYE_OFF = '<svg viewBox="0 0 24 24" width="15" height="15"><path fill="currentColor" d="M2.3 3.7 3.7 2.3l18 18-1.4 1.4-3.3-3.3A10.6 10.6 0 0 1 12 19c-5 0-9-4.5-10-7a13 13 0 0 1 4.1-5.2L2.3 3.7zM12 5c5 0 9 4.5 10 7a13.4 13.4 0 0 1-3.2 4.4l-2.9-2.9A4.5 4.5 0 0 0 10.5 8.1L8.4 6A10.8 10.8 0 0 1 12 5z"/></svg>';
   const EYE_MIX = '<svg viewBox="0 0 24 24" width="15" height="15"><path fill="currentColor" opacity=".55" d="M12 5c-5 0-9 4.5-10 7 1 2.5 5 7 10 7s9-4.5 10-7c-1-2.5-5-7-10-7zm0 11.5A4.5 4.5 0 1 1 12 7.5a4.5 4.5 0 0 1 0 9z"/><rect x="8" y="11" width="8" height="2" fill="currentColor"/></svg>';
   const eye = (s) => (s === 'on' ? EYE_ON : s === 'off' ? EYE_OFF : EYE_MIX);
-  const DISC_COL = { Architecture: '#64748b', Structure: '#a16207', Mechanical: '#0891b2', Plumbing: '#2563eb', Electrical: '#d97706', Helpers: '#94a3b8' };
 
   function sortKids(node) {
     const k = [...node.kids.values()];
@@ -255,14 +301,15 @@ export function createVisTree(o) {
     for (const k of sortKids(node)) {
       if (out.n > limit) return;
       if (ql && !nodeMatches(k, ql)) continue;
-      const st = stateOf(k.leaves);
+      const st = nodeState(ix.leaves, leafOn, k);
+      const extra = k.kind === 'S' && leavesToShow(ix.leaves, k).length < k.leaves.length;
       const n = k.leaves.reduce((s, li) => s + ix.leaves[li].n, 0);
       const isLeaf = k.kind === 'T';
       const isOpen = !isLeaf && (open.has(k.id) || (ql && !k.label.toLowerCase().includes(ql)) || (ql && k.kind !== 'C'));
-      const dot = k.kind === 'D' ? `<span class="vtDot" style="background:${DISC_COL[k.label] || '#94a3b8'}"></span>` : '';
+      const dot = k.kind === 'D' ? `<span class="vtDot" style="background:var(--dc-${k.label}, #94a3b8)"></span>` : '';
       out.html += `<div class="vtRow ${st}" data-id="${esc(k.id)}" style="padding-left:${4 + depth * 14}px">
         ${isLeaf ? '<span class="vtCaret"></span>' : `<button class="vtCaret" data-act="open" title="${isOpen ? 'Collapse' : 'Expand'}">${isOpen ? '▾' : '▸'}</button>`}
-        <button class="vtEye" data-act="eye" title="${st === 'on' ? 'Hide' : 'Show'}" aria-pressed="${st !== 'off'}">${eye(st)}</button>
+        <button class="vtEye" data-act="eye" title="${st === 'on' ? 'Hide' : 'Show'}${extra && st !== 'on' ? ' (rooms and other helpers have their own eye, under Helpers)' : ''}" aria-pressed="${st !== 'off'}">${eye(st)}</button>
         ${dot}<span class="vtLabel" title="${esc(k.label)}">${esc(k.label)}</span>
         <span class="vtN">${fmtNum(n)}</span>
         <button class="vtOnly" data-act="only" title="Show only this">Only</button>
@@ -292,6 +339,12 @@ export function createVisTree(o) {
         <span class="vtLabel" title="${esc(S.name)}">${esc(S.name)}</span><span class="vtN">${fmtNum(S.n)}</span>
         <button class="vtOnly" data-act="stcut" title="Section box around this level">✂</button>
         <button class="vtOnly" data-act="stonly" title="Show only this level">Only</button></div>`).join('');
+    const wsShown = wsets.map((w, k) => ({ w, k })).filter(({ w }) => !ql || w.label.toLowerCase().includes(ql))
+      .sort((a, b) => a.w.label.localeCompare(b.w.label, 'en', { numeric: true }) || a.w.src.localeCompare(b.w.src));
+    const wsRows = wsShown.map(({ w, k }) => `<div class="vtRow ${w.on ? 'on' : 'off'}" data-ws="${k}" style="padding-left:18px">
+        <button class="vtEye" data-act="wseye" title="${w.on ? 'Hide' : 'Show'} this workset">${eye(w.on ? 'on' : 'off')}</button>
+        <span class="vtLabel" title="${esc(w.label)} (${esc(w.src)})">${esc(w.label)}</span><span class="vtN">${fmtNum(w.n)}</span></div>`).join('');
+    const wsAll = wsets.every((w) => w.on) ? 'on' : wsets.some((w) => w.on) ? 'mixed' : 'off';
     const stAll = storeyOn.every((v) => v) ? 'on' : storeyOn.some((v) => v) ? 'mixed' : 'off';
     host.innerHTML = `
       <div class="vtBar"><input type="search" id="vtQ" placeholder="Find a category, type, level..." value="${esc(q)}"></div>
@@ -312,6 +365,9 @@ export function createVisTree(o) {
         <div class="vtRow ${stAll} vtHead" data-id="__levels"><button class="vtCaret" data-act="lvopen">${open.has('__levels') || ql ? '▾' : '▸'}</button>
           <button class="vtEye" data-act="lveye" title="All levels">${eye(stAll)}</button><span class="vtLabel"><b>Levels</b></span><span class="vtN">${ix.storeys.length}</span></div>
         ${open.has('__levels') || ql ? stRows : ''}
+        ${wsets.length ? `<div class="vtRow ${wsAll} vtHead" data-id="__worksets"><button class="vtCaret" data-act="wsopen">${open.has('__worksets') || ql ? '▾' : '▸'}</button>
+          <button class="vtEye" data-act="wsall" title="All worksets that are off in Revit">${eye(wsAll)}</button><span class="vtLabel" title="Worksets that are closed or not visible by default in Revit. Hidden here until you switch them on."><b>Worksets off in Revit</b></span><span class="vtN">${wsets.length}</span></div>
+        ${open.has('__worksets') || ql ? wsRows : ''}` : ''}
       </div>`;
     host.querySelector('#vtMode').value = mode;
   }
@@ -336,6 +392,9 @@ export function createVisTree(o) {
       else if (act === 'steye' && st) { const si = Number(st.dataset.st); storeyOn[si] = storeyOn[si] ? 0 : 1; changed(false); }
       else if (act === 'stonly' && st) { const si = Number(st.dataset.st); storeyOn.fill(0); storeyOn[si] = 1; changed(true); }
       else if (act === 'stcut' && st) o.cutToStorey?.(ix.storeys[Number(st.dataset.st)].name);
+      else if (act === 'wsopen') { if (open.has('__worksets')) open.delete('__worksets'); else open.add('__worksets'); saveOpen(); render(); }
+      else if (act === 'wsall') { const v = wsets.every((w) => w.on) ? 0 : 1; for (const w of wsets) w.on = v; changed(false); }
+      else if (act === 'wseye') { const w = wsets[Number(b.closest('[data-ws]')?.dataset.ws)]; if (w) { w.on = w.on ? 0 : 1; changed(false); } }
       else if (act === 'pcancel') { presetUi = ''; render(); }
       else if (act === 'psave') {
         const name = (host.querySelector('#vtPName')?.value || '').trim();
@@ -379,5 +438,20 @@ export function createVisTree(o) {
   }
   function saveOpen() { try { localStorage.setItem(OPEN_KEY, JSON.stringify([...open].slice(-200))); } catch (_) { /* ignore */ } }
 
-  return { onNewResults, applyTo, visibleIndexes, render, applyPreset, presetNow, state: () => ({ ix, leafOn, storeyOn, mode }) };
+  /** Undo/redo snapshot: what is switched off (by name), the hide/ghost mode. */
+  function undoState() {
+    if (!ix) return null;
+    const m = saved(); delete m.t;
+    m.offLeaves.sort(); m.offStoreys.sort(); m.onWorksets.sort();
+    m.mode = mode;
+    return m;
+  }
+  function undoApply(d) {
+    if (!ix || !d) return;
+    applySaved(d);
+    if (d.mode) { mode = d.mode; try { localStorage.setItem(MODE_KEY, mode); } catch (_) { /* ignore */ } }
+    changed(false);
+  }
+
+  return { undoState, undoApply, onNewResults, applyTo, visibleIndexes, render, applyPreset, presetNow, state: () => ({ ix, leafOn, storeyOn, mode }) };
 }

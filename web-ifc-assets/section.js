@@ -516,10 +516,9 @@ export function createSection(ctx0) {
 
   const tmpBox = new THREE.Box3();
   function buildCaps(p) {
-    const n = p.plane.normal, c = p.plane.constant;
+    const n = p.plane.normal, c0 = p.plane.constant;
     const nx = n.x, ny = n.y, nz = n.z;
     const out = [];
-    const push = (x, y, z) => out.push(x - nx * 0.003, y - ny * 0.003, z - nz * 0.003);
     for (const side of ['A', 'B']) {
       const parsed = state.sides[side].parsed;
       if (!parsed || !parsed.batch || !parsed.itemOfElement) continue;
@@ -534,8 +533,12 @@ export function createSection(ctx0) {
         if (!ctx.itemDrawn(item)) continue;
         if (ctx.isIgnored(side, state.items[item])) continue;
         if (!p.plane.intersectsBox(ctx.bboxMmToScene(el.bboxMm, tmpBox))) continue;
-        const r = batch.getGeometryRangeAt(el.geometryId);
+        // snapshot meshes are instances: local geometry + the element's offset
+        const r = batch.getGeometryRangeAt(batch.getGeometryIdAt(el.instanceId));
         const end = r.indexStart + r.indexCount;
+        const [ox, oy, oz] = el.off || [0, 0, 0];
+        const c = c0 + nx * ox + ny * oy + nz * oz;
+        const push = (x, y, z) => out.push(x + ox - nx * 0.003, y + oy - ny * 0.003, z + oz - nz * 0.003);
         for (let t = r.indexStart; t < end; t += 3) {
           const a = idx[t] * 3, b = idx[t + 1] * 3, d = idx[t + 2] * 3;
           const da = nx * pos[a] + ny * pos[a + 1] + nz * pos[a + 2] + c;

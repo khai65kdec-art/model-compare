@@ -5,8 +5,11 @@
 ![Model Compare demo: load two versions, compare, click a change](docs/images/demo.gif)
 
 - **Jump to Revit** (the main feature): one click on a change opens a 3D view in Revit with the Section Box already around the element, found by its GUID / UniqueId.
-- Compare two IFC files, or two Revit **snapshots** (no IFC export needed, also for cloud models).
-- Dalux-style viewer: section cuts on X / Y / Z, filters, isolate / hide / ghost, measure.
+- Compare two IFC files, or two Revit **snapshots** (no IFC export needed, also for cloud models). Snapshots are kept per project and model, taken only when you press **Snapshot**.
+- **Team view**: the newest snapshot of every discipline (ARC, C&S, ME, ...) of a project opens together as one picture, lined up by shared coordinates. Everybody saves snapshots of their own model into one shared folder.
+- **Show in Web**: select elements in Revit and see them in the web app, cut by the same Section Box.
+- Updates without closing Revit: **Reload** and **Check for Updates** load a new add-in version while Revit and your model stay open.
+- Dalux-style viewer: visibility tree, colour by discipline, section cuts on X / Y / Z, filters, isolate / hide / ghost, measure, undo / redo.
 - Clash page (ARC / CST / MEP), team issues shared through a synced folder, Excel and PDF reports.
 - Everything runs offline on your PC. No model data leaves the machine.
 
@@ -37,9 +40,10 @@
 - Tested with IFC2X3 exports from Revit, about 10 000 elements and 1.5 million faces. Bigger models work but load slower and use more browser memory (the IFC is read in your browser).
 - Windows only for the add-in. Chrome or Edge only for the web app (shared issue folders use the File System Access API).
 - The first Jump in a Revit session takes about 30 s (the add-in indexes the model and loaded links); later jumps take under a second.
-- Snapshots keep a coarse 3D mesh per element (up to 4000 triangles, larger elements become boxes), so geometry changes are found by size, position, volume and area, not by exact surface.
+- Snapshots keep a reduced 3D mesh per element (a small share of its smallest size is the allowed error, a 100 mm pipe stays round). Only elements with no 3D shape at all stay boxes. Geometry changes are found by size, position, volume and area, not by exact surface. Browsers draw a few million triangles, so very big models are simplified a little more until they fit.
 - Comparing a snapshot with an IFC file compares data, added and deleted elements only (no geometry changes).
-- Not yet verified in real Revit: automatic snapshots after Sync / Save to cloud, older cloud versions from Version history, and UniqueId stability across cloud versions. Manual snapshots are verified.
+- Not yet verified in real Revit: older cloud versions from Version history, and UniqueId stability across cloud versions. Manual snapshots are verified. Team view with rotated models was tested on synthetic files only.
+- There is no automatic snapshot: a snapshot is taken only when you press **Snapshot**.
 
 ## How it is built
 ```
@@ -49,6 +53,7 @@
   - compare.js diff by GlobalId/geometry  <---->  - /focus     section box + select
   - three.js viewer, section, filters             - /colorize  colour changed elements
   - clash, issues, Excel / PDF                    - /snapshot(s) save and list snapshots
+                                                  - /selection  selected elements + Section Box (Show in Web)
 ```
 The web app is plain ES modules with no build step and works offline. It talks to the add-in only over `localhost`; if the add-in is not running, everything except Jump / Colorize / Snapshots still works. You can read and change the whole web side, or reuse `compare.js` and `snapshot.js` in your own workflow.
 
@@ -56,7 +61,7 @@ The web app is plain ES modules with no build step and works offline. It talks t
 [docs/GUIDE.md](docs/GUIDE.md) (English) · [docs/HUONG_DAN.md](docs/HUONG_DAN.md) (Tiếng Việt) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
 
 ## Tests
-`node --test tests/snapshot.test.mjs`, see [tests/README.md](tests/README.md).
+`for f in tests/*.test.mjs; do node --test $f; done`, see [tests/README.md](tests/README.md).
 
 ## Feedback and contributing
 Found a bug or want a feature? [Open an issue](../../issues/new/choose) (the template asks for the tool version, Revit version and a screenshot). Pull requests are welcome for the web app. The add-in source is not public, but add-in bugs can be reported as issues too.

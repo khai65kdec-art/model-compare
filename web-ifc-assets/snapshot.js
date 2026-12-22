@@ -2,35 +2,167 @@
 // so compareModels(), the tables, filters, cuts, Excel/PDF and Jump to Revit work unchanged.
 // Pure functions, no DOM: tested in Node.
 
+import { groupMeshes, fitBudget, groupBuffers, geometryReady, packFit, applyFit } from './lod.js';
+export { geometryReady };
+
 export const SNAPSHOT_RE = /\.mcsnap(\.json)?(\.gz)?$|\.json\.gz$/i;
 
-/** Reads a snapshot File/Blob (gzip or plain JSON) and returns the parsed object. */
-export async function readSnapshotFile(file) {
+/** Inverse of the add-in's PackInts: base64 -> LEB128 varints -> zigzag -> add the value `stride` places before. */
+export function unpackInts(b64, stride) {
+  const bin = atob(b64);
+  const out = new Int32Array(bin.length); // at least one byte per value
+  let n = 0, shift = 0, z = 0;
+  for (let i = 0; i < bin.length; i++) {
+    const byte = bin.charCodeAt(i);
+    z += (byte & 0x7f) * 2 ** shift;
+    if (byte & 0x80) { shift += 7; continue; }
+    const d = z % 2 ? -(z + 1) / 2 : z / 2;
+    out[n] = d + (n >= stride ? out[n - stride] : 0);
+    n++; z = 0; shift = 0;
+  }
+  return out.slice(0, n);
+}
+
+/**
+ * The same numbers in the smallest typed array that holds them (mesh offsets in mm: Int16 up to +-32.7 m;
+ * indices: Uint16 up to 65,535 vertices). Most elements are small, so this halves the memory the meshes keep.
+ */
+export function compactInts(a, signed) {
+  if (!a || !a.length) return a;
+  let lo = 0, hi = 0;
+  for (let i = 0; i < a.length; i++) { const v = a[i]; if (v < lo) lo = v; else if (v > hi) hi = v; }
+  if (signed) return lo >= -32768 && hi <= 32767 && !(a instanceof Int16Array) ? Int16Array.from(a) : a;
+  return lo >= 0 && hi <= 65535 && !(a instanceof Uint16Array) ? Uint16Array.from(a) : a;
+}
+
+/**
+ * Reads a snapshot File/Blob (gzip or plain JSON) and returns the parsed object.
+ * Streams: the file is never turned into one big text (a large project gives several GB of JSON, more than a
+ * browser string can hold). The header is parsed first, then each element on its own. Meshes become Int32Arrays.
+ * Format 2 (add-in 2.9.3+): "types" holds type parameters once per type (elements point to it with "tk"),
+ * an element with "mref" uses the mesh of an earlier element, and every element is on its own line.
+ * @param onProgress optional (fraction 0..1, elementsRead) callback
+ */
+export async function readSnapshotFile(file, onProgress) {
   const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
   const gz = head[0] === 0x1f && head[1] === 0x8b;
-  let text;
-  if (gz) {
-    const stream = file.stream().pipeThrough(new DecompressionStream('gzip'));
-    text = await new Response(stream).text();
-  } else {
-    text = await file.text();
+  const total = file.size || 0;
+  let readBytes = 0;
+  const counter = new TransformStream({ transform(chunk, ctl) { readBytes += chunk.byteLength; ctl.enqueue(chunk); } });
+  let stream = file.stream().pipeThrough(counter);
+  if (gz) stream = stream.pipeThrough(new DecompressionStream('gzip'));
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+
+  const bad = () => new Error('This is not a valid snapshot file (it could not be read).');
+  let buf = '', raw = null, types = null;
+  const elements = [];
+  // header: everything before "elements":[ (it cannot occur inside a JSON string, where quotes are escaped)
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buf += value;
+    const at = buf.indexOf('"elements":[');
+    if (at >= 0) {
+      try { raw = JSON.parse(buf.slice(0, at) + '"elements":[]}'); } catch (_) { throw bad(); }
+      buf = buf.slice(at + 12);
+      break;
+    }
+    if (done) {
+      try { raw = JSON.parse(buf); } catch (_) { throw bad(); }
+      buf = '';
+      break;
+    }
+    if (buf.length > 256e6) throw bad();
   }
-  let raw;
-  try {
-    raw = JSON.parse(text);
-  } catch (_) {
-    throw new Error('This is not a valid snapshot file (it could not be read).');
+  if (!raw || raw.format !== 'mcsnap') throw new Error('Not a Model Compare snapshot file.');
+  if (raw.formatVersion > 2) throw new Error('This snapshot was made by a newer add-in. Update Model Compare.');
+  if (Array.isArray(raw.elements) && raw.elements.length) { elements.push(...raw.elements); }
+  types = raw.types || null;
+
+  const add = (txt) => {
+    let e;
+    try { e = JSON.parse(txt); } catch (_) { throw bad(); }
+    if (typeof e.mvb === 'string') { e.mv = unpackInts(e.mvb, 3); delete e.mvb; }
+    if (typeof e.mib === 'string') { e.mi = unpackInts(e.mib, 1); delete e.mib; }
+    if (Array.isArray(e.mv)) e.mv = Int32Array.from(e.mv);
+    if (Array.isArray(e.mi)) e.mi = Int32Array.from(e.mi);
+    if (e.mv && e.mi && e.mref == null) { e.mv = compactInts(e.mv, true); e.mi = compactInts(e.mi, false); }
+    if (e.mref != null) {
+      const src = elements[e.mref];
+      if (src && src.mv && src.mi) { e.mv = src.mv; e.mi = src.mi; } // shared, not copied
+      delete e.mref;
+    }
+    if (e.tk != null && types) { e.tp = types[e.tk] || null; delete e.tk; }
+    elements.push(e);
+  };
+
+  // elements: cut the array into top-level objects. Format 2 puts one per line (fast path);
+  // older files are one long line, so track strings and braces.
+  let depth = 0, inStr = false, esc = false, start = -1, pos = 0, ended = false, lastReport = 0;
+  for (;;) {
+    if (!ended) {
+      for (let i = pos; i < buf.length; i++) {
+        const c = buf.charCodeAt(i);
+        if (inStr) {
+          if (esc) esc = false;
+          else if (c === 92) esc = true; // \
+          else if (c === 34) inStr = false; // "
+          continue;
+        }
+        if (c === 34) { inStr = true; continue; }
+        if (c === 123) { if (depth++ === 0) start = i; continue; } // {
+        if (c === 125) { if (--depth === 0) { add(buf.slice(start, i + 1)); start = -1; } continue; } // }
+        if (c === 93 && depth === 0) { ended = true; break; } // ] end of the elements array
+      }
+      // keep only the unfinished element
+      if (start >= 0) { buf = buf.slice(start); pos = buf.length; start = 0; } else { buf = ''; pos = 0; }
+    }
+    if (ended) break;
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    if (onProgress && elements.length - lastReport > 2000) { lastReport = elements.length; onProgress(total ? Math.min(1, readBytes / total) : 0, elements.length); await new Promise((r) => setTimeout(r, 0)); }
   }
-  if (raw.format !== 'mcsnap' || !Array.isArray(raw.elements)) throw new Error('Not a Model Compare snapshot file.');
-  if (raw.formatVersion > 1) throw new Error('This snapshot was made by a newer add-in. Update Model Compare.');
+  if (!ended && depth !== 0) throw new Error('The snapshot file is incomplete (it may still be syncing, or the copy was cut off).');
+  try { reader.cancel(); } catch (_) { /* ignore */ }
+  raw.elements = elements;
+  delete raw.types;
+  onProgress?.(1, elements.length);
   return raw;
 }
 
 // Revit bookkeeping parameters that change on every save and would flag every element as changed
 const NOISE_PARAMS = new Set(['Edited by']);
 const CAD_CAT_RE = /\.(dwg|dxf|dgn|skp|sat|ifc|rvt)$/i;
-const NON_MODEL_CAT_RE = /^(<.*>|Sheets|Cameras|Curtain Wall Grids|Railing Rail Path Extension Lines|Scope Boxes|Views|Viewports)$/i; // sketches, sheets, helper lines
-const MIN_BOX_MM = 20; // draw very thin elements at least this thick so they can be seen and picked
+const NON_MODEL_CAT_RE = /^(<.*>|Sheets|Cameras|Curtain Wall Grids|Railing Rail Path Extension Lines|Scope Boxes|Views|Viewports|Detail Items|Generic Annotations|Revision Clouds)$/i; // sketches, sheets, helper lines, 2D view-only items (Masking Region, Filled Region, detail components)
+
+/**
+ * A snapshot element. Its parameters (`props`) are not copied into every element: they are put together when
+ * somebody asks (inspector, filters, compare, tree), from the file's own objects, which are shared (type
+ * parameters exist once per type). A model with 60,000 elements and ~60 parameters each needs about 60% less memory.
+ * `props` behaves like a plain object; the one most recently built is kept, because callers read it several times in a row.
+ */
+let lastPropsOwner = null, lastProps = null;
+export class SnapElement {
+  constructor(src) { this._src = src; }
+  get props() {
+    if (this._props) return this._props;
+    if (lastPropsOwner === this) return lastProps;
+    const e = this._src, props = {};
+    if (e.p) for (const k in e.p) if (!NOISE_PARAMS.has(k)) props[k] = e.p[k];
+    if (e.tp) for (const k in e.tp) if (!NOISE_PARAMS.has(k)) props[k] = e.tp[k];
+    if (e.type) props.Type = e.type;
+    if (e.family) props.Family = e.family;
+    if (e.phase) props.Phase = e.phase;
+    if (e.workset) props.Workset = e.workset;
+    if (e.link) props['Linked model'] = e.link;
+    lastPropsOwner = this; lastProps = props;
+    return props;
+  }
+  set props(v) { this._props = v; }
+}
+const MIN_BOX_MM = 20;
+// draw very thin elements at least this thick so they can be seen and picked
+export const TRI_BUDGET = 8e6; // default triangles drawn per model (the app passes one that suits the graphics card)
 
 // 6 faces x 4 vertices; normals per face
 const FACES = [
@@ -69,47 +201,6 @@ function boxBuffers(b, origin, rgb) {
   return { positions, normals, colors, indices };
 }
 
-/**
- * Mesh stored by the add-in: mv = integer mm offsets from the box minimum (x y z ...), mi = triangle vertex indices.
- * Returns scene-space buffers with flat normals (one vertex per triangle corner), or null when it is not usable.
- */
-function meshBuffers(e, b, origin, rgb) {
-  const mv = e.mv, mi = e.mi;
-  if (!Array.isArray(mv) || !Array.isArray(mi) || mi.length < 3 || mi.length % 3 || mv.length % 3) return null;
-  const nV = mv.length / 3;
-  const [ox, oy, oz] = origin;
-  const nTri = mi.length / 3;
-  const positions = new Float32Array(nTri * 9);
-  const normals = new Int8Array(nTri * 9);
-  const colors = new Uint8Array(nTri * 9);
-  const indices = new Uint32Array(nTri * 3);
-  const p = new Float64Array(9);
-  for (let t = 0; t < nTri; t++) {
-    for (let k = 0; k < 3; k++) {
-      const vi = mi[t * 3 + k];
-      if (!(vi >= 0 && vi < nV)) return null;
-      // world mm (X, Y, Z up) -> scene metres (X, Z, -Y), relative to the shared origin
-      const X = b[0] + mv[vi * 3], Y = b[1] + mv[vi * 3 + 1], Z = b[2] + mv[vi * 3 + 2];
-      p[k * 3] = X / 1000 - ox;
-      p[k * 3 + 1] = Z / 1000 - oy;
-      p[k * 3 + 2] = -Y / 1000 - oz;
-    }
-    const ux = p[3] - p[0], uy = p[4] - p[1], uz = p[5] - p[2];
-    const vx = p[6] - p[0], vy = p[7] - p[1], vz = p[8] - p[2];
-    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const len = Math.hypot(nx, ny, nz) || 1;
-    nx = Math.round((nx / len) * 127); ny = Math.round((ny / len) * 127); nz = Math.round((nz / len) * 127);
-    for (let k = 0; k < 3; k++) {
-      const o = (t * 3 + k) * 3;
-      positions[o] = p[k * 3]; positions[o + 1] = p[k * 3 + 1]; positions[o + 2] = p[k * 3 + 2];
-      normals[o] = nx; normals[o + 1] = ny; normals[o + 2] = nz;
-      colors[o] = rgb[0]; colors[o + 1] = rgb[1]; colors[o + 2] = rgb[2];
-      indices[t * 3 + k] = t * 3 + k;
-    }
-  }
-  return { positions, normals, colors, indices };
-}
-
 const CAT_COLORS = {
   WALLS: [200, 196, 188], FLOORS: [180, 186, 194], ROOFS: [196, 170, 160], CEILINGS: [210, 210, 214],
   COLUMNS: [170, 176, 186], 'STRUCTURAL COLUMNS': [170, 176, 186], 'STRUCTURAL FRAMING': [176, 170, 184],
@@ -119,23 +210,89 @@ const DEFAULT_RGB = [200, 205, 212];
 
 function num(v) { return Number.isFinite(v) ? v : 0; }
 
+/** "Arch.rvt : 37 : location <Not Shared>" or "Arch.rvt : 37 : location <Not Shared> (1234)" -> "arch.rvt" */
+export function linkKey(name) {
+  return String(name || '').replace(/\s*\(\d+\)\s*$/, '').split(' : ')[0].trim().toLowerCase();
+}
+
+/** Linked models that a snapshot contains (from its header, and its elements for older files). */
+export function linksOf(raw) {
+  const m = new Map();
+  for (const l of raw.links || []) m.set(linkKey(l), String(l).replace(/\s*\(\d+\)\s*$/, '').split(' : ')[0].trim());
+  for (const e of raw.elements || []) if (e.link && !m.has(linkKey(e.link))) m.set(linkKey(e.link), String(e.link).split(' : ')[0].trim());
+  return m;
+}
+
+/**
+ * Two snapshots taken with different links (one left out, or not loaded) would show every element of that link
+ * as added or deleted. Returns, per side, the links to leave out so both compare the same set of models.
+ */
+export function alignLinks(rawA, rawB) {
+  const a = linksOf(rawA), b = linksOf(rawB);
+  const onlyA = [...a.keys()].filter((k) => !b.has(k)), onlyB = [...b.keys()].filter((k) => !a.has(k));
+  return { skipA: new Set(onlyA), skipB: new Set(onlyB), names: [...onlyA.map((k) => a.get(k)), ...onlyB.map((k) => b.get(k))] };
+}
+
+/**
+ * Add-ins before 2.10.2 could leave a few giant triangles in the mesh of a thin, long part (a 4 mm fence wire with two
+ * triangles over the whole site). A triangle cannot be larger than the element's own surface, so one that is far larger
+ * (20x, and over 10 m2) is left out. Returns the elements, with a cleaned copy where needed (the snapshot itself is not changed).
+ */
+export function dropGiantTriangles(list, addinVersion) {
+  const v = String(addinVersion || '0').split('.').map(Number);
+  if ((v[0] - 2 || (v[1] || 0) - 10 || (v[2] || 0) - 2) >= 0) return list;
+  const done = new Map(); // index array -> cleaned index array (elements can share one mesh)
+  return list.map((e) => {
+    const { mv, mi } = e;
+    if (!mv || !mi || !(e.area > 0)) return e;
+    const lim = Math.max(10, 20 * e.area) * 2e6; // doubled mm2
+    const d = [0, 1, 2].map((a) => Math.abs(e.bbox[a + 3] - e.bbox[a]));
+    if (Math.hypot(d[0] * d[1], d[1] * d[2], d[0] * d[2]) < lim) return e; // no triangle in this box can be that large
+    let out = done.get(mi);
+    if (!out) {
+      const keep = [];
+      for (let t = 0; t < mi.length; t += 3) {
+        const a = mi[t] * 3, b = mi[t + 1] * 3, c = mi[t + 2] * 3;
+        const ux = mv[b] - mv[a], uy = mv[b + 1] - mv[a + 1], uz = mv[b + 2] - mv[a + 2];
+        const wx = mv[c] - mv[a], wy = mv[c + 1] - mv[a + 1], wz = mv[c + 2] - mv[a + 2];
+        if (Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx) <= lim) keep.push(mi[t], mi[t + 1], mi[t + 2]);
+      }
+      out = keep.length === mi.length || !keep.length ? mi : mi.constructor.from(keep);
+      done.set(mi, out);
+    }
+    return out === mi ? e : { ...e, mi: out };
+  });
+}
+
 /**
  * Snapshot -> the object the IFC worker returns: { schema, grids, origin, elements, stats }.
  * @param origin shared scene origin in Three.js Y-up metres; null = take it from the first element
+ * @param skipLinks optional Set of linkKey()s whose elements are left out
  */
-export function snapshotToParsed(raw, origin) {
-  const els = raw.elements;
+export function snapshotToParsed(raw, origin, skipLinks, opts = {}) {
+  const els = skipLinks && skipLinks.size ? raw.elements.filter((e) => !e.link || !skipLinks.has(linkKey(e.link))) : raw.elements;
   let org = origin;
+  const shiftMm = Array.isArray(opts.shiftMm) && opts.shiftMm.some((v) => v) ? opts.shiftMm : null; // see alignShift()
   if (!org) {
     const f = els.find((e) => Array.isArray(e.bbox) && e.bbox.length === 6 && !CAD_CAT_RE.test(String(e.cat || '')) && !NON_MODEL_CAT_RE.test(String(e.cat || '')));
-    org = f ? [Math.round(((f.bbox[0] + f.bbox[3]) / 2000) / 100) * 100, Math.round(((f.bbox[2] + f.bbox[5]) / 2000) / 100) * 100, Math.round((-(f.bbox[1] + f.bbox[4]) / 2000) / 100) * 100] : [0, 0, 0];
+    const fb = f && f.bbox.map((v, i) => v + (shiftMm ? shiftMm[i % 3] : 0));
+    org = fb ? [Math.round(((fb[0] + fb[3]) / 2000) / 100) * 100, Math.round(((fb[2] + fb[5]) / 2000) / 100) * 100, Math.round((-(fb[1] + fb[4]) / 2000) / 100) * 100] : [0, 0, 0];
   }
+  // Meshes: identical ones become one geometry drawn as instances; over the triangle budget every mesh is
+  // simplified a little more, step by step (shape kept), never replaced by a box.
+  const keep = (e) => Array.isArray(e.bbox) && e.bbox.length === 6 && !CAD_CAT_RE.test(String(e.cat || '')) && !NON_MODEL_CAT_RE.test(String(e.cat || ''));
+  const kept = dropGiantTriangles(els.filter(keep), raw.addinVersion);
+  const rgbOf = (e) => CAT_COLORS[String(e.cat || '').toUpperCase()] || DEFAULT_RGB;
+  const { groups, groupOf } = groupMeshes(kept.map((e) => ({ e, rgb: rgbOf(e) })));
+  const fit = applyFit(groups, opts.savedFit) || fitBudget(groups, opts.budget || TRI_BUDGET);
+  const fitToSave = !fit.cached && fit.ok && fit.ms > 300 ? packFit(groups, fit) : null; // worth keeping for the next time
+  for (const g of groups) g.out = groupBuffers(g, false);
+  const lodCat = {};
   const elements = [];
   let n = 0;
-  for (const e of els) {
-    if (!Array.isArray(e.bbox) || e.bbox.length !== 6) continue;
-    if (CAD_CAT_RE.test(String(e.cat || '')) || NON_MODEL_CAT_RE.test(String(e.cat || ''))) continue; // CAD imports (older snapshots) have huge, meaningless boxes
-    const b = e.bbox.map(num);
+  for (let k = 0; k < kept.length; k++) {
+    const e = kept[k]; // CAD imports (older snapshots) have huge, meaningless boxes and are left out
+    const b = e.bbox.map((v, i) => num(v) + (shiftMm ? shiftMm[i % 3] : 0));
     // normalise and give thin elements some thickness (drawing only; the stored bbox stays exact)
     const draw = [Math.min(b[0], b[3]), Math.min(b[1], b[4]), Math.min(b[2], b[5]), Math.max(b[0], b[3]), Math.max(b[1], b[4]), Math.max(b[2], b[5])];
     for (let a = 0; a < 3; a++) {
@@ -144,50 +301,305 @@ export function snapshotToParsed(raw, origin) {
         draw[a] = c - MIN_BOX_MM / 2; draw[a + 3] = c + MIN_BOX_MM / 2;
       }
     }
-    const rgb = CAT_COLORS[String(e.cat || '').toUpperCase()] || DEFAULT_RGB;
-    const mesh = meshBuffers(e, b, org, rgb);
-    const buf = mesh || boxBuffers(draw, org, rgb);
-
-    const props = {};
-    if (e.p) for (const [k, v] of Object.entries(e.p)) if (!NOISE_PARAMS.has(k)) props[k] = v;
-    if (e.type) props.Type = e.type;
-    if (e.family) props.Family = e.family;
-    if (e.phase) props.Phase = e.phase;
-    if (e.workset) props.Workset = e.workset;
-    if (e.link) props['Linked model'] = e.link;
+    const rgb = rgbOf(e);
+    const g = groupOf[k];
+    // Revit gave this element no shape at all (Railing containers whose parts are separate elements, Sun Path, points,
+    // legend components...): its bounding box is not a shape, and drawn as a box it shows up as a floating plate
+    // (a railing's box can be 100 m long). It stays in the list, compare and inspector, but nothing is drawn.
+    // Snapshots written without any 3D shape (includesMesh false) keep drawing boxes.
+    const noShape = !g && raw.includesMesh === true && !e.nm;
+    const buf = g ? null : boxBuffers(noShape ? [(draw[0] + draw[3]) / 2, (draw[1] + draw[4]) / 2, (draw[2] + draw[5]) / 2, (draw[0] + draw[3]) / 2, (draw[1] + draw[4]) / 2, (draw[2] + draw[5]) / 2] : draw, org, rgb);
+    const cat = String(e.cat || 'Element');
+    const lc = lodCat[cat] || (lodCat[cat] = [0, 0, 0]); // full detail, simplified, box
+    lc[g ? (g.simplified ? 1 : 0) : 2]++;
 
     const name = e.family && e.type ? `${e.family}: ${e.type}` : (e.type || e.family || `${e.cat || 'Element'} ${e.id}`);
     n++;
-    elements.push({
+    elements.push(Object.assign(new SnapElement(e), {
       expressID: n,
       guid: e.guid || `NO_GUID_${e.uid || e.id}`,
       tag: e.id != null ? String(e.id) : '',
       uid: e.uid || '',
       lk: e.lk || '',
+      ...(e.tm ? { tm: e.tm, tf: !!e.tf } : null),
       name,
       ifcType: String(e.cat || 'ELEMENT').toUpperCase(),
       storey: e.level || '(No storey)',
-      props,
       bboxMm: [b[0], b[1], b[2], b[3], b[4], b[5]].map((v) => Math.round(v * 10) / 10),
       area: num(e.area),
       volume: num(e.vol),
-      triCount: mesh ? buf.indices.length / 3 : 12,
-      hasMesh: !!mesh,
+      triCount: g ? g.tris : 12,
+      hasMesh: !!g,
       color: [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 1],
-      ...buf
-    });
+      // mesh: shared geometry in local space + this element's offset (the batch draws it as an instance)
+      ...(g ? { mesh: g.out, lodGroup: g, off: [b[0] / 1000 - org[0], b[2] / 1000 - org[1], -b[1] / 1000 - org[2]] } : buf)
+    }));
   }
   return {
     schema: 'Revit snapshot',
     grids: [],
     origin: org,
     elements,
-    stats: { elements: elements.length, vertices: elements.reduce((s, x) => s + x.positions.length / 3, 0), triangles: elements.reduce((s, x) => s + x.triCount, 0), meshes: elements.filter((x) => x.hasMesh).length },
+    fitToSave,
+    stats: {
+      elements: elements.length,
+      triangles: elements.reduce((s, x) => s + x.triCount, 0),
+      meshes: elements.filter((x) => x.hasMesh).length,
+      uniqueMeshes: groups.length,
+      lod: { before: fit.before, after: fit.after, steps: fit.steps, ms: fit.ms, ok: fit.ok, panels: fit.panels || 0,
+        panelElements: elements.filter((x) => x.lodGroup && x.lodGroup.panel).length,
+        full: elements.filter((x) => x.lodGroup && !x.lodGroup.simplified).length,
+        simplified: elements.filter((x) => x.lodGroup && x.lodGroup.simplified).length,
+        box: elements.filter((x) => !x.hasMesh).length, byCategory: lodCat }
+    },
     snapshot: {
       takenAt: raw.takenAt, takenBy: raw.takenBy, trigger: raw.trigger, note: raw.note,
       model: raw.model?.title || '', revit: raw.revitVersion, links: raw.links || [], includesMesh: !!raw.includesMesh
     }
   };
+}
+
+
+/**
+ * Moves the model of snapshot `raw` into the internal coordinates of snapshot `ref`, using the shared-coordinate
+ * placement both headers carry (`shared`, add-in 2.11+): shared = o + x * bx + y * by (mm, rotation about the vertical axis).
+ * Returns { shift: [dx, dy, dz] mm to add to every coordinate of raw, rotDeg: how much raw is turned against ref }
+ * or null when either snapshot has no placement (older snapshots).
+ * A rotation cannot be applied by a shift: mergeSnapshots() turns the shapes too (`cs` = its cosine and sine).
+ */
+export function alignShift(raw, ref) {
+  const a = raw && raw.shared, r = ref && ref.shared;
+  const ok = (v) => Array.isArray(v) && v.length === 7 && v.every(Number.isFinite);
+  if (!ok(a) || !ok(r)) return null;
+  const dx = a[0] - r[0], dy = a[1] - r[1], dz = a[2] - r[2];
+  // R_ref^T * d: ref's axes are the columns (bx, by) of R_ref, so the inverse takes dot products with them
+  const shift = [dx * r[3] + dy * r[4], dx * r[5] + dy * r[6], dz];
+  // R_ref^T * R_raw: first column = ref-frame direction of raw's X axis
+  const c = a[3] * r[3] + a[4] * r[4], s = a[3] * r[5] + a[4] * r[6];
+  const rotDeg = Math.atan2(s, c) * 180 / Math.PI;
+  const len = Math.hypot(c, s) || 1;
+  return { shift: shift.map((v) => Math.round(v * 10) / 10), rotDeg: Math.round(rotDeg * 1000) / 1000, cs: [c / len, s / len] };
+}
+
+/** Two snapshots of one Revit file: their internal coordinates are the same, whatever their `shared` headers say. */
+export function sameModel(a, b) {
+  const x = a?.model, y = b?.model;
+  if (!x || !y) return false;
+  const eq = (k) => !!x[k] && !!y[k] && String(x[k]).toLowerCase() === String(y[k]).toLowerCase();
+  if (x.modelGuid && y.modelGuid) return eq('modelGuid');
+  return eq('modelKey') || eq('path');
+}
+
+const TURN_MIN_DEG = 0.001; // 3 mm over 200 m
+const BOX_TRIS = Uint16Array.from([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]);
+
+/**
+ * Returns a function that turns elements about the vertical axis by [cos, sin] and then shifts them (mm).
+ * A shared mesh is turned once and stays shared, so instancing keeps working. An element that is drawn as its box
+ * gets a turned box as its mesh: the axis-aligned box around it would be larger than the element.
+ */
+function turner([c, s], shift, hasShapes) {
+  const meshes = new Map(), boxes = new Map();
+  const turnMesh = (mv) => {
+    const n = mv.length / 3, x = new Float64Array(n), y = new Float64Array(n);
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const a = mv[i * 3], b = mv[i * 3 + 1], z = mv[i * 3 + 2];
+      const u = x[i] = c * a - s * b, v = y[i] = s * a + c * b;
+      if (u < x0) x0 = u; if (u > x1) x1 = u; if (v < y0) y0 = v; if (v > y1) y1 = v; if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+    const out = new Int32Array(mv.length);
+    for (let i = 0; i < n; i++) { out[i * 3] = Math.round(x[i] - x0); out[i * 3 + 1] = Math.round(y[i] - y0); out[i * 3 + 2] = mv[i * 3 + 2] - z0; }
+    return { mv: compactInts(out, true), lo: [x0, y0, z0], hi: [x1, y1, z1] };
+  };
+  return (o) => {
+    const b = o.bbox;
+    if (!Array.isArray(b) || b.length !== 6 || !b.every(Number.isFinite)) return;
+    const lo = [Math.min(b[0], b[3]), Math.min(b[1], b[4]), Math.min(b[2], b[5])];
+    const d = [Math.abs(b[3] - b[0]), Math.abs(b[4] - b[1]), Math.abs(b[5] - b[2])];
+    let t;
+    if (o.mv && o.mi && o.mv.length >= 9) {
+      t = meshes.get(o.mv);
+      if (!t) meshes.set(o.mv, t = turnMesh(o.mv));
+      o.mv = t.mv;
+    } else {
+      // thin parts get some thickness, like in snapshotToParsed (the drawn box only)
+      const k = d.map((v) => Math.max(MIN_BOX_MM, Math.round(v))), key = k.join('x');
+      const draw = !hasShapes || o.nm; // without a shape in a file with 3D nothing is drawn
+      if (draw) for (let a = 0; a < 3; a++) lo[a] -= (k[a] - d[a]) / 2;
+      const [w, h, z] = draw ? k : d;
+      t = draw ? boxes.get(key) : null;
+      if (!t) { t = turnMesh([0, 0, 0, w, 0, 0, w, h, 0, 0, h, 0, 0, 0, z, w, 0, z, w, h, z, 0, h, z]); if (draw) boxes.set(key, t); }
+      if (draw) { o.mv = t.mv; o.mi = BOX_TRIS; }
+    }
+    const x = c * lo[0] - s * lo[1] + shift[0], y = s * lo[0] + c * lo[1] + shift[1], z = lo[2] + shift[2];
+    o.bbox = [x + t.lo[0], y + t.lo[1], z + t.lo[2], x + t.hi[0], y + t.hi[1], z + t.hi[2]];
+  };
+}
+
+/** Only scans by add-in 2.11+ know where the Revit file sits; another scan of the same file in the list may know it. */
+function withPlacement(parts) {
+  return parts.map((p) => {
+    if (p.raw.shared) return p;
+    const q = parts.find((x) => x.raw.shared && sameModel(x.raw, p.raw));
+    return q ? { ...p, raw: { ...p.raw, shared: q.raw.shared } } : p;
+  });
+}
+
+const shapeId = (e) => (e.uid ? `${e.uid}|${e.lk || linkKey(e.link)}` : '');
+
+/**
+ * A scan made with 3D off only knows the box of every element, and boxes of L-shaped floors, roofs, sites and curtain
+ * walls hide the building. The shapes are taken from an earlier 3D scan (`donor`) of the same Revit file instead, for
+ * elements that did not change: same element, same box size, same volume and area. The box, values and position stay
+ * those of `raw`. Changed and new elements keep their box.
+ * Known limit: an element that was only mirrored or turned by 180 degrees has the same box, volume and area, so it
+ * shows its old shape until the next 3D scan.
+ * @returns { raw, borrowed, boxes } raw = a copy with the shapes; boxes = elements that are still drawn as a box
+ */
+export function borrowShapes(raw, donor) {
+  if (!raw || raw.includesMesh || !donor?.includesMesh || !sameModel(raw, donor)) return { raw, borrowed: 0, boxes: 0 };
+  const byId = new Map();
+  for (const e of dropGiantTriangles(donor.elements, donor.addinVersion)) { const k = shapeId(e); if (k) byId.set(k, e); }
+  const near = (a, b) => Math.abs(num(a) - num(b)) <= 1e-3 * Math.max(1, Math.abs(num(b)));
+  const size = (b, a) => Math.abs(b[a + 3] - b[a]);
+  let borrowed = 0, boxes = 0;
+  const elements = raw.elements.map((e) => {
+    const d = byId.get(shapeId(e));
+    if (d && Array.isArray(e.bbox) && Array.isArray(d.bbox) && near(e.vol, d.vol) && near(e.area, d.area)
+      && [0, 1, 2].every((a) => Math.abs(size(e.bbox, a) - size(d.bbox, a)) <= 1)) {
+      if (d.mv && d.mi) { borrowed++; return { ...e, mv: d.mv, mi: d.mi }; }
+      return e; // the 3D scan found no shape for it either: nothing to draw
+    }
+    boxes++;
+    return { ...e, nm: true };
+  });
+  return { raw: { ...raw, includesMesh: true, elements }, borrowed, boxes };
+}
+
+/**
+ * One building model can reach the team view twice: from its own snapshot and as a link inside another model's snapshot
+ * (or as a link of two models). Drawn twice it flickers, counts double and stays visible when one copy is switched off.
+ * Same model = same name and at least 30% of the elements in common (a link carries no file id, and another file can have
+ * the same name). One copy stays: one that can be lined up, then one that places the link several times, then the newest
+ * scan, then the model's own scan. The model open in Revit always keeps its own elements, so Jump can select them.
+ * The copy that stays is drawn where its own snapshot puts it (a link moved inside the host differs from its own file).
+ * @param list as for mergeSnapshots
+ * @returns { parts, dropped: [names] } parts keep their order; a part can get dropHost / more dropLinks
+ */
+export function dropRepeatedModels(list) {
+  const parts = withPlacement(list);
+  const ref = parts[0].raw;
+  const nameOf = (s) => linkKey(s).replace(/\.rvt$/, '');
+  const byName = new Map(); // name -> [{ i: part index, links: [link names], own, lined, at, ids }]
+  parts.forEach((p, i) => {
+    const lined = i === 0 || sameModel(p.raw, ref) || !!alignShift(p.raw, ref);
+    const own = nameOf(modelLabel(p.raw)), mine = new Map();
+    for (const e of p.raw.elements) {
+      if (p.onlyLink ? e.link !== p.onlyLink : e.link && p.dropLinks?.has(e.link)) continue;
+      const isOwn = !e.link, name = isOwn ? own : nameOf(e.link), key = (isOwn ? 'own|' : 'link|') + name;
+      let c = mine.get(key);
+      if (!c) mine.set(key, c = { i, name, own: isOwn, links: new Set(), lined, at: Date.parse(p.raw.takenAt) || 0, ids: new Set() });
+      if (e.link) c.links.add(e.link);
+      const id = e.guid || e.uid; // the IFC GUID survives a new import of a linked IFC file
+      if (id) c.ids.add(id);
+    }
+    for (const c of mine.values()) { if (!byName.has(c.name)) byName.set(c.name, []); byName.get(c.name).push(c); }
+  });
+  const same = (a, b) => {
+    const [x, y] = a.ids.size <= b.ids.size ? [a.ids, b.ids] : [b.ids, a.ids];
+    let n = 0;
+    for (const id of x) if (y.has(id)) n++;
+    return n > 0 && n >= 0.3 * x.size;
+  };
+  const isOpen = (c) => c.own && parts[c.i].foreign === false;
+  const rank = (a, b) => isOpen(b) - isOpen(a) || b.lined - a.lined || (b.links.size > 1) - (a.links.size > 1) || b.at - a.at || b.own - a.own || a.i - b.i;
+  const out = parts.map((p) => ({ ...p })), dropped = new Set();
+  for (const all of byName.values()) {
+    const kept = [];
+    for (const c of [...all].sort(rank)) {
+      // scans of one Revit file are sorted out in the snapshot list
+      if (!kept.some((k) => !sameModel(parts[k.i].raw, parts[c.i].raw) && same(k, c))) { kept.push(c); continue; }
+      const o = out[c.i];
+      if (c.own) { o.dropHost = true; dropped.add(modelLabel(o.raw)); }
+      else {
+        o.dropLinks = new Set([...(o.dropLinks || []), ...c.links]);
+        dropped.add(String([...c.links][0]).split(' : ')[0].replace(/\.rvt$/i, '').trim());
+      }
+    }
+  }
+  // the first part stays even when empty: its coordinates are the reference
+  const left = (p) => p.raw.elements.some((e) => (p.onlyLink ? e.link === p.onlyLink && !p.dropLinks?.has(e.link) : e.link ? !p.dropLinks?.has(e.link) : !p.dropHost));
+  return { parts: out.filter((p, i) => i === 0 || left(p)), dropped: [...dropped] };
+}
+
+const versionNo = (v) => String(v || '0').split('.').reduce((n, x, i) => n + (Number(x) || 0) * 1000 ** (2 - i), 0);
+
+/** "Arch.rvt" -> "Arch", for the name a model gets in the merged picture. */
+const modelLabel = (raw) => String(raw?.model?.modelName || raw?.model?.title || 'Model').replace(/\.rvt$/i, '').trim() || 'Model';
+
+/**
+ * Several snapshots (one per discipline model) as ONE snapshot, so View, filters, the tree, the inspector and Jump
+ * work unchanged. Every model shows up as a linked model named after it; models of its own links are "Name > Link".
+ * All coordinates are moved (and turned, when project north differs) into the first snapshot's internal coordinates, so Jump to Revit is right
+ * when the first one is the model open in Revit. Elements of the other models are marked `tf` (foreign): the add-in
+ * must not look them up by id in the open model, only place the Section Box.
+ * @param parts [{ raw, label?, onlyLink?, dropLinks?, foreign? }] the first is the reference. onlyLink: take just that linked
+ *   model of the file (a scan of one link); dropLinks: leave these linked models out (they come from another file);
+ *   foreign: the elements are not in the model open in Revit (default: every part but the first)
+ * @returns { raw, notes: [{ label, aligned, shift, rotDeg, elements }] } notes tell what could not be aligned
+ */
+export function mergeSnapshots(list) {
+  const parts = withPlacement(list);
+  const ref = parts[0].raw;
+  const elements = [], notes = [], links = [], off = [];
+  const used = new Set();
+  let takenAt = '', includesMesh = false, shared = null;
+  parts.forEach((part, i) => {
+    const raw = part.raw;
+    let label = part.label || modelLabel(raw);
+    for (let n = 2; used.has(label); n++) label = `${part.label || modelLabel(raw)} (${n})`;
+    used.add(label);
+    const al = i === 0 || sameModel(raw, ref) ? { shift: [0, 0, 0], rotDeg: 0 } : alignShift(raw, ref);
+    const turn = al && Math.abs(al.rotDeg) > TURN_MIN_DEG ? turner(al.cs, al.shift, !!raw.includesMesh) : null;
+    const only = part.onlyLink || null, drop = part.dropLinks && part.dropLinks.size ? part.dropLinks : null;
+    const foreign = part.foreign != null ? !!part.foreign : i > 0;
+    let count = 0;
+    const sh = al ? al.shift : null;
+    const note = { label, aligned: !!al, shift: sh, rotDeg: al ? al.rotDeg : null, elements: 0 };
+    notes.push(note);
+    // files of older add-ins need this repair, whatever version the first file has
+    for (const e of dropGiantTriangles(raw.elements, raw.addinVersion)) {
+      if (only ? e.link !== only || drop?.has(only) : e.link ? drop?.has(e.link) : part.dropHost) continue; // one linked model of a file / links shown from another file
+      const link = only ? label : e.link ? `${label} \u203a ${e.link}` : label;
+      const o = { ...e, link, tm: label, tf: foreign };
+      if (!raw.includesMesh) o.nm = true; // this file has no 3D: draw its boxes even when another part of the merge has 3D
+      count++;
+      if (turn) turn(o);
+      else if (sh && (sh[0] || sh[1] || sh[2]) && Array.isArray(e.bbox)) o.bbox = e.bbox.map((v, k) => v + sh[k % 3]);
+      elements.push(o);
+    }
+    note.elements = count;
+    if (count) links.push(label);
+    if (!only) for (const l of raw.links || []) if (!(drop && drop.has(String(l).replace(/\s*\(\d+\)\s*$/, '')))) links.push(`${label} \u203a ${l}`);
+    for (const w of raw.offWorksets || []) {
+      if (only && w.link !== only) continue;
+      off.push({ ...w, link: only ? label : w.link ? `${label} \u203a ${w.link}` : label });
+    }
+    if ((raw.takenAt || '') > takenAt) takenAt = raw.takenAt;
+    if (raw.includesMesh) includesMesh = true;
+    if (i === 0) shared = raw.shared || null;
+  });
+  const raw = {
+    format: 'mcsnap', formatVersion: 2, addinVersion: parts.map((p) => p.raw.addinVersion).sort((a, b) => versionNo(b) - versionNo(a))[0], revitVersion: ref.revitVersion,
+    // its own key: what is switched off here must not switch off things in the single model, or the other way round
+    model: { ...(ref.model || {}), modelKey: `team:${ref.model?.modelKey || ref.model?.modelGuid || ref.model?.title || ''}`, title: `Team view (${parts.length} models)`, modelName: `Team view (${parts.length} models)` },
+    takenAt, takenBy: '', trigger: 'team', note: links.filter((l) => !l.includes('\u203a')).join(', '),
+    units: 'mm', space: 'revit-internal', includesLinks: true, includesMesh, count: elements.length,
+    links, offWorksets: off, shared, team: parts.map((p, i) => ({ label: notes[i].label, takenAt: p.raw.takenAt, takenBy: p.raw.takenBy })),
+    elements
+  };
+  return { raw, notes };
 }
 
 /** "2026-12-19T09:30:00+08:00" -> "19 Dec 2026 09:30" (as written, no time-zone conversion). */

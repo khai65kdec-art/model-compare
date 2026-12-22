@@ -149,6 +149,23 @@ export function filterProjects(list, q) {
 }
 
 /** Reads the header (everything before "elements") of a snapshot File without unpacking the whole file. */
+/** 681 -> "11 min 21 s", 42.3 -> "42 s", 3725 -> "1 h 2 min". */
+export function fmtDur(sec) {
+  if (sec == null || !(sec >= 0)) return '';
+  const t = Math.round(sec);
+  if (t < 60) return `${t} s`;
+  if (t < 3600) return `${Math.floor(t / 60)} min${t % 60 ? ` ${t % 60} s` : ''}`;
+  return `${Math.floor(t / 3600)} h${Math.floor((t % 3600) / 60) ? ` ${Math.floor((t % 3600) / 60)} min` : ''}`;
+}
+
+/** Seconds a snapshot took, from its header start time and the file time (when times.json has no entry). */
+export function secondsFrom(h, fileTimeMs) {
+  const st = Date.parse(h?.startedAt || '');
+  if (!st || !fileTimeMs) return null;
+  const d = (fileTimeMs - st) / 1000;
+  return d >= 0 && d < 172800 ? Math.round(d * 10) / 10 : null;
+}
+
 export async function readHeader(file) {
   const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
   const gz = head[0] === 0x1f && head[1] === 0x8b;
@@ -160,7 +177,9 @@ export async function readHeader(file) {
       const { value, done } = await reader.read();
       if (done) break;
       text += value;
-      const i = text.indexOf('"elements":[');
+      // the header ends where the type table (format 2, can be large) or the elements start
+      const t = text.indexOf('"types":{'), e = text.indexOf('"elements":[');
+      const i = t < 0 ? e : e < 0 ? t : Math.min(t, e);
       if (i >= 0) { text = text.slice(0, i).replace(/,\s*$/, '') + '}'; break; }
     }
   } finally { reader.cancel().catch(() => {}); }
@@ -175,7 +194,38 @@ const CSS = `
 #snapMgr.open { display: flex; }
 #snapMgr .sm { --sm-panel: var(--panel, #fff); --sm-alt: var(--panel2, #f6f8fb); --sm-hover: var(--hover, #eef3fb); --sm-line: var(--line, #dfe5ec);
   width: min(1180px, 95vw); height: min(740px, 90vh); display: flex; flex-direction: column; background: var(--sm-panel); color: var(--text);
-  border: 1px solid var(--sm-line); border-radius: 12px; box-shadow: 0 18px 60px rgba(0,0,0,.35); overflow: hidden; font-size: 13px; }
+  border: 1px solid var(--sm-line); border-radius: 12px; box-shadow: 0 18px 60px rgba(0,0,0,.35); overflow: hidden; font-size: 13px; position: relative; }
+#snapMgr .smProg { position: absolute; left: 14px; right: 14px; bottom: 62px; z-index: 3; background: var(--sm-panel); border: 1px solid var(--sm-line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.22); padding: 10px 12px; }
+#snapMgr .smProg[hidden], #snapMgr .smPick[hidden] { display: none; }
+#snapMgr .smPick { position: absolute; left: 50%; transform: translateX(-50%); width: min(640px, calc(100% - 28px)); bottom: 62px; max-height: calc(100% - 140px); z-index: 4; display: flex; flex-direction: column; background: var(--sm-panel); border: 1px solid var(--sm-line); border-radius: 10px; box-shadow: 0 10px 36px rgba(0,0,0,.28); }
+#snapMgr .smPick .ph { padding: 10px 14px 6px; }
+#snapMgr .smPick .ph b { font-size: 14px; }
+#snapMgr .smPick .ph .s { color: var(--muted); font-size: 12px; margin-top: 2px; }
+#snapMgr .smPick .pl { overflow: auto; border-top: 1px solid var(--sm-line); border-bottom: 1px solid var(--sm-line); min-height: 60px; }
+#snapMgr .smPick label.pr { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; align-items: center; padding: 6px 14px; border-bottom: 1px solid var(--sm-line); cursor: pointer; }
+#snapMgr .smPick label.pr:last-child { border-bottom: 0; }
+#snapMgr .smPick label.pr:hover { background: var(--sm-hover); }
+#snapMgr .smPick label.pr.off { cursor: default; color: var(--muted); }
+#snapMgr .smPick .pg { padding: 6px 14px 4px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; background: var(--sm-hover); border-bottom: 1px solid var(--sm-line); }
+#snapMgr .smPick .pn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#snapMgr .smPick .pn i { font-style: normal; color: var(--muted); font-size: 11px; margin-left: 6px; }
+#snapMgr .smPick .pc2 { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#snapMgr .smPick .po { padding: 8px 14px; display: grid; gap: 6px; }
+#snapMgr .smPick .po label { display: flex; gap: 8px; align-items: flex-start; }
+#snapMgr .smPick .po .s { color: var(--muted); font-size: 11px; }
+#snapMgr .smPick .pf { display: flex; gap: 8px; align-items: center; padding: 8px 14px 10px; border-top: 1px solid var(--sm-line); }
+#snapMgr .smPick .pf .sum { flex: 1; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+#snapMgr .smPick input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--accent, #2563eb); margin: 0; }
+#snapMgr .smProg .l1 { display: flex; gap: 10px; align-items: center; }
+#snapMgr .smProg [hidden] { display: none !important; }
+#snapMgr .smProg .pc { font-size: 18px; font-weight: 700; min-width: 64px; font-variant-numeric: tabular-nums; }
+#snapMgr .smProg .st { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#snapMgr .smProg .eta { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#snapMgr .smProg .bar { height: 8px; border-radius: 4px; background: var(--sm-alt); border: 1px solid var(--sm-line); overflow: hidden; margin: 8px 0 6px; }
+#snapMgr .smProg .bar i { display: block; height: 100%; width: 0; background: var(--accent, #2563eb); border-radius: 4px; transition: width .4s linear; }
+#snapMgr .smProg.ind .bar i { width: 30% !important; animation: smInd 1.4s ease-in-out infinite; transition: none; }
+@keyframes smInd { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
+#snapMgr .smProg .l2 { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #snapMgr .smHd { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--sm-line); flex-wrap: wrap; }
 #snapMgr .smHd b { font-size: 15px; margin-right: 6px; }
 #snapMgr input[type=search], #snapMgr input[type=text], #snapMgr select, #snapMgr textarea { background: var(--sm-alt); color: var(--text); border: 1px solid var(--sm-line); border-radius: 6px; padding: 5px 8px; font: inherit; }
@@ -193,6 +243,15 @@ const CSS = `
 #snapMgr .it .ed { position: absolute; right: 6px; top: 6px; visibility: hidden; }
 #snapMgr .it:hover .ed, #snapMgr .it.on .ed { visibility: visible; }
 #snapMgr .badge { display: inline-block; font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 9px; background: var(--accent); color: #fff; vertical-align: 1px; margin-left: 4px; }
+#snapMgr .team { margin: 8px; padding: 8px 10px; border: 1px solid var(--sm-line); border-radius: 8px; background: var(--sm-alt); }
+#snapMgr .team .th { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+#snapMgr .team .th .s { font-weight: 400; color: var(--muted); font-size: 11px; }
+#snapMgr .team label.tr { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 6px; align-items: start; padding: 4px 0; cursor: pointer; }
+#snapMgr .team label.tr .tn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#snapMgr .team label.tr .ts { grid-column: 2; overflow-wrap: anywhere; color: var(--muted); font-size: 11px; margin-top: -2px; }
+#snapMgr .team input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--accent, #2563eb); margin: 2px 0 0; }
+#snapMgr .team .tb { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+#snapMgr .badge.new { background: #16a34a; }
 #snapMgr .badge.grey { background: var(--sm-alt); color: var(--muted); border: 1px solid var(--sm-line); }
 #snapMgr .ib { border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 6px; padding: 1px 6px; cursor: pointer; font: inherit; }
 #snapMgr .ib:hover { border-color: var(--sm-line); background: var(--sm-panel); color: var(--text); }
@@ -212,6 +271,8 @@ const CSS = `
 #snapMgr .ab.a.on { background: #dc2626; border-color: #dc2626; color: #fff; }
 #snapMgr .ab.b.on { background: #16a34a; border-color: #16a34a; color: #fff; }
 #snapMgr .ab:disabled { opacity: .35; cursor: default; }
+#snapMgr .smFt .btn { flex: none; white-space: nowrap; }
+#snapMgr .smFt .chip { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #snapMgr .smFt { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--sm-line); background: var(--sm-alt); flex-wrap: wrap; }
 #snapMgr .chip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--sm-line); border-radius: 16px; padding: 3px 10px; background: var(--sm-panel); max-width: 380px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #snapMgr .chip i { font-style: normal; font-weight: 700; }
@@ -250,14 +311,248 @@ export function createSnapshotManager(o) {
     pk: null, mk: null, pick: { A: null, B: null }, // picks: { rel, model, version }
     edit: null, // { kind, key }
     del: null, // rel waiting for confirmation
-    loading: false
+    loading: false,
+    taking: null, // { t0, seq0, last } while a snapshot started here is running
+    picking: null, // { loading } or { info, skip: Set of link titles, mesh } while choosing what to include
+    noteDraft: ''
   };
   try { Object.assign(S, JSON.parse(localStorage.getItem(SEL_KEY) || '{}')); } catch (_) { /* ignore */ }
   const saveSel = () => { try { localStorage.setItem(SEL_KEY, JSON.stringify({ pk: S.pk, mk: S.mk })); } catch (_) { /* ignore */ } };
 
+  // ---------------------------------------------------------------- team view: latest version of every model of a project
+  const TEAM_OFF = 'mc.team.off.v1', TEAM_SEEN = 'mc.team.seen.v1', TEAM_PIN = 'mc.team.pin.v1';
+  const jget = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || '') || d; } catch (_) { return d; } };
+  const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* ignore */ } };
+  S.teamOff = jget(TEAM_OFF, {}); // 'project|model' -> true when left out of the team view
+  const cleanLink = (n) => String(n || '').replace(/\s*\(\d+\)\s*$/, '');
+  const linkTitle = (n) => cleanLink(n).split(' : ')[0].replace(/\.rvt$/i, '').trim() || cleanLink(n);
+  /**
+   * What the team view can show for a project: for every model its own elements (from the newest scan that included them)
+   * and every linked model that was scanned on its own (the newest scan with that link). A link that the newest
+   * full scan already holds is not listed again; a link shown from another file is dropped from the model's own scan.
+   * [{ key, label, sub, model, v, onlyLink, dropLinks, isCurrent }]
+   */
+  function teamEntries(P) {
+    const out = [];
+    for (const m of P.models) {
+      const vs = m.versions; // newest first
+      const host = vs.find((v) => !v.skippedHost) || null;
+      const drop = new Set();
+      const links = [];
+      const names = new Set();
+      for (const v of vs) for (const l of v.links || []) names.add(cleanLink(l));
+      for (const name of names) {
+        const vL = vs.find((v) => (v.links || []).some((l) => cleanLink(l) === name));
+        if (!vL || (host && vL === host)) continue; // the model's own newest scan holds it
+        links.push({ key: m.key + '|link:' + name, label: linkTitle(name), sub: 'link of ' + m.label, model: m, v: vL, onlyLink: name, dropLinks: null, isCurrent: false });
+        drop.add(name);
+      }
+      if (host) out.push({ key: m.key + '|host', label: m.label, sub: '', model: m, v: host, onlyLink: null, dropLinks: drop, isCurrent: !!m.isCurrent });
+      for (const l of links.sort((a, b) => a.label.localeCompare(b.label))) { l.isCurrent = false; l.ofCurrent = !!m.isCurrent; out.push(l); }
+    }
+    return out;
+  }
+  /** The entries that take part (not unticked), those of the open model first. */
+  const teamModels = (P) => teamEntries(P).filter((e) => !S.teamOff[P.key + '|' + e.key]).sort((a, b) => ((b.isCurrent || b.ofCurrent) ? 1 : 0) - ((a.isCurrent || a.ofCurrent) ? 1 : 0));
+  /** Entries whose newest scan is not the one the team view showed last time (only after it was opened once). */
+  function teamNews(P) {
+    const seen = jget(TEAM_SEEN, {});
+    return teamEntries(P).filter((e) => seen[P.key + '|' + e.key] && seen[P.key + '|' + e.key] !== e.v.rel);
+  }
+  function teamBadge() {
+    const pin = jget(TEAM_PIN, null);
+    const P = pin && projects.find((p) => p.key === pin);
+    const n = P ? teamNews(P).length : 0;
+    S.teamNew = n;
+    o.onTeamNew?.(n, P ? P.label : '');
+  }
+
   let projects = [];
   const visibleProjects = () => filterProjects(sortProjects(projects, S.sort), S.q);
   const findModel = (list, pk, mk) => list.find((p) => p.key === pk)?.models.find((m) => m.key === mk) || null;
+
+  // ---------------------------------------------------------------- take snapshot + progress
+  const fmtDur = (sec) => {
+    sec = Math.max(0, Math.round(sec));
+    if (sec < 60) return sec + ' s';
+    const m = Math.floor(sec / 60), r = sec % 60;
+    return m < 60 ? `${m} min${r && m < 10 ? ' ' + r + ' s' : ''}` : `${Math.floor(m / 60)} h ${m % 60} min`;
+  };
+  const $ = (id) => root.querySelector('#' + id);
+  const fmtN = (n) => Number(n || 0).toLocaleString('en-US');
+  const STAGE = { counting: 'Counting elements', collecting: 'Reading elements and geometry', writing: 'Writing the snapshot file', done: 'Saving', failed: 'Failed' };
+
+  /** Text and bar of the progress card, from S.taking.last (the add-in's /snapshot/progress answer). */
+  function paintProgress() {
+    const box = $('smProg');
+    if (!box) return;
+    const T = S.taking;
+    if (!T && S.loadProg) { paintLoad(box); return; }
+    box.hidden = !T;
+    if (!T) return;
+    const p = T.last, el = (Date.now() - T.t0) / 1000;
+    const live = p && p.ok !== false && p.seq > T.seq0;
+    box.classList.toggle('ind', !live);
+    const cb = $('smCancel');
+    if (cb) { cb.hidden = !T.background || T.noProgress; cb.disabled = !!T.cancelling; cb.textContent = T.cancelling ? 'Cancelling...' : 'Cancel'; }
+    const q = (c) => box.querySelector(c);
+    if (!live) {
+      q('.pc').textContent = '';
+      q('.st').textContent = T.noProgress ? 'Taking snapshot...' : 'Waiting for Revit...';
+      q('.eta').textContent = fmtDur(el);
+      q('.l2').textContent = T.noProgress ? 'This add-in version does not report progress. Install add-in 2.8.1 or later to see % and time left.' : 'Revit starts the snapshot when it is not busy.';
+      return;
+    }
+    const pc = Math.min(100, Math.max(0, p.percent || 0));
+    q('.pc').textContent = pc.toFixed(pc < 10 ? 1 : 0) + '%';
+    q('.bar i').style.width = pc + '%';
+    let st = STAGE[p.stage] || p.stage;
+    if (p.stage === 'collecting' && p.document) st += ': ' + p.document;
+    q('.st').textContent = st;
+    q('.st').title = st;
+    q('.eta').textContent = p.remaining != null ? `about ${fmtDur(p.remaining)} left (estimate)` : fmtDur(p.elapsed ?? el) + ' elapsed';
+    const bits = [];
+    if (p.docCount > 1) bits.push(`model ${p.docIndex || 1} of ${p.docCount} (host + loaded links)`);
+    if (p.stage === 'collecting' || p.stage === 'counting') bits.push(`${fmtN(p.done)} of ${fmtN(p.total)} elements checked`, `${fmtN(p.elements)} kept`);
+    if (p.stage === 'writing') bits.push(`${fmtN(p.written)} of ${fmtN(p.rows)} elements written`);
+    bits.push(fmtDur(p.elapsed ?? el) + ' elapsed');
+    q('.l2').textContent = bits.join(' · ');
+  }
+
+  /** The "what to include" card: host (always), each linked model with a checkbox and its element count, 3D shapes. */
+  function paintPicker() {
+    const box = $('smPick');
+    if (!box) return;
+    const P = S.picking;
+    box.hidden = !P;
+    if (!P) return;
+    if (P.loading) { box.innerHTML = '<div class="ph"><b>Take snapshot</b><div class="s">Reading the linked models from Revit...</div></div>'; return; }
+    const I = P.info;
+    const keepScroll = box.querySelector('.pl')?.scrollTop || P.scroll || 0; // a redraw of the dialog keeps the list where it was
+    // loaded links first, then the ones Revit has not loaded; A-Z inside each group (like Manage Links)
+    const byName = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
+    const links = [...(I.links || []).filter((l) => l.loaded).sort(byName), ...(I.links || []).filter((l) => !l.loaded).sort(byName)];
+    const nOff = links.filter((l) => !l.loaded).length;
+    const per = (l) => (l.count || 0) * Math.max(1, (l.instances || []).length);
+    const why = (l) => l.status || 'not loaded';
+    const rows = links.map((l, i) => {
+      const n = (l.instances || []).length;
+      const tip = l.loaded ? (l.instances || []).join('\n') : `Not loaded in Revit (${why(l)}). To include it, load it in Revit: Manage Links > Reload.`;
+      return `<label class="pr${l.loaded ? '' : ' off'}" title="${esc(tip)}">
+        <input type="checkbox" data-li="${i}" ${l.loaded && !P.skip.has(l.title) ? 'checked' : ''} ${l.loaded ? '' : 'disabled'}>
+        <span class="pn">${esc(l.title)}${n > 1 ? `<i>${n} placements</i>` : ''}${l.loaded ? '' : `<i>${esc(why(l))}</i>`}</span>
+        <span class="pc2">${l.loaded ? fmtN(per(l)) + ' elements' : '—'}</span></label>`;
+    }).join('');
+    box.innerHTML = `<div class="ph"><b>What to include</b><div class="s">Fewer models = faster snapshot. Your choice is remembered for this model, and also used by the Revit Snapshot button and the snapshot after Sync.</div></div>
+      <div class="pl">
+        <div class="pg">Open model (the file open in Revit, not a link)</div>
+        <label class="pr" title="Elements of the model you have open in Revit. Untick to take the links only."><input type="checkbox" id="smPickHost" ${P.skipHost ? '' : 'checked'}><span class="pn">${esc(I.host)}</span><span class="pc2">${fmtN(I.hostCount)} elements</span></label>
+        <div class="pg">Linked models: ${fmtN(links.length - nOff)} loaded${nOff ? `, ${fmtN(nOff)} not loaded in Revit (cannot be included)` : ''}</div>
+        ${rows}
+      </div>
+      <div class="po"><label><input type="checkbox" id="smPickMesh" ${P.mesh ? 'checked' : ''}><span>3D shapes<div class="s">Real shapes of pipes, ducts, terrain... Off = boxes only, much faster for large models.</div></span></label></div>
+      <div class="pf"><button class="btn" id="smPickAll">All links</button><button class="btn" id="smPickNone">No links</button>
+        <span class="sum" id="smPickSum"></span>
+        <button class="btn" id="smPickBack">Back</button><button class="btn primary" id="smPickGo">Start snapshot</button></div>`;
+    // ticking a box changes only the boxes and the total: the list is not redrawn, so it never jumps
+    const sum = () => {
+      const chosen = (P.skipHost ? 0 : I.hostCount || 0) + links.filter((l) => l.loaded && !P.skip.has(l.title)).reduce((a, l) => a + per(l), 0);
+      const all = (I.hostCount || 0) + links.filter((l) => l.loaded).reduce((a, l) => a + per(l), 0);
+      $('smPickSum').textContent = `${fmtN(chosen)} of ${fmtN(all)} elements`;
+      $('smPickGo').disabled = !chosen && P.skipHost && !links.some((l) => l.loaded && !P.skip.has(l.title));
+      box.querySelectorAll('[data-li]').forEach((c) => { const l = links[+c.dataset.li]; c.checked = l.loaded && !P.skip.has(l.title); });
+      $('smPickHost').checked = !P.skipHost;
+    };
+    sum();
+    const pl = box.querySelector('.pl');
+    pl.scrollTop = keepScroll;
+    pl.onscroll = () => { P.scroll = pl.scrollTop; };
+    box.querySelectorAll('[data-li]').forEach((c) => { c.onchange = () => { const l = links[+c.dataset.li]; if (c.checked) P.skip.delete(l.title); else P.skip.add(l.title); sum(); }; });
+    $('smPickHost').onchange = (e) => { P.skipHost = !e.target.checked; sum(); };
+    $('smPickMesh').onchange = (e) => { P.mesh = e.target.checked; };
+    $('smPickAll').onclick = () => { P.skip.clear(); sum(); };
+    $('smPickNone').onclick = () => { links.forEach((l) => P.skip.add(l.title)); sum(); };
+    $('smPickBack').onclick = () => { S.picking = null; render(); };
+    $('smPickGo').onclick = async () => {
+      const choice = { skipLinks: links.filter((l) => P.skip.has(l.title)).map((l) => l.title), mesh: P.mesh, skipHost: !!P.skipHost };
+      const before = await o.bridgeFetch('/snapshot/progress').catch(() => null);
+      startSnapshot(before, choice);
+    };
+  }
+
+  async function pollProgress() {
+    const T = S.taking;
+    if (!T) return;
+    const p = await o.bridgeFetch('/snapshot/progress').catch(() => null);
+    if (S.taking !== T) return;
+    if (!p) T.fails = (T.fails || 0) + 1;
+    else if (p.ok === false && /404|not found/i.test(p.message || '')) T.noProgress = true;
+    else { T.fails = 0; T.last = p; }
+    paintProgress();
+    // a snapshot that runs in the background (add-in 2.8.1+) ends when its progress says done / failed
+    if (T.background && p && p.ok !== false && p.seq > T.seq0 && !p.running) {
+      return endTake(p.stage === 'done', p.stage === 'done' ? p.message : (p.message === 'Cancelled' ? 'Snapshot cancelled.' : 'Snapshot failed: ' + (p.message || 'error')));
+    }
+    if (T.background && (T.fails || 0) > 40) return endTake(false, 'Lost the connection to Revit while the snapshot was running. Check Revit, then open Snapshots again.');
+    T.timer = setTimeout(pollProgress, 500);
+  }
+
+  function startTaking(seq0, t0, background, noProgress = false) {
+    clearTimeout(S.taking?.timer);
+    S.taking = { t0, seq0, last: null, noProgress, background };
+    render();
+    S.taking.timer = setTimeout(pollProgress, 300);
+  }
+
+  async function endTake(ok, message) {
+    if (!S.taking) return;
+    clearTimeout(S.taking.timer);
+    S.taking = null;
+    if (ok) { o.toast(message || 'Snapshot saved.', 'success', 6000); S.pk = null; S.mk = null; S.q = ''; }
+    else o.toast(message || 'Snapshot failed.', /cancel/i.test(message || '') ? 'info' : 'error', 9000);
+    if (!root.classList.contains('open')) return;
+    await load();
+    if (ok) choose(true), render();
+  }
+
+  /** Take snapshot now: first ask which linked models to include (add-in 2.9.2+), then start. */
+  async function takeSnapshot() {
+    if (S.taking || S.picking) return;
+    const before = await o.bridgeFetch('/snapshot/progress').catch(() => null);
+    if (before && before.ok !== false && before.running) return startTaking(before.seq - 1, Date.now() - (before.elapsed || 0) * 1000, true);
+    if (before && before.ok !== false) {
+      S.picking = { loading: true };
+      render();
+      const r = await Promise.race([o.bridgeFetch('/snapshot-links', {}).catch(() => null), new Promise((res) => setTimeout(() => res(null), 30000))]);
+      if (!S.picking) return; // closed meanwhile
+      const info = r && r.ok && r.snapshotLinks;
+      if (info && (info.links || []).length) {
+        S.picking = { info, skip: new Set(info.links.filter((l) => l.skip).map((l) => l.title)), mesh: info.mesh !== false, skipHost: !!info.skipHost };
+        return render();
+      }
+      S.picking = null;
+      if (r && r.ok === false && !/not found|404/i.test(r.message || '')) { render(); return o.toast('Snapshot: ' + (r.message || 'Revit did not answer.'), 'error', 9000); }
+    }
+    startSnapshot(before, null);
+  }
+
+  async function startSnapshot(before, choice) {
+    const note = (S.noteDraft || '').trim();
+    S.picking = null;
+    startTaking(before && before.ok !== false ? (before.seq || 0) : 0, Date.now(), false, !before || before.ok === false);
+    const r = await o.bridgeFetch('/snapshot', { note, ...(choice || {}) }).catch(() => null);
+    if (r && r.ok) S.noteDraft = '';
+    if (!S.taking) return;
+    if (r && r.ok && (r.started || r.queued)) { S.taking.background = true; return; } // poll until done
+    endTake(!!(r && r.ok), r && r.ok ? r.message : 'Snapshot failed: ' + (r?.message || 'Revit is not connected.'));
+  }
+
+  /** A snapshot started in Revit (ribbon button, Sync) or before a reload: show its progress too. */
+  async function attachRunning() {
+    if (S.taking || S.source !== 'bridge') return;
+    const p = await o.bridgeFetch('/snapshot/progress').catch(() => null);
+    if (p && p.ok !== false && p.running && !S.taking) startTaking(p.seq - 1, Date.now() - (p.elapsed || 0) * 1000, true);
+  }
 
   async function load() {
     S.loading = true;
@@ -277,6 +572,7 @@ export function createSnapshotManager(o) {
         S.document = data.document || '';
         // add-in older than 2.8: no rel, the file is found by model + name
         for (const it of S.items) if (!it.rel) it.rel = (it.model || '') + '/' + it.name;
+        attachRunning();
       }
     }
     // the open model, written by an older add-in, has no keys: match it by title
@@ -324,6 +620,29 @@ export function createSnapshotManager(o) {
     if (Object.keys(e).length) t[key] = e; else delete t[key];
   };
 
+  /** Progress card while a picked version is downloaded and read (same card as taking a snapshot). */
+  function paintLoad(box) {
+    const L = S.loadProg;
+    box.hidden = !L;
+    if (!L) return;
+    const known = L.pct != null;
+    box.classList.toggle('ind', !known);
+    const q = (c) => box.querySelector(c);
+    const cb = q('#smCancel'); if (cb) cb.hidden = true;
+    q('.pc').textContent = known ? L.pct.toFixed(L.pct < 10 ? 1 : 0) + '%' : '';
+    if (known) q('.bar i').style.width = L.pct + '%';
+    q('.st').textContent = L.stage;
+    q('.st').title = L.stage;
+    q('.eta').textContent = fmtDur((Date.now() - L.t0) / 1000) + ' elapsed';
+    q('.l2').textContent = L.detail || '';
+  }
+  function setLoad(patch) {
+    S.loadProg = patch ? Object.assign(S.loadProg || { t0: Date.now() }, patch) : null;
+    paintLoad($('smProg') || document.createElement('div'));
+    const go = root.querySelector('#smGo');
+    if (go) { go.disabled = !!patch; go.textContent = patch ? 'Loading…' : (o.isView() ? 'Open' : 'Compare'); }
+  }
+
   async function fetchFile(v) {
     if (S.source === 'folder') return S.folderFiles.get(v.rel);
     const url = S.relOk
@@ -331,7 +650,19 @@ export function createSnapshotManager(o) {
       : `${o.bridge}/snapshots/file?model=${encodeURIComponent(v.model)}&name=${encodeURIComponent(v.name)}`;
     const res = await fetch(url);
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    return new File([await res.blob()], v.name);
+    const total = Number(res.headers.get('Content-Length')) || 0;
+    const keyed = (f) => { f.mcKey = v.rel || `${v.model}/${v.name}`; return f; }; // snapshots never change: this identifies it for the cache
+    if (!res.body || !res.body.getReader) return keyed(new File([await res.blob()], v.name));
+    const rd = res.body.getReader();
+    const parts = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await rd.read();
+      if (done) break;
+      parts.push(value); got += value.length;
+      setLoad({ pct: total ? Math.min(99, (got / total) * 100) : null, detail: `${(got / 1048576).toFixed(1)}${total ? ' of ' + (total / 1048576).toFixed(1) : ''} MB downloaded` });
+    }
+    return keyed(new File(parts, v.name));
   }
 
   async function pick(side, M, v) {
@@ -345,22 +676,113 @@ export function createSnapshotManager(o) {
 
   async function loadPicked() {
     const sides = o.isView() ? ['B'] : ['A', 'B'];
-    for (const side of sides) {
+    const todo = sides.filter((sd) => S.pick[sd]);
+    setLoad({ t0: Date.now(), pct: null, stage: 'Starting...', detail: '' });
+    for (const [k, side] of todo.entries()) {
       const p = S.pick[side];
-      if (!p) continue;
+      const of = todo.length > 1 ? ` (version ${k + 1} of ${todo.length})` : '';
       try {
-        root.querySelector('#smGo').textContent = `Loading ${side}...`;
+        setLoad({ pct: null, stage: `Downloading${of}`, detail: p.label });
         const f = await fetchFile(p.v);
+        setLoad({ pct: null, stage: `Reading the snapshot${of}`, detail: `${(f.size / 1048576).toFixed(1)} MB · ${p.label}` });
+        await new Promise((r) => setTimeout(r, 30)); // let the card paint before the heavy work
         await o.chooseFile(side, f);
       } catch (err) {
+        setLoad(null);
         o.toast('Could not load the snapshot: ' + String(err && err.message || err), 'error', 8000);
         render();
         return;
       }
     }
+    setLoad(null);
     close();
     if (!o.isView()) o.runCompare();
   }
+
+  const has3d = new Map(); // rel -> was the snapshot taken with 3D on (snapshots never change)
+  /** Reads only the start of a snapshot file: the list does not say whether it holds 3D shapes. */
+  async function is3d(v) {
+    if (has3d.has(v.rel)) return has3d.get(v.rel);
+    let yes = false;
+    const stop = new AbortController();
+    try {
+      const f = S.source === 'folder' ? S.folderFiles.get(v.rel) : null;
+      const body = f ? f.stream() : (await fetch(`${o.bridge}/snapshots/file?rel=${encodeURIComponent(v.rel)}`, { signal: stop.signal })).body;
+      const rd = body.pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TextDecoderStream()).getReader();
+      let text = '';
+      while (text.length < 262144) {
+        const { value, done } = await rd.read();
+        if (done) break;
+        text += value;
+        const m = /"includesMesh":(true|false)/.exec(text);
+        if (m) { yes = m[1] === 'true'; break; }
+      }
+      rd.cancel().catch(() => {});
+    } catch (_) { return false; } finally { stop.abort(); }
+    has3d.set(v.rel, yes);
+    return yes;
+  }
+
+  const SHAPES_MAX = 150e6; // bytes; reading a larger file only for its shapes would take minutes
+  /** For an entry scanned with 3D off: the newest scan of the same model (or link) that has 3D, or null. */
+  async function shapesFor(e) {
+    if (S.source === 'bridge' && !S.relOk) return null;
+    if (await is3d(e.v)) return null;
+    const want = e.onlyLink && linkTitle(e.onlyLink);
+    for (const v of e.model.versions) {
+      if (v === e.v || v.size > SHAPES_MAX) continue;
+      if (want ? !(v.links || []).some((l) => linkTitle(l) === want) : v.skippedHost) continue;
+      if (await is3d(v)) return v;
+    }
+    return null;
+  }
+
+  async function openTeam(P) {
+    const entries = teamModels(P);
+    if (!entries.length) return;
+    setLoad({ t0: Date.now(), pct: null, stage: 'Starting...', detail: '' });
+    try {
+      const files = new Map(); // one download per file, even when it supplies several entries
+      const parts = [];
+      for (const [k, e] of entries.entries()) {
+        setLoad({ pct: null, stage: `Downloading ${k + 1} of ${entries.length}`, detail: e.label });
+        if (!files.has(e.v.rel)) files.set(e.v.rel, await fetchFile(e.v));
+        const d = await shapesFor(e);
+        if (d && !files.has(d.rel)) { setLoad({ pct: null, stage: 'Downloading the 3D shapes', detail: e.label }); files.set(d.rel, await fetchFile(d)); }
+        parts.push({ shapes: d ? files.get(d.rel) : null, file: files.get(e.v.rel), label: e.label, onlyLink: e.onlyLink, dropLinks: e.dropLinks, foreign: !(e.isCurrent || e.ofCurrent) });
+      }
+      await o.chooseTeam(parts, (stage, detail) => setLoad({ pct: null, stage, detail }));
+      // remember what was shown: the next newer scan of any entry is marked "New"
+      const seen = jget(TEAM_SEEN, {});
+      for (const e of teamEntries(P)) seen[P.key + '|' + e.key] = e.v.rel;
+      jset(TEAM_SEEN, seen); jset(TEAM_PIN, P.key);
+      teamBadge();
+      setLoad(null);
+      close();
+    } catch (err) {
+      setLoad(null);
+      o.toast('Could not open the team view: ' + String(err && err.message || err), 'error', 9000);
+      render();
+    }
+  }
+
+  // The list is read again now and then, so a newer version made by a colleague shows up (as a mark on the Snapshots button).
+  async function quietRefresh() {
+    if (document.hidden || S.source !== 'bridge' || S.loading || S.taking || S.loadProg) return;
+    let data;
+    try { data = await o.bridgeFetch('/snapshots'); } catch (_) { return; }
+    if (!data || data.ok === false) return;
+    const items = data.snapshots || [];
+    if (!items.length) return;
+    for (const it of items) if (!it.rel) it.rel = (it.model || '') + '/' + it.name;
+    const changed = items.length !== S.items.length || items[items.length - 1]?.rel !== S.items[S.items.length - 1]?.rel;
+    S.items = items; S.catalog = data.catalog || S.catalog;
+    projects = groupSnapshots(S.items, S.catalog, S.current);
+    teamBadge();
+    if (changed && root.classList.contains('open') && !S.edit && !S.del && !S.picking && !root.querySelector('input:focus, textarea:focus')) { choose(); render(); }
+  }
+  setInterval(quietRefresh, 60000);
+  setTimeout(() => { quietRefresh(); }, 4000);
 
   // ---------------------------------------------------------------- render
   function render() {
@@ -390,6 +812,16 @@ export function createSnapshotManager(o) {
       </div>${S.edit?.kind === 'models' && S.edit.key === m.key ? editHtml(m.label, m.note, 'Model name shown here', moveHtml(m)) : ''}`).join('')
       : '';
 
+    const teamHtml = P && P.models.length && P.key !== LEGACY_PK && o.chooseTeam ? (() => {
+      const all = teamEntries(P);
+      if (!all.length) return '';
+      const news = new Set(teamNews(P).map((e) => e.key));
+      const sel = teamModels(P);
+      return `<div class="team"><div class="th">Team view<span class="s">latest scan of each model, together</span></div>
+        ${all.map((e) => `<label class="tr"><input type="checkbox" data-team="${esc(e.key)}"${S.teamOff[P.key + '|' + e.key] ? '' : ' checked'}><span class="tn" title="${esc(e.label)}${e.sub ? ' (' + esc(e.sub) + ')' : ''}">${esc(e.label)}${e.isCurrent ? '<span class="badge" title="Open in Revit now">Open</span>' : ''}${news.has(e.key) ? '<span class="badge new" title="A newer scan than the one you last looked at">New</span>' : ''}</span><span class="ts">${e.sub ? esc(e.sub) + ' · ' : ''}${esc(fmtWhen(e.v.takenAt))}${e.v.takenBy ? ' · ' + esc(e.v.takenBy) : ''}${e.v.size ? ' · ' + fmtSize(e.v.size) : ''}</span></label>`).join('')}
+        <div class="tb"><button class="btn primary" id="smTeam"${sel.length && !S.loadProg ? '' : ' disabled'}>Open ${sel.length} together</button><span class="n" style="color:var(--muted);font-size:11px">${P.models.some((m) => m.isCurrent) ? 'Jump to Revit works from the open model' : 'Open a model in Revit to jump from it'}</span></div></div>`;
+    })() : '';
+
     let verHtml = '<div class="empty">Choose a model.</div>';
     if (M) {
       const latestPrev = M.versions.length >= 2;
@@ -399,10 +831,11 @@ export function createSnapshotManager(o) {
           ${M.note ? `<div class="s" style="white-space:pre-wrap">${esc(M.note)}</div>` : ''}
           <div class="row">
             ${view ? '' : `<button class="btn" id="smLatest" ${latestPrev ? '' : 'disabled'} title="A = the version before the latest, B = the latest">Latest vs previous</button>`}
+            ${(() => { const t = M.versions.filter((v) => v.seconds != null); return t.length ? `<span class="n" title="Time from start to file saved, ${t.length} of ${M.versions.length} versions recorded">Snapshot time: last ${esc(fmtDur(t[0].seconds))} · average ${esc(fmtDur(t.reduce((a, v) => a + v.seconds, 0) / t.length))}</span>` : ''; })()}
             ${M.versions.some((v) => v.matched) ? '<span class="n warn" title="These files were made by an older add-in without project information; they were put here because the model name matches.">Includes older snapshots matched by name</span>' : ''}
           </div>
         </div>
-        <table><thead><tr>${view ? '<th></th>' : '<th title="Old version">A</th><th title="New version">B</th>'}<th>#</th><th>Taken</th><th>Name / note</th><th>By</th><th>Elements</th><th></th></tr></thead><tbody>
+        <table><thead><tr>${view ? '<th></th>' : '<th title="Old version">A</th><th title="New version">B</th>'}<th>#</th><th>Taken</th><th>Name / note</th><th>By</th><th>Elements</th><th title="How long the snapshot took in Revit, from start to file saved">Time</th><th></th></tr></thead><tbody>
         ${M.versions.map((v) => {
           const isA = S.pick.A?.rel === v.rel, isB = S.pick.B?.rel === v.rel;
           const ed = S.edit?.kind === 'snaps' && S.edit.key === v.rel;
@@ -417,6 +850,7 @@ export function createSnapshotManager(o) {
               : `${v.label ? `<div class="lb">${esc(v.label)}</div>` : ''}${v.note ? `<div class="nt">${esc(v.note)}</div>` : (v.label ? '' : '<span class="n">—</span>')}`}</td>
             <td class="n">${esc(v.takenBy || '')}</td>
             <td class="n" style="white-space:nowrap">${fmtN(v.count)}<div>${v.size ? fmtSize(v.size) : ''}</div></td>
+            <td class="n" style="white-space:nowrap" title="${v.seconds != null ? 'Snapshot took ' + esc(fmtDur(v.seconds)) : 'Not recorded (older add-in)'}">${v.seconds != null ? esc(fmtDur(v.seconds)) : '—'}${v.seconds > 0 && v.count / v.seconds >= 1 ? `<div title="Elements per second">${fmtN(Math.round(v.count / v.seconds))}/s</div>` : ''}</td>
             <td style="white-space:nowrap">${S.source === 'bridge' ? (del
               ? `<span class="warn">Delete?</span> <button class="btn" data-act="delyes" style="color:#dc2626">Delete</button> <button class="btn" data-act="delno">Keep</button>`
               : `<button class="ib" data-act="edit" title="Name / note">✎</button><button class="ib" data-act="del" title="Delete (moved to the _deleted folder)">🗑</button>`) : ''}</td>
@@ -434,7 +868,7 @@ export function createSnapshotManager(o) {
         <input type="search" id="smQ" placeholder="Search project, model, note, person, date..." value="${esc(S.q)}">
         <select id="smSort" title="Sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Name A-Z</option></select>
         <span class="sp"></span>
-        ${S.source === 'bridge' && !S.offline ? `<input type="text" id="smNote" placeholder="Note for a new snapshot" style="width:190px"><button class="btn primary" id="smTake" title="Snapshot of the model open in Revit">Take snapshot now</button>` : ''}
+        ${S.source === 'bridge' && !S.offline ? `<input type="text" id="smNote" placeholder="Note for a new snapshot" style="width:190px" value="${esc(S.noteDraft)}"><button class="btn primary" id="smTake" title="Snapshot of the model open in Revit"${S.taking || S.picking ? ' disabled' : ''}>${S.taking ? 'Taking snapshot...' : 'Take snapshot now'}</button>` : ''}
         <button class="btn" id="smFolder" title="Read snapshots from a folder (e.g. a shared OneDrive folder), no Revit needed">Open folder...</button>
         ${S.source === 'folder' ? '<button class="btn" id="smBridge" title="List the snapshots from Revit again">From Revit</button>' : ''}
         <button class="btn" id="smClose" title="Close (Esc)">✕</button>
@@ -444,15 +878,17 @@ export function createSnapshotManager(o) {
         ? `<div class="empty">No snapshots yet. ${S.source === 'bridge' && !S.offline ? 'Click <b>Take snapshot now</b>, or use the Snapshot button in the Revit ribbon. A snapshot is also saved after every Sync with Central.' : ''}</div>`
         : `<div class="smBody">
           <div class="col" id="smProj"><div class="colHd">Projects <span style="font-weight:400">${list.length}</span></div>${projHtml || '<div class="empty">Nothing matches the search.</div>'}</div>
-          <div class="col" id="smModels"><div class="colHd">Models <span style="font-weight:400">${P ? P.models.length : ''}</span></div>${modelHtml}</div>
+          <div class="col" id="smModels"><div class="colHd">Models <span style="font-weight:400">${P ? P.models.length : ''}</span></div>${teamHtml}${modelHtml}</div>
           <div class="col" id="smVers">${verHtml}</div>
         </div>`}
+      <div class="smPick" id="smPick" hidden role="dialog" aria-label="What to include in the snapshot"></div>
+      <div class="smProg" id="smProg" hidden role="status" aria-live="polite"><div class="l1"><span class="pc"></span><span class="st"></span><span class="eta"></span><button class="btn" id="smCancel" title="Stop this snapshot (nothing is saved)">Cancel</button></div><div class="bar"><i></i></div><div class="l2"></div></div>
       <div class="smFt">
         ${view ? `<span class="chip b"><i>Open</i> ${pB ? esc(pB.label) : 'choose a version'}</span>`
           : `<span class="chip a"><i>A</i> ${pA ? esc(pA.label) : 'old version'}</span><span class="chip b"><i>B</i> ${pB ? esc(pB.label) : 'new version'}</span>`}
         <span class="sp"></span>
         ${pA || pB ? '<button class="btn" id="smClear">Clear</button>' : ''}
-        <button class="btn primary" id="smGo" ${canGo ? '' : 'disabled'}>${view ? 'Open' : 'Compare'}</button>
+        <button class="btn primary" id="smGo" ${canGo && !S.loadProg ? '' : 'disabled'}>${S.loadProg ? 'Loading…' : view ? 'Open' : 'Compare'}</button>
       </div>
     </div>`;
     bind(list, P, M);
@@ -479,14 +915,15 @@ export function createSnapshotManager(o) {
     if ($('smBridge')) $('smBridge').onclick = () => { S.source = 'bridge'; S.pick = { A: null, B: null }; load(); };
     if ($('smClear')) $('smClear').onclick = () => { S.pick = { A: null, B: null }; render(); };
     $('smGo').onclick = loadPicked;
-    if ($('smTake')) $('smTake').onclick = async () => {
-      const b = $('smTake'); b.disabled = true; b.textContent = 'Taking snapshot...';
-      const r = await o.bridgeFetch('/snapshot', { note: $('smNote').value.trim() }).catch(() => null);
-      if (r && r.ok) { o.toast(r.message || 'Snapshot saved.', 'success', 6000); S.pk = null; S.mk = null; S.q = ''; }
-      else o.toast('Snapshot failed: ' + (r?.message || 'Revit is not connected.'), 'error', 9000);
-      await load();
-      if (r && r.ok) choose(true), render();
+    if ($('smTake')) $('smTake').onclick = takeSnapshot;
+    if ($('smNote')) $('smNote').oninput = (e) => { S.noteDraft = e.target.value; };
+    paintPicker();
+    $('smCancel').onclick = async () => {
+      const c = $('smCancel'); c.disabled = true; c.textContent = 'Cancelling...';
+      if (S.taking) S.taking.cancelling = true;
+      await o.bridgeFetch('/snapshot/cancel', {}).catch(() => null);
     };
+    paintProgress();
     root.querySelectorAll('[data-pk]').forEach((e) => e.addEventListener('click', (ev) => {
       if (ev.target.closest('button')) return;
       S.pk = e.dataset.pk; S.mk = null; S.edit = null; choose(); render();
@@ -501,6 +938,11 @@ export function createSnapshotManager(o) {
       render();
       root.querySelector('#smLbl')?.focus();
     }));
+    root.querySelectorAll('[data-team]').forEach((c) => c.addEventListener('change', () => {
+      if (c.checked) delete S.teamOff[P.key + '|' + c.dataset.team]; else S.teamOff[P.key + '|' + c.dataset.team] = true;
+      jset(TEAM_OFF, S.teamOff); render();
+    }));
+    if ($('smTeam') && P) $('smTeam').onclick = () => openTeam(P);
     if ($('smLatest') && M) $('smLatest').onclick = () => {
       S.pick.A = null; S.pick.B = null;
       pick('B', M, M.versions[0]); pick('A', M, M.versions[1]);
@@ -564,19 +1006,22 @@ export function createSnapshotManager(o) {
     S.source = 'folder'; S.loading = true; S.pick = { A: null, B: null }; render();
     const items = [];
     let catalog = {};
+    const times = new Map(); // folder -> times.json
     S.folderFiles = new Map();
     for (const f of files) {
       const parts = String(f.webkitRelativePath || f.name).split('/');
       const rel = parts.slice(1).join('/');
       if (parts.includes('_deleted')) continue;
       if (rel === 'catalog.json') { try { catalog = JSON.parse(await f.text()); } catch (_) { /* ignore */ } continue; }
+      if (f.name === 'times.json') { try { times.set(parts.slice(0, -1).join('/'), JSON.parse(await f.text())); } catch (_) { /* ignore */ } continue; }
       if (!/\.mcsnap\.json\.gz$/i.test(f.name)) continue;
       try {
         const h = await readHeader(f);
-        items.push({ rel, model: h.model?.title || parts[parts.length - 2], name: f.name, size: f.size, takenAt: h.takenAt, takenBy: h.takenBy, trigger: h.trigger, note: h.note, count: h.count, revitVersion: h.revitVersion, info: h.model });
+        items.push({ rel, model: h.model?.title || parts[parts.length - 2], name: f.name, size: f.size, takenAt: h.takenAt, takenBy: h.takenBy, trigger: h.trigger, note: h.note, count: h.count, revitVersion: h.revitVersion, skippedHost: !!h.skippedHost, links: h.links || [], info: h.model, seconds: secondsFrom(h, f.lastModified), dir: parts.slice(0, -1).join('/') });
         S.folderFiles.set(rel, f);
       } catch (_) { /* not a snapshot */ }
     }
+    for (const it of items) { const t = times.get(it.dir)?.[it.name]; if (t && t.seconds > 0) it.seconds = t.seconds; delete it.dir; }
     S.items = items; S.catalog = catalog; S.offline = false;
     if (!items.length) o.toast('No snapshot files (.mcsnap.json.gz) in that folder.', 'warn', 6000);
     await load();
@@ -585,7 +1030,7 @@ export function createSnapshotManager(o) {
   // ---------------------------------------------------------------- open / close
   function onKey(e) {
     if (e.key === 'Escape' && root.classList.contains('open')) {
-      if (S.edit || S.del) { S.edit = null; S.del = null; render(); } else close();
+      if (S.picking) { S.picking = null; render(); } else if (S.edit || S.del) { S.edit = null; S.del = null; render(); } else close();
     }
   }
   root.addEventListener('mousedown', (e) => { if (e.target === root) close(); });
@@ -596,8 +1041,9 @@ export function createSnapshotManager(o) {
     if (S.source === 'bridge' || !S.items.length) load(); else { projects = groupSnapshots(S.items, S.catalog, S.current); choose(); render(); }
   }
   function close() {
+    S.picking = null;
     root.classList.remove('open');
     document.removeEventListener('keydown', onKey);
   }
-  return { open, close, state: S, reload: load };
+  return { open, close, state: S, reload: load, refresh: quietRefresh };
 }

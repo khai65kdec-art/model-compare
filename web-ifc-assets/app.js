@@ -7,11 +7,16 @@ import { buildXlsx } from './xlsx.js';
 import { createSection } from './section.js';
 import { createFilters } from './filters.js';
 import { createVisTree } from './vistree.js';
+import { classify, classColor, classAlpha, CLASSES, CLASS_ORDER } from './discipline-colors.js';
 import { createLocations } from './locations.js';
 import { initLayout } from './layout.js';
-import { initShell } from './shell.js';
+import { initShell, isClashOpen } from './shell.js';
+import { createHistory } from './history.js';
 import { createSnapshotManager } from './projects.js';
-import { SNAPSHOT_RE, readSnapshotFile, snapshotToParsed, fmtTaken } from './snapshot.js';
+import { loadRaw, saveRaw, loadFit, saveFit, cacheInfo, clearCache } from './snapcache.js';
+import { LOD_VERSION } from './lod.js';
+import { SNAPSHOT_RE, readSnapshotFile, snapshotToParsed, fmtTaken, alignLinks, geometryReady, mergeSnapshots, borrowShapes, dropRepeatedModels } from './snapshot.js';
+import { groupBuffers } from './lod.js';
 import { createComments, createIssueUi, injectCommentCss, barHtml, bindBar, itemHtml, threadsText, issueRows } from './comments.js';
 
 // =====================================================================================
@@ -49,7 +54,8 @@ const state = {
   measuring: false,
   rightTab: 'detail',
   mode: localStorage.getItem('sgv.mode') === 'view' ? 'view' : 'compare',
-  stashA: null           // compare file A kept aside while in View mode
+  stashA: null,          // compare file A kept aside while in View mode
+  colorMode: localStorage.getItem('sgv.colormode') === 'discipline' ? 'discipline' : 'original' // 3D colours: model's own / by discipline
 };
 const isView = () => state.mode === 'view';
 
@@ -113,8 +119,10 @@ const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 5000);
 camera.position.set(40, 30, 40);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
-controls.dampingFactor = 0.15;
+controls.dampingFactor = 0.12;
 controls.zoomToCursor = true;
+controls.zoomSpeed = 2.2;      // Dalux-like: a few wheel notches take you from the whole site to a room
+controls.rotateSpeed = 0.9;
 controls.screenSpacePanning = true;
 
 const hemi = new THREE.HemisphereLight(0xffffff, 0x8899aa, 2.2);
@@ -227,32 +235,135 @@ function redraw() { needsRender = true; }
 
 /** Build one BatchedMesh holding every element of a parsed model (geometry never changes afterwards). */
 function buildBatch(parsed) {
+  // snapshot meshes are shared geometry (el.mesh, local space) drawn as instances at el.off; boxes and IFC elements
+  // carry their own world-space buffers
   let nVert = 0;
   let nIdx = 0;
+  const seen = new Set();
+  let lod = 0;
   for (const el of parsed.elements) {
-    nVert += el.positions.length / 3;
-    nIdx += el.indices.length;
+    const m = el.mesh || el;
+    if (el.mesh) { if (el.lodGroup?.simplified) lod++; if (seen.has(m)) continue; seen.add(m); }
+    nVert += m.positions.length / 3;
+    nIdx += m.indices.length;
   }
-  const batch = new THREE.BatchedMesh(Math.max(1, parsed.elements.length), Math.max(3, nVert), Math.max(3, nIdx), makeBatchMaterial());
+  // room for full-detail versions of simplified meshes (selected / isolated elements)
+  const spare = lod ? Math.min(3e6, Math.max(3e5, Math.round(nVert * 0.25))) : 0;
+  const batch = new THREE.BatchedMesh(Math.max(1, parsed.elements.length), Math.max(3, nVert + spare), Math.max(3, nIdx + spare), makeBatchMaterial());
   batch.perObjectFrustumCulled = true;
   batch.sortObjects = true;
 
-  for (const el of parsed.elements) {
+  const ids = new Map();
+  const mat = new THREE.Matrix4();
+  const addGeom = (m) => {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(el.positions, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(el.normals, 3, true));
-    g.setAttribute('color', new THREE.BufferAttribute(el.colors, 3, true));
-    g.setIndex(new THREE.BufferAttribute(el.indices, 1));
-    el.geometryId = batch.addGeometry(g);
-    el.instanceId = batch.addInstance(el.geometryId);
+    g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3, true));
+    g.setAttribute('color', new THREE.BufferAttribute(m.colors, 3, true));
+    g.setIndex(new THREE.BufferAttribute(m.indices, 1));
+    return batch.addGeometry(g);
+  };
+  for (const el of parsed.elements) {
+    if (el.mesh) {
+      let id = ids.get(el.mesh);
+      if (id == null) { id = addGeom(el.mesh); ids.set(el.mesh, id); }
+      el.geometryId = id;
+      if (el.lodGroup) el.lodGroup.simpleId = id;
+      el.instanceId = batch.addInstance(id);
+      batch.setMatrixAt(el.instanceId, mat.makeTranslation(el.off[0], el.off[1], el.off[2]));
+      el.mesh = null;
+    } else {
+      el.geometryId = addGeom(el);
+      el.instanceId = batch.addInstance(el.geometryId);
+      el.off = null;
+    }
     batch.setVisibleAt(el.instanceId, false);
     // free the per-element copy, the batch holds the data now
     el.positions = el.normals = el.colors = el.indices = null;
   }
+  // the simplified buffers and the simplifier's working copies were copied into the batch: do not keep a second copy
+  // (the original mesh, mv / mi, stays for full detail on selection)
+  for (const el of parsed.elements) { const g = el.lodGroup; if (g) { g.out = null; g.pos = null; g.idx = null; } }
   batch.setColorAt(0, ifcColor(1)); // creates the colour texture
   parsed.byInstance = [];
   parsed.elements.forEach((el, i) => { parsed.byInstance[el.instanceId] = i; });
+  parsed.lodCount = lod;
+  parsed.detail = new Map(); // lodGroup -> full-detail geometry id
+  parsed.detailOn = new Set(); // element indices drawn in full detail now
   return batch;
+}
+
+/** Geometry id an element is drawn with now (simplified or full detail), and its offset (instances) or 0. */
+function geomOf(parsed, el) {
+  return parsed.batch.getGeometryIdAt(el.instanceId);
+}
+const ZERO3 = [0, 0, 0];
+const offOf = (el) => el.off || ZERO3;
+
+// Full detail for what the user is looking at: selected elements, and everything visible once few are left
+// (isolate, filters, section box hiding the rest). The rest of a heavy model stays simplified.
+const DETAIL_VISIBLE_MAX = 3000;
+function updateDetail() {
+  // parsed model -> element indices to draw in full detail (in View mode A and B are the same model)
+  const want = new Map();
+  for (const k of ['A', 'B']) {
+    const p = state.sides[k].parsed;
+    if (p?.lodCount && p.batch && !want.has(p)) want.set(p, new Set());
+  }
+  if (!want.size) return;
+  const add = (i) => {
+    const it = state.items[i];
+    if (!it) return;
+    const pa = state.sides.A.parsed, pb = state.sides.B.parsed;
+    if (it.ia >= 0 && want.has(pa)) want.get(pa).add(it.ia);
+    if (it.ib >= 0 && want.has(pb)) want.get(pb).add(it.ib);
+  };
+  for (const i of state.selected) add(i);
+  let vis = 0;
+  for (let i = 0; i < state.items.length && vis <= DETAIL_VISIBLE_MAX; i++) if (itemDrawn(i)) vis++;
+  if (vis <= DETAIL_VISIBLE_MAX) for (let i = 0; i < state.items.length; i++) if (itemDrawn(i)) add(i);
+  for (const [parsed, wantK] of want) {
+    const batch = parsed.batch;
+    for (const e of [...parsed.detailOn]) {
+      if (wantK.has(e)) continue;
+      batch.setGeometryIdAt(parsed.elements[e].instanceId, parsed.elements[e].lodGroup.simpleId);
+      parsed.detailOn.delete(e);
+    }
+    for (const e of wantK) {
+      if (parsed.detailOn.has(e)) continue;
+      const el = parsed.elements[e];
+      const g = el?.lodGroup;
+      if (!g || !g.simplified) continue;
+      let id = parsed.detail.get(g);
+      if (id == null) {
+        id = addDetailGeometry(parsed, g);
+        if (id == null) break; // no room: the rest stays simplified
+      }
+      batch.setGeometryIdAt(el.instanceId, id);
+      parsed.detailOn.add(e);
+    }
+  }
+}
+function addDetailGeometry(parsed, g) {
+  const batch = parsed.batch;
+  const m = groupBuffers(g, true);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3, true));
+  geo.setAttribute('color', new THREE.BufferAttribute(m.colors, 3, true));
+  geo.setIndex(new THREE.BufferAttribute(m.indices, 1));
+  const tryAdd = () => { try { return batch.addGeometry(geo); } catch (_) { return null; } };
+  let id = tryAdd();
+  if (id == null) {
+    // free full-detail meshes nobody uses now, compact, and try once more
+    const used = new Set([...parsed.detailOn].map((e) => parsed.elements[e].lodGroup));
+    for (const [grp, gid] of parsed.detail) if (!used.has(grp)) { batch.deleteGeometry(gid); parsed.detail.delete(grp); }
+    batch.optimize();
+    id = tryAdd();
+  }
+  geo.dispose();
+  if (id != null) parsed.detail.set(g, id);
+  return id;
 }
 
 function disposeBatch(parsed) {
@@ -269,10 +380,12 @@ function disposeBatch(parsed) {
 /** Geometry of one element extracted from its batch (for highlight edges). */
 function extractGeometry(parsed, el) {
   const batch = parsed.batch;
-  const r = batch.getGeometryRangeAt(el.geometryId);
+  const r = batch.getGeometryRangeAt(geomOf(parsed, el));
   const srcPos = batch.geometry.attributes.position.array;
   const srcIdx = batch.geometry.index.array;
   const pos = srcPos.slice(r.vertexStart * 3, (r.vertexStart + r.vertexCount) * 3);
+  const [dx, dy, dz] = offOf(el);
+  if (dx || dy || dz) for (let i = 0; i < pos.length; i += 3) { pos[i] += dx; pos[i + 1] += dy; pos[i + 2] += dz; }
   const idx = new Uint32Array(r.indexCount);
   for (let i = 0; i < r.indexCount; i++) idx[i] = srcIdx[r.indexStart + i] - r.vertexStart;
   const g = new THREE.BufferGeometry();
@@ -306,6 +419,64 @@ function setCol(batch, id, it, v) {
   batch.setColorAt(id, v);
 }
 
+// ---- discipline colours (Dalux-style): colour class per item, cached on the item ----------------------------
+const isDarkTheme = () => document.documentElement.dataset.theme === 'dark';
+function discKey(it) {
+  if (it._dc) return it._dc;
+  const side = it.status === 'deleted' ? state.sides.A.parsed : state.sides.B.parsed;
+  const el = side?.elements?.[it.status === 'deleted' ? it.ia : it.ib];
+  it._dc = classify(it.ifcType, it.name, el?.props);
+  return it._dc;
+}
+/** Instance colour of an element: its discipline colour (flat) or the model's own colours. */
+function baseCol(it, alpha) {
+  if (state.colorMode !== 'discipline') return ifcColor(alpha);
+  const k = discKey(it);
+  return flatColor(classColor(k, isDarkTheme()), alpha * classAlpha(k));
+}
+let legendKey = '';
+function updateLegend() {
+  const box = $('discLegend');
+  if (!box) return;
+  const on = state.colorMode === 'discipline' && state.items.length > 0;
+  const key = on ? `${state.items.length}|${isDarkTheme()}|${state.items[0]?.guid}` : 'off';
+  if (key === legendKey) return;
+  legendKey = key;
+  box.classList.toggle('on', on);
+  if (!on) { box.innerHTML = ''; return; }
+  const n = {};
+  for (const it of state.items) n[discKey(it)] = (n[discKey(it)] || 0) + 1;
+  const dark = isDarkTheme();
+  box.innerHTML = `<button type="button" class="lgH" title="Show or hide the colour list (the colours stay)"><span class="lgT">Colours</span><span class="lgC"></span></button><div class="lgB">`
+    + CLASS_ORDER.filter((k) => n[k]).map((k) => {
+      const hex = '#' + classColor(k, dark).toString(16).padStart(6, '0');
+      return `<div><i style="background:${hex}"></i>${esc(CLASSES[k][0])} <span style="opacity:.6">${fmtNum(n[k])}</span></div>`;
+    }).join('') + '</div>';
+  paintLegendFold();
+}
+// the legend can be folded to its title; the choice is remembered
+let legendFolded = false;
+try { legendFolded = localStorage.getItem('sgv.legend.folded') === '1'; } catch (_) { /* ignore */ }
+function paintLegendFold() {
+  const box = $('discLegend');
+  box.classList.toggle('folded', legendFolded);
+  const h = box.querySelector('.lgH');
+  if (h) h.setAttribute('aria-expanded', String(!legendFolded));
+}
+$('discLegend').addEventListener('click', (e) => {
+  if (!e.target.closest('.lgH')) return;
+  legendFolded = !legendFolded;
+  try { localStorage.setItem('sgv.legend.folded', legendFolded ? '1' : '0'); } catch (_) { /* ignore */ }
+  paintLegendFold();
+});
+function setColorMode(m, silent) {
+  state.colorMode = m === 'discipline' ? 'discipline' : 'original';
+  try { localStorage.setItem('sgv.colormode', state.colorMode); } catch (_) { /* ignore */ }
+  $('colorMode').value = state.colorMode;
+  legendKey = '';
+  if (!silent) applyVisuals();
+}
+
 function applyVisuals() {
   const A = state.sides.A.parsed;
   const B = state.sides.B.parsed;
@@ -325,7 +496,7 @@ function applyVisuals() {
       const side = it.status === 'deleted' ? A : B;
       const el = side.elements[it.status === 'deleted' ? it.ia : it.ib];
       side.batch.setVisibleAt(el.instanceId, true);
-      setCol(side.batch, el.instanceId, it, ifcColor(state.visOff?.[i] ? 0.03 : 0.07)); // tree-ghosts lighter: often most of the model
+      setCol(side.batch, el.instanceId, it, baseCol(it, state.visOff?.[i] ? 0.03 : 0.07)); // tree-ghosts lighter: often most of the model
       continue;
     }
     if (fx.color[i] >= 0 && (show || it.status === 'unchanged')) {
@@ -348,7 +519,7 @@ function applyVisuals() {
       const alpha = isView() ? el.color[3] : Math.min(op, el.color[3]);
       const vis = sel || alpha > 0.01;
       B.batch.setVisibleAt(el.instanceId, vis);
-      if (vis) setCol(B.batch, el.instanceId, it, sel ? flatColor(SELECT_COLOR, 1) : ifcColor(alpha));
+      if (vis) setCol(B.batch, el.instanceId, it, sel ? flatColor(SELECT_COLOR, 1) : baseCol(it, alpha));
       continue;
     }
     B.batch.setVisibleAt(el.instanceId, show);
@@ -359,6 +530,7 @@ function applyVisuals() {
       setCol(A.batch, ea.instanceId, it, flatColor(STATUS.deleted.color, 0.22));
     }
   }
+  updateLegend();
   updateSelectionOverlay();
   updateEdgeVisibility();
   hooks.caps?.();
@@ -393,22 +565,31 @@ async function buildEdges(parsed) {
   const ids = [];
   let total = 0;
   const g = new THREE.BufferGeometry();
+  const edgeCache = new Map();
   for (let n = 0; n < parsed.elements.length; n++) {
     if (n % 200 === 0) {
       await new Promise((r) => setTimeout(r, 0));
       if (job !== edgeJob || !parsed.batch) return;
     }
     const el = parsed.elements[n];
-    const r = batch.getGeometryRangeAt(el.geometryId);
-    if (!r || r.indexCount < 3) continue;
-    const p = srcPos.subarray(r.vertexStart * 3, (r.vertexStart + r.vertexCount) * 3);
-    const idx = new Uint32Array(r.indexCount);
-    for (let i = 0; i < r.indexCount; i++) idx[i] = srcIdx[r.indexStart + i] - r.vertexStart;
-    g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-    g.setIndex(new THREE.BufferAttribute(idx, 1));
-    const e = new THREE.EdgesGeometry(g, EDGE_ANGLE);
-    const a = e.attributes.position.array;
-    e.dispose();
+    const gid = geomOf(parsed, el);
+    let local = edgeCache.get(gid); // instances of one mesh share their edges
+    if (!local) {
+      const r = batch.getGeometryRangeAt(gid);
+      if (!r || r.indexCount < 3) continue;
+      const p = srcPos.subarray(r.vertexStart * 3, (r.vertexStart + r.vertexCount) * 3);
+      const idx = new Uint32Array(r.indexCount);
+      for (let i = 0; i < r.indexCount; i++) idx[i] = srcIdx[r.indexStart + i] - r.vertexStart;
+      g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+      g.setIndex(new THREE.BufferAttribute(idx, 1));
+      const e = new THREE.EdgesGeometry(g, EDGE_ANGLE);
+      local = e.attributes.position.array;
+      e.dispose();
+      if (el.off) edgeCache.set(gid, local);
+    }
+    let a = local;
+    const [dx, dy, dz] = offOf(el);
+    if (dx || dy || dz) { a = new Float32Array(local); for (let i = 0; i < a.length; i += 3) { a[i] += dx; a[i + 1] += dy; a[i + 2] += dz; } }
     if (total + a.length / 3 > EDGE_MAX_VERTS) break;
     pos.push(a);
     ids.push([el.instanceId, a.length / 3]);
@@ -478,6 +659,7 @@ function itemDrawn(i) {
 }
 
 function updateSelectionOverlay() {
+  updateDetail();
   for (const c of [...overlayGroup.children]) {
     overlayGroup.remove(c);
     c.geometry.dispose();
@@ -506,18 +688,24 @@ function sceneBounds(onlyChanged = false) {
     if (onlyChanged && it.status === 'unchanged') continue;
     boxes.push(bboxMmToScene(it.bboxMm, new THREE.Box3()).clone());
   }
-  // Ignore far-away outliers (one stray element can make the whole model look tiny):
-  // with 20+ elements, keep those that touch the 2%-98% range of the centres, widened by half its size.
+  // Frame the building, not the site: with 20+ elements, find the core range of the element centres (2%-98%) and
+  // ignore (a) elements whose centre lies far outside it (stray links, survey points) and (b) elements much bigger
+  // than the core (terrain / toposolid / site slabs), which would otherwise make the model look tiny and far away.
   let use = boxes;
   if (boxes.length >= 20) {
-    const lo = [0, 0, 0], hi = [0, 0, 0];
+    const lo = [0, 0, 0], hi = [0, 0, 0], span = [0, 0, 0];
     ['x', 'y', 'z'].forEach((ax, k) => {
       const c = boxes.map((b) => (b.min[ax] + b.max[ax]) / 2).sort((a, b) => a - b);
       const a = c[Math.floor(c.length * 0.02)], z = c[Math.min(c.length - 1, Math.ceil(c.length * 0.98) - 1)];
-      const pad = Math.max(1, (z - a) * 0.5);
-      lo[k] = a - pad; hi[k] = z + pad;
+      const pad = Math.max(1, (z - a) * 0.25);
+      lo[k] = a - pad; hi[k] = z + pad; span[k] = Math.max(z - a, 1);
     });
-    use = boxes.filter((b) => b.max.x >= lo[0] && b.min.x <= hi[0] && b.max.y >= lo[1] && b.min.y <= hi[1] && b.max.z >= lo[2] && b.min.z <= hi[2]);
+    const big = Math.max(...span) * 1.6;
+    use = boxes.filter((b) => {
+      const cx = (b.min.x + b.max.x) / 2, cy = (b.min.y + b.max.y) / 2, cz = (b.min.z + b.max.z) / 2;
+      if (cx < lo[0] || cx > hi[0] || cy < lo[1] || cy > hi[1] || cz < lo[2] || cz > hi[2]) return false;
+      return Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z) <= big;
+    });
     if (!use.length) use = boxes;
   }
   for (const b of use) box.union(b);
@@ -698,6 +886,35 @@ function pick(e, opt = {}) {
   return null;
 }
 
+// ---------------- fast zoom -----------------
+// Zoom steps are a fraction of the distance to the orbit target. When the target is far behind the surface under the
+// cursor (typical after "fit"), every notch is tiny and zooming in feels stuck. At the start of a wheel gesture the
+// target is therefore moved along the view axis to the depth of the surface under the cursor (orientation unchanged).
+let lastWheel = 0;
+const wheelRay = new THREE.Raycaster();
+renderer.domElement.addEventListener('wheel', (e) => {
+  const now = performance.now();
+  const fresh = now - lastWheel > 300;
+  lastWheel = now;
+  if (!fresh || section.busy()) return;
+  try {
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    wheelRay.setFromCamera(pointer, camera);
+    const objs = [];
+    for (const side of ['A', 'B']) {
+      const p = state.sides[side].parsed;
+      if (p && p.batch && p.batch.visible && !objs.includes(p.batch)) objs.push(p.batch);
+    }
+    const hits = wheelRay.intersectObjects(objs, false);
+    const h = hits.find((x) => !isClipped(x.point));
+    if (!h) return;
+    const fwd = camera.getWorldDirection(new THREE.Vector3());
+    const depth = h.point.clone().sub(camera.position).dot(fwd);
+    if (depth > camera.near * 2) controls.target.copy(camera.position).addScaledVector(fwd, depth);
+  } catch { /* zooming must never fail because of picking */ }
+}, { capture: true, passive: true });
+
 // ---------------- measure -----------------
 let measurePts = [];
 function addMeasurePoint(p) {
@@ -754,19 +971,38 @@ async function readCoordinateBase(file) {
   }
 }
 
-async function chooseFile(side, file) {
+async function chooseFile(side, file, preRaw) {
   if (!file) return;
   const isSnap = SNAPSHOT_RE.test(file.name);
   if (!isSnap && !/\.ifc$/i.test(file.name)) {
     toast('Choose an .ifc file or a Revit snapshot (.mcsnap.json.gz)', 'warn');
     return;
   }
-  let snapRaw = null;
-  if (isSnap) {
+  let snapRaw = null, cacheJob = null;
+  if (isSnap && preRaw) {
+    snapRaw = preRaw; // Team view: already read and merged, nothing to unzip or keep in the cache
+  } else if (isSnap) {
     try {
-      snapRaw = await readSnapshotFile(file);
+      // gzip keeps the unpacked size (mod 4 GB) in its last 4 bytes
+      let unpacked = 0;
+      try { const t = new DataView(await file.slice(Math.max(0, file.size - 4)).arrayBuffer()); unpacked = t.getUint32(0, true); } catch (_) { /* ignore */ }
+      const big = file.size > 20e6 || unpacked > 100e6;
+      if (big) busy(true, `Reading snapshot (${(file.size / 1048576).toFixed(0)} MB)...`);
+      const tRead = performance.now();
+      // read before: the parsed data is kept in this browser (snapcache.js), which skips unzipping and parsing
+      snapRaw = await loadRaw(file);
+      (window.__mcTiming ||= {}).fromCache = !!snapRaw;
+      if (!snapRaw) snapRaw = await readSnapshotFile(file, big ? (f, n) => { $('busyA').textContent = `${Math.round(f * 100)}% · ${fmtNum(n)} elements`; } : undefined);
+      (window.__mcTiming ||= {}).readMs = Math.round(performance.now() - tRead);
+      if (big) busy(false);
+      // keep it for the next time, once the view is up (parseSide adds the simplified shapes after this)
+      if (!window.__mcTiming.fromCache) cacheJob = new Promise((r) => setTimeout(r, 1500)).then(() => saveRaw(file, snapRaw)).then((r) => { window.__mcTiming.cacheSave = r; });
     } catch (err) {
-      toast('Snapshot read error: ' + String(err && err.message || err), 'error', 9000);
+      busy(false);
+      const msg = String(err && err.message || err);
+      toast('Snapshot read error: ' + (/memory|allocation|Array buffer|string longer/i.test(msg)
+        ? 'the browser ran out of memory. Take the snapshot with fewer linked models or without 3D shapes (Take snapshot now > What to include), close other tabs, and use 64-bit Chrome or Edge.'
+        : msg), 'error', 12000);
       return;
     }
   }
@@ -778,6 +1014,7 @@ async function chooseFile(side, file) {
   s.parsed = null;
   s.file = file;
   s.snapRaw = snapRaw;
+  s.cacheJob = cacheJob;
   if (snapRaw) s.coordinateBase = 'Revit internal coordinates';
   else readCoordinateBase(file).then((cb) => { s.coordinateBase = cb; });
   $(`name${side}`).textContent = snapRaw ? `${snapRaw.model?.title || file.name} · ${fmtTaken(snapRaw.takenAt)}` : file.name;
@@ -786,6 +1023,58 @@ async function chooseFile(side, file) {
     : `${(file.size / 1048576).toFixed(1)} MB · not read yet`);
   if (isView()) { openView(); return; }
   if (state.sides.A.file && state.sides.B.file) toast('Both files chosen. Click "Compare".', 'info', 3000);
+}
+
+/**
+ * Team view: the latest snapshots of several models of one project, drawn together in View.
+ * @param files snapshot Files, the one open in Revit first (Jump to Revit uses its coordinates)
+ * @returns notes about models that could not be aligned
+ */
+async function chooseTeam(specs, onStep) {
+  if (!specs.length) return [];
+  if (!isView()) setMode('view');
+  const parts = [], raws = new Map();
+  let borrowed = 0, boxes = 0, noShapes = 0;
+  const read = async (f) => { // a file can supply several entries (a scan of one link)
+    let raw = raws.get(f);
+    if (!raw) {
+      raw = await loadRaw(f);
+      if (!raw) { raw = await readSnapshotFile(f); if (f.size > 20e6) { const r0 = raw; Promise.resolve().then(() => saveRaw(f, r0)).catch(() => {}); } }
+      raws.set(f, raw);
+    }
+    return raw;
+  };
+  for (let i = 0; i < specs.length; i++) {
+    const f = specs[i].file;
+    onStep?.(`Reading ${i + 1} of ${specs.length}`, specs[i].label || f.name);
+    let raw = await read(f);
+    if (!raw.includesMesh) {
+      if (specs[i].shapes) { // scanned with 3D off: use the shapes of an earlier 3D scan
+        const r = borrowShapes(raw, await read(specs[i].shapes));
+        raw = r.raw; borrowed += r.borrowed; boxes += r.boxes;
+      }
+      if (!raw.includesMesh) noShapes++;
+    }
+    parts.push({ raw, label: specs[i].label, onlyLink: specs[i].onlyLink, dropLinks: specs[i].dropLinks, foreign: specs[i].foreign });
+  }
+  onStep?.('Putting the models together', '');
+  await new Promise((r) => setTimeout(r, 30));
+  const once = dropRepeatedModels(parts);
+  const { raw, notes } = mergeSnapshots(once.parts);
+  const total = [...raws.keys()].reduce((a, f) => a + (f.size || 0), 0);
+  const pseudo = new File([], `Team view ${specs.length} models.mcsnap.json.gz`);
+  Object.defineProperty(pseudo, 'size', { value: total });
+  pseudo.mcKey = 'team|' + specs.map((x) => `${x.file.mcKey || x.file.name}#${x.onlyLink || ''}${x.shapes ? '@' + (x.shapes.mcKey || x.shapes.name) : ''}`).join('|');
+  await chooseFile('B', pseudo, raw);
+  state.teamNotes = notes;
+  const bad = notes.filter((n) => !n.aligned);
+  if (bad.length) toast(`${bad.map((n) => n.label).join(', ')}: no shared-coordinate information in the snapshot (made before add-in 2.11). It is drawn at its own origin and may not line up. Take a new snapshot of it.`, 'warn', 14000);
+  const info = [];
+  if (borrowed) info.push(`Scans made without 3D use the shapes of the last 3D scan: ${fmtNum(borrowed)} elements${boxes ? `, ${fmtNum(boxes)} new or changed ones are boxes` : ''}.`);
+  if (noShapes) info.push(`${noShapes} model${noShapes > 1 ? 's have' : ' has'} no 3D scan and ${noShapes > 1 ? 'are' : 'is'} drawn as boxes. Take a snapshot with 3D on.`);
+  if (once.dropped.length) info.push(`Shown once although it is in several scans: ${once.dropped.join(', ')}.`);
+  if (info.length) toast(info.join(' '), noShapes ? 'warn' : 'info', 12000);
+  return notes;
 }
 
 function parseInWorker(side, file, origin) {
@@ -817,9 +1106,44 @@ function parseInWorker(side, file, origin) {
 /** IFC files go through the web-ifc worker; snapshots are turned into box elements right here. */
 async function parseSide(side, origin) {
   const s = state.sides[side];
-  if (s.snapRaw) return snapshotToParsed(s.snapRaw, origin);
+  if (s.snapRaw) {
+    // compare the same linked models on both sides (a link left out of one snapshot is not "all deleted")
+    const other = state.sides[side === 'A' ? 'B' : 'A'];
+    const al = other.snapRaw && other.snapRaw !== s.snapRaw && !isView() ? alignLinks(state.sides.A.snapRaw, state.sides.B.snapRaw) : null;
+    state.linkNote = al && al.names.length ? al.names : null;
+    const skip = al ? (side === 'A' ? al.skipA : al.skipB) : null;
+    await geometryReady;
+    const tParse = performance.now();
+    const fitSig = `${LOD_VERSION}|${triBudget()}|${skipSig(skip)}`;
+    const savedFit = await loadFit(s.file, fitSig);
+    const r = snapshotToParsed(s.snapRaw, origin, skip, { budget: triBudget(), savedFit });
+    if (r.fitToSave) { const fit = r.fitToSave, f = s.file; r.fitToSave = null; Promise.resolve(s.cacheJob).then(() => saveFit(f, fitSig, fit)).then((ok) => { window.__mcTiming.fitSaved = ok; }); }
+    (window.__mcTiming ||= {}).parseMs = Math.round(performance.now() - tParse);
+    r.skipSig = skipSig(skip);
+    return r;
+  }
   return parseInWorker(side, s.file, origin);
 }
+
+// Triangles drawn per model before meshes are simplified: what the graphics card can draw smoothly.
+// Override for a test: localStorage 'mc.triBudget'.
+let triBudgetCache = 0;
+function triBudget() {
+  const o = Number(localStorage.getItem('mc.triBudget'));
+  if (o > 0) return o;
+  if (triBudgetCache) return triBudgetCache;
+  let gpu = '';
+  try {
+    const gl = renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    gpu = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+  } catch (_) { /* unknown */ }
+  triBudgetCache = /swiftshader|llvmpipe|software|basic render/i.test(gpu) ? 4e6
+    : /nvidia|geforce|quadro|rtx|radeon (rx|pro)|arc\(tm\) a|arc a\d/i.test(gpu) ? 16e6 : 8e6;
+  return triBudgetCache;
+}
+
+const skipSig = (set) => (set ? [...set].sort().join('|') : '');
 
 function bothSnapshotsOrIfc() {
   return !!state.sides.A.snapRaw === !!state.sides.B.snapRaw;
@@ -830,15 +1154,40 @@ function snapshotSpace() {
   return !!(state.sides.B.snapRaw && (state.sides.A.snapRaw || state.sides.A.parsed === state.sides.B.parsed));
 }
 
+function noteBoxed(r) {
+  const l = r?.stats?.lod;
+  if (!l || !l.simplified) return;
+  if (window.console) console.info('[Model Compare] level of detail', JSON.stringify(l));
+  // kept until the "done" toast that follows, which would otherwise replace it at once
+  state.boxedNote = `Large model: ${fmtNum(l.before)} triangles, drawn with ${fmtNum(l.after)}. ${fmtNum(l.simplified)} elements are shown slightly simplified (shape kept)${l.panelElements ? `, ${fmtNum(l.panelElements)} dense wire/mesh elements as flat panels` : ''}; selected or isolated elements are shown in full detail.`;
+  toast(state.boxedNote, 'info', 12000);
+}
+
+/** The pending "shown as boxes" note, once, for the toast that ends a compare or view. */
+function takeBoxedNote() {
+  const n = state.boxedNote;
+  state.boxedNote = null;
+  return n ? '\n' + n : '';
+}
+
 async function ensureParsed() {
   const A = state.sides.A;
   const B = state.sides.B;
   if (A.parsed && A.parsed === B.parsed) A.parsed = null;
+  // a side read for another partner may have left out other links: read it again when that changed
+  if (A.snapRaw && B.snapRaw && A.snapRaw !== B.snapRaw && !isView()) {
+    const al = alignLinks(A.snapRaw, B.snapRaw);
+    if (A.parsed && A.parsed.skipSig !== skipSig(al.skipA)) { disposeBatch(A.parsed); A.parsed = null; }
+    if (B.parsed && B.parsed.skipSig !== skipSig(al.skipB)) { disposeBatch(B.parsed); B.parsed = null; }
+  }
   if (!A.parsed) {
     const r = await parseSide('A', null);
+    const tB = performance.now();
     r.batch = buildBatch(r);
+    (window.__mcTiming ||= {}).batchMs = Math.round(performance.now() - tB);
     scene.add(r.batch);
     A.parsed = r;
+    noteBoxed(r);
     setSideMeta('A', `${fmtNum(r.stats.elements)} elements · ${r.schema || 'IFC'} · ${A.coordinateBase || ''}`);
   }
   const origin = A.parsed.origin;
@@ -846,9 +1195,12 @@ async function ensureParsed() {
     disposeBatch(B.parsed);
     B.parsed = null;
     const r = await parseSide('B', origin);
+    const tB = performance.now();
     r.batch = buildBatch(r);
+    (window.__mcTiming ||= {}).batchMs = Math.round(performance.now() - tB);
     scene.add(r.batch);
     B.parsed = r;
+    noteBoxed(r);
     setSideMeta('B', `${fmtNum(r.stats.elements)} elements · ${r.schema || 'IFC'} · ${B.coordinateBase || ''}`);
   }
 }
@@ -872,8 +1224,10 @@ async function runCompare() {
     recompare(true);
     busy(false);
     const c = countByStatus();
+    const boxedNote = takeBoxedNote();
     toast(`Compare done: ${fmtNum(c.added)} added, ${fmtNum(c.deleted)} deleted, ${fmtNum(c.mod_geom)} geometry changed, ${fmtNum(c.mod_param)} parameters changed.` +
-      (bothSnapshotsOrIfc() ? '' : '\nOne side is a snapshot and the other an IFC file: geometry changes are not compared.'), 'success', bothSnapshotsOrIfc() ? 6000 : 12000);
+      (bothSnapshotsOrIfc() ? '' : '\nOne side is a snapshot and the other an IFC file: geometry changes are not compared.') +
+      (state.linkNote ? `\nLinked models in only one of the two snapshots were left out: ${state.linkNote.join(', ')}.` : '') + boxedNote, 'success', bothSnapshotsOrIfc() && !state.linkNote && !boxedNote ? 6000 : 12000);
   } catch (err) {
     console.error(err);
     busy(false);
@@ -899,9 +1253,12 @@ async function openView() {
     if (!B.parsed) {
       busy(true, 'Reading the IFC file (large files can take 1-2 minutes)...');
       const r = await parseSide('B', null);
+      const tB = performance.now();
       r.batch = buildBatch(r);
+      (window.__mcTiming ||= {}).batchMs = Math.round(performance.now() - tB);
       scene.add(r.batch);
       B.parsed = r;
+      noteBoxed(r);
       setSideMeta('B', `${fmtNum(r.stats.elements)} elements · ${r.schema || 'IFC'} · ${B.coordinateBase || ''}`);
     }
     if (!isView()) { busy(false); return; }
@@ -913,7 +1270,8 @@ async function openView() {
     busy(false);
     if (!B.parsed.edges) buildEdges(B.parsed);
     else updateEdgeVisibility();
-    toast(`${B.file.name}: ${fmtNum(state.items.length)} elements. Click an element to see its properties; J or Auto jump opens it in Revit.`, 'success', 6000);
+    const boxedNote = takeBoxedNote();
+    toast(`${B.file.name}: ${fmtNum(state.items.length)} elements. Click an element to see its properties; J or Auto jump opens it in Revit.` + boxedNote, 'success', boxedNote ? 12000 : 6000);
   } catch (err) {
     console.error(err);
     busy(false);
@@ -937,6 +1295,7 @@ function clearResults() {
   vis.onNewResults();
   filters.onNewResults();
   section.onResultsChanged();
+  hooks.undoReset?.();
   fillFilterOptions();
   updateCounts();
   rebuildRows();
@@ -1018,6 +1377,7 @@ function recompare(fit) {
   filters.onNewResults();
   section.onResultsChanged();
   state.primary = -1;
+  hooks.undoReset?.();
   if (prevGuid) {
     const i = state.items.findIndex((x) => x.guid === prevGuid);
     if (i >= 0) { state.selected.add(i); state.primary = i; }
@@ -1283,6 +1643,7 @@ function toggleSelect(item) {
 }
 
 function afterSelectionChange(opt) {
+  hooks.undoSchedule?.();
   applyVisuals();
   renderVisibleRows();
   updateNavPos();
@@ -1565,6 +1926,7 @@ function itemPayload(it) {
   return {
     uniqueId: el?.uid || undefined,
     linkUid: el?.lk || undefined,
+    foreign: el?.tf ? true : undefined, // an element of another model (Team view): never look it up by id in the open model
     globalId: it.guid,
     tag: it.tag,
     name: it.name,
@@ -1760,7 +2122,7 @@ const toolCtx = {
   redraw, updateClipping, sceneBounds, isIgnored,
   onIgnoreChange: () => applyVisuals(),
   onBoxEdited: () => setSlidersFromBox(), sceneOrigin, sceneToMm, bboxMmToScene, itemDrawn, selectItems, bridgeFetch,
-  onChange: () => { rebuildRows(); applyVisuals(); renderInspector(); hooks.locations?.(); }
+  onChange: () => { rebuildRows(); applyVisuals(); renderInspector(); hooks.locations?.(); hooks.undoSchedule?.(); }
 };
 const section = createSection(toolCtx);
 toolCtx.afterEvaluate = (fx) => vis.applyTo(fx);
@@ -2268,6 +2630,12 @@ const snapMgr = createSnapshotManager({
   bridge: BRIDGE,
   isView,
   chooseFile,
+  chooseTeam,
+  onTeamNew: (n, label) => {
+    const b = $('btnSnap');
+    b.textContent = n ? `Snapshots (${n} new)` : 'Snapshots';
+    b.title = n ? `${n} model${n === 1 ? ' has' : 's have'} a newer snapshot than your Team view of ${label}` : 'Revit snapshots: compare versions of a (cloud) model without exporting IFC';
+  },
   runCompare: () => runCompare(),
   toast
 });
@@ -2307,6 +2675,8 @@ $('btnFitSel').addEventListener('click', () => { if (state.selected.size) fitBox
 $('btnMeasure').addEventListener('click', () => setMeasuring(!state.measuring));
 $('ghost').addEventListener('change', (e) => { state.ghost = e.target.checked; applyVisuals(); });
 let opacityTimer = null;
+$('colorMode').value = state.colorMode;
+$('colorMode').addEventListener('change', (e) => { setColorMode(e.target.value); hooks.undoSchedule?.(); });
 $('opacity').addEventListener('input', (e) => {
   state.opacity = Number(e.target.value) / 100;
   clearTimeout(opacityTimer);
@@ -2343,7 +2713,7 @@ $('btnBoxReset').addEventListener('click', () => {
 
 // side panels: positions, sizes, dock modes, focus mode, drawers (layout.js)
 const panelLayout = initLayout();
-window.addEventListener('themechange', () => { renderer.setClearColor(clearColor(state.mode === 'view'), 1); needsRender = true; });
+window.addEventListener('themechange', () => { renderer.setClearColor(clearColor(state.mode === 'view'), 1); if (state.colorMode === 'discipline') applyVisuals(); needsRender = true; });
 renderer.setClearColor(clearColor(state.mode === 'view'), 1);
 $('btnToggleLeft').addEventListener('click', () => panelLayout.toggle(1));
 
@@ -2353,20 +2723,29 @@ function exportParsed(parsed) {
   const batch = parsed.batch;
   const P = batch.geometry.attributes.position.array, N = batch.geometry.attributes.normal.array;
   const C = batch.geometry.attributes.color.array, I = batch.geometry.index.array;
-  const elements = parsed.elements.map((el) => {
-    const r = batch.getGeometryRangeAt(el.geometryId);
-    const idx = new Uint32Array(r.indexCount);
-    for (let i = 0; i < r.indexCount; i++) idx[i] = I[r.indexStart + i] - r.vertexStart;
+  const plain = (el) => {
     const out = {};
     for (const [k, v] of Object.entries(el)) {
       if (v == null || typeof v === 'function' || (typeof v === 'object' && (v.isObject3D || v.isMaterial || v.isBufferGeometry))) continue;
-      if (k === 'geometryId' || k === 'instanceId') continue;
+      if (k === 'geometryId' || k === 'instanceId' || k === 'lodGroup' || k === 'off' || k === 'mesh' || k === '_src' || k === '_props') continue;
       out[k] = v;
     }
+    out.props = el.props; // snapshot elements build their parameters on request (snapshot.js SnapElement)
+    return out;
+  };
+  const elements = parsed.elements.map((el) => {
+    // Clash draws the same (maybe simplified) shape as View, but calculates with the exact one: `exact` is the original
+    // mesh, shared by identical elements and compact, so a huge model is not expanded into a second full-detail copy.
+    const r = batch.getGeometryRangeAt(el.lodGroup ? el.lodGroup.simpleId : el.geometryId);
+    const idx = new Uint32Array(r.indexCount);
+    for (let i = 0; i < r.indexCount; i++) idx[i] = I[r.indexStart + i] - r.vertexStart;
+    const out = plain(el);
     out.positions = P.slice(r.vertexStart * 3, (r.vertexStart + r.vertexCount) * 3);
+    if (el.off) { const q = out.positions, [dx, dy, dz] = el.off; for (let i = 0; i < q.length; i += 3) { q[i] += dx; q[i + 1] += dy; q[i + 2] += dz; } }
     out.normals = N.slice(r.vertexStart * 3, (r.vertexStart + r.vertexCount) * 3);
     out.colors = C.slice(r.vertexStart * 3, (r.vertexStart + r.vertexCount) * 3);
     out.indices = idx;
+    if (el.lodGroup) out.exact = { mv: el.lodGroup.mv, mi: el.lodGroup.mi, off: el.off.slice() };
     return out;
   });
   return { schema: parsed.schema, grids: parsed.grids || [], origin: parsed.origin, elements, stats: parsed.stats };
@@ -2401,8 +2780,15 @@ $('btnSettings').addEventListener('click', () => {
   $('setExclude').value = state.settings.exclude;
   $('setPad').value = state.settings.padMm;
   $('setColorOnJump').checked = !!state.settings.colorOnJump;
+  showCacheInfo();
   $('settings').showModal();
 });
+async function showCacheInfo() {
+  const l = await cacheInfo();
+  const mb = l.reduce((t, x) => t + x.bytes, 0) / 1048576;
+  $('cacheInfo').textContent = l.length ? `${l.length} snapshot${l.length > 1 ? 's' : ''}, ${fmtNum(Math.round(mb))} MB, in this browser on this computer only. The oldest are removed automatically.` : 'None yet. Stored in this browser, on this computer only.';
+}
+$('cacheClear').addEventListener('click', async () => { await clearCache(); showCacheInfo(); });
 $('setCancel').addEventListener('click', () => $('settings').close());
 $('setSave').addEventListener('click', () => {
   state.settings.exclude = $('setExclude').value;
@@ -2459,12 +2845,82 @@ function itemsForRevitSelection(list) {
   return { found, missing };
 }
 
+// ---- Show in Web: cut the model like Revit does --------------------------------------------------------------
+// Revit has a Section Box on the 3D view: use that box. Otherwise build a box around the picked elements
+// (10% margin, at least 1 m) so an element inside a building is not hidden behind walls and floors.
+let revitBoxSeq = 0;
+function boxAroundItems(found) {
+  const box = new THREE.Box3(), tmp = new THREE.Box3();
+  for (const i of found) box.union(bboxMmToScene(state.items[i].bboxMm, tmp));
+  if (box.isEmpty()) return null;
+  const size = box.getSize(new THREE.Vector3());
+  return box.expandByScalar(Math.max(1, 0.1 * Math.max(size.x, size.y, size.z)));
+}
+function setWebBox(box, rot) {
+  clip.box = box;
+  clip.boxRot = rot || 0;
+  clip.boxOn = true;
+  $('boxOn').checked = true;
+  state.storeyCut = false;
+  setSlidersFromBox();
+  updateClipping();
+  fitBox(clip.box.clone());
+  showWholeModelButton(true);
+  hooks.undoSchedule?.();
+}
+async function applyRevitBox(sel, found) {
+  const mySeq = ++revitBoxSeq;
+  let how = 'selection';
+  let box = null, rot = 0;
+  if (sel.box) {
+    try {
+      const r = await bridgeFetch('/to-ifc', {
+        section: sel.box,
+        anchors: state.anchors,
+        coordinateBase: state.sides.B.coordinateBase || state.sides.A.coordinateBase || null,
+        sourceFile: state.sides.B.file?.name || state.sides.A.file?.name || ''
+      });
+      if (r?.ok && r.trusted && r.section?.centerMm && r.section?.halfMm) {
+        const c = section.sceneFromMm(r.section.centerMm), h = r.section.halfMm;
+        const half = new THREE.Vector3(h.x / 1000, h.z / 1000, h.y / 1000);
+        box = new THREE.Box3(c.clone().sub(half), c.clone().add(half));
+        rot = (r.section.axisXDeg || 0) * Math.PI / 180;
+        how = 'revit';
+      } else {
+        toast("Revit's Section Box could not be matched to this model (coordinates differ).\nShowing a box around the selected elements instead.", 'warn', 7000);
+      }
+    } catch (_) { /* bridge went away: fall through to the box around the elements */ }
+  }
+  if (mySeq !== revitBoxSeq) return;
+  if (!box) box = boxAroundItems(found);
+  if (!box) return;
+  setWebBox(box, rot);
+  if (how === 'revit') toast("Section Box copied from Revit. Click \"Show whole model\" to remove it.", 'success', 5000);
+  else if (!sel.box) toast('Box around the selected elements. Click "Show whole model" to remove it.', 'info', 5000);
+}
+const wholeBtn = document.createElement('button');
+wholeBtn.className = 'btn small primary';
+wholeBtn.textContent = 'Show whole model';
+wholeBtn.title = 'Remove the Section Box that came from Revit (the selection stays highlighted)';
+wholeBtn.style.cssText = 'position:absolute;bottom:40px;left:50%;transform:translateX(-50%);z-index:20;display:none';
+$('viewport').appendChild(wholeBtn);
+function showWholeModelButton(on) { wholeBtn.style.display = on ? 'block' : 'none'; }
+wholeBtn.addEventListener('click', () => {
+  clip.boxOn = false;
+  $('boxOn').checked = false;
+  updateClipping();
+  showWholeModelButton(false);
+  if (state.selected.size) fitBox(selectionBox().expandByScalar(2));
+});
+setInterval(() => { if (wholeBtn.style.display !== 'none' && !(clip.boxOn && !clip.box.isEmpty())) showWholeModelButton(false); }, 700);
+
 function applyRevitSelection(sel) {
   if (!state.items.length) return false;
   const { found, missing } = itemsForRevitSelection(sel.items);
   if (found.length) {
     selectItems(found, found[0], { focus: true, scrollList: true });
     if (state.rightTab !== 'detail') document.querySelector('#right .tabs [data-tab="detail"]')?.click();
+    applyRevitBox(sel, found);
     const label = found.length === 1 ? `"${state.items[found[0]].name || state.items[found[0]].guid}"` : `${found.length} elements`;
     toast(`From Revit: ${label}` + (missing.length ? `\n${missing.length} more not found in this model (new since the file was made?).` : ''), missing.length ? 'warn' : 'success', 5000);
     try { window.focus(); } catch (_) { /* browsers may refuse */ }
@@ -2486,7 +2942,7 @@ async function pollRevitSelection() {
       showFromRevit.seq = showFromRevit.fromHash && r.items?.length ? r.seq - 1 : r.seq;
       if (!(showFromRevit.fromHash && r.items?.length)) return;
     }
-    if (r.seq > showFromRevit.seq && r.items?.length) showFromRevit.pending = { seq: r.seq, items: r.items, document: r.document };
+    if (r.seq > showFromRevit.seq && r.items?.length) showFromRevit.pending = { seq: r.seq, items: r.items, document: r.document, box: r.box || null };
     else if (r.seq > showFromRevit.seq) showFromRevit.seq = r.seq;
   } catch (_) { return; }
   const p = showFromRevit.pending;
@@ -2502,11 +2958,111 @@ async function pollRevitSelection() {
 }
 setInterval(pollRevitSelection, 500);
 
+
+// =====================================================================================
+// undo / redo (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z): cuts, section box, hide / isolate / ghost / colour, visibility tree,
+// filters, status filter, opacity and selection. Lives per open model (cleared when the results are rebuilt).
+// =====================================================================================
+const UNDO_LIMIT = 10; // steps kept per open model (change here if it should be more)
+const roundNum = (v) => (Math.abs(v) > 2 ? Math.round(v * 1000) / 1000 : Math.round(v * 1e6) / 1e6);
+const roundDeep = (o) => (Array.isArray(o) ? o.map(roundDeep) : o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, roundDeep(v)])) : typeof o === 'number' ? roundNum(o) : o);
+function boxState() {
+  return clip.boxOn && !clip.box.isEmpty() ? roundDeep({ min: sceneToMm(clip.box.min), max: sceneToMm(clip.box.max), rot: clip.boxRot || 0 }) : null;
+}
+function captureUndo() {
+  if (!state.items.length) return { empty: true };
+  return {
+    planes: roundDeep(section.serialize()),
+    box: boxState(),
+    statuses: [...state.filters].sort(),
+    opacity: state.opacity,
+    ghost: state.ghost,
+    colorMode: state.colorMode,
+    fx: filters.undoState(),
+    vis: vis.undoState(),
+    sel: [...state.selected].sort((a, b) => a - b),
+    primary: state.primary
+  };
+}
+function applyUndo(s) {
+  if (s.empty || !state.items.length) return;
+  state.filters = new Set(s.statuses);
+  state.opacity = s.opacity;
+  $('opacity').value = String(Math.round(state.opacity * 100));
+  state.ghost = s.ghost;
+  $('ghost').checked = !!s.ghost;
+  if (s.colorMode && s.colorMode !== state.colorMode) setColorMode(s.colorMode, true);
+  updateCounts();
+  vis.undoApply(s.vis);
+  filters.undoApply(s.fx);
+  if (JSON.stringify(roundDeep(section.serialize())) !== JSON.stringify(s.planes)) section.restore(s.planes);
+  if (JSON.stringify(boxState()) !== JSON.stringify(s.box)) {
+    if (s.box) {
+      const a = section.sceneFromMm(s.box.min), b = section.sceneFromMm(s.box.max);
+      clip.box.set(a.clone().min(b), a.clone().max(b));
+      clip.boxRot = s.box.rot || 0;
+      clip.boxOn = true;
+      setSlidersFromBox();
+    } else {
+      clip.boxOn = false;
+    }
+    $('boxOn').checked = clip.boxOn;
+    updateClipping();
+  }
+  const n = state.items.length;
+  state.selected = new Set((s.sel || []).filter((i) => i < n && !state.fx.hide[i]));
+  state.primary = state.selected.has(s.primary) ? s.primary : (state.selected.size ? [...state.selected][0] : -1);
+  rebuildRows();
+  applyVisuals();
+  renderInspector();
+  updateNavPos();
+  redraw();
+}
+const undoHist = createHistory({
+  capture: captureUndo,
+  apply: applyUndo,
+  limit: UNDO_LIMIT,
+  onUpdate: (i) => {
+    const u = $('btnUndo'), r = $('btnRedo');
+    if (!u || !r) return;
+    u.disabled = !i.canUndo; r.disabled = !i.canRedo;
+    u.title = `Undo (Ctrl+Z)${i.canUndo ? ` - ${i.pos} step${i.pos === 1 ? '' : 's'} back` : ''}`;
+    r.title = `Redo (Ctrl+Y)${i.canRedo ? ` - ${i.steps - i.pos} step${i.steps - i.pos === 1 ? '' : 's'} forward` : ''}`;
+  }
+});
+hooks.undoReset = () => undoHist.reset();
+hooks.undoSchedule = () => undoHist.schedule();
+const doUndo = (redo) => {
+  const ok = redo ? undoHist.redo() : undoHist.undo();
+  if (!ok) toast(redo ? 'Nothing to redo.' : 'Nothing to undo.', 'info', 1500);
+};
+$('btnUndo').addEventListener('click', () => doUndo(false));
+$('btnRedo').addEventListener('click', () => doUndo(true));
+// after any user interaction: record a step when the state changed (one drag = one step)
+['pointerup', 'keyup', 'change', 'click'].forEach((t) => window.addEventListener(t, (e) => {
+  if (e.target && e.target.closest?.('#btnUndo, #btnRedo')) return;
+  undoHist.schedule(80);
+}, true));
+window.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key.toLowerCase();
+  const isUndo = k === 'z' && !e.shiftKey, isRedo = k === 'y' || (k === 'z' && e.shiftKey);
+  if (!isUndo && !isRedo) return;
+  // keep the browser's own text undo inside text boxes and dialogs
+  if (e.target.matches?.('input:not([type=checkbox]):not([type=range]):not([type=radio]), textarea, select, [contenteditable=true]')) return;
+  if (isClashOpen() || $('settings').open || document.querySelector('#mccOv.open, dialog[open]')) return;
+  e.preventDefault();
+  doUndo(isRedo);
+});
+window.__mcUndo = undoHist; // for tests / diagnostics
+
 // =====================================================================================
 // start
 // =====================================================================================
 $('opacity').value = String(Math.round(state.opacity * 100));
 window.__mcState = state; // for diagnostics in the browser console
+window.__mcClip = clip;
+window.__mcView = { camera, controls, renderer, sceneBounds, bboxMmToScene }; // for tests
 setMode(state.mode, true);
 rebuildRows();
 renderInspector();

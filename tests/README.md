@@ -1,10 +1,18 @@
 # Tests
 
-No Revit needed. Requires Node.js 18 or later.
+No Revit needed. Requires Node.js 18 or later. Run each file on its own:
 
 ```
-node --test tests/snapshot.test.mjs
+for f in tests/*.test.mjs; do node --test $f; done
 ```
 
-Covers reading snapshot files, converting them to elements, comparing versions (moved / changed / deleted / added, duplicate ids, bad meshes, 20 000 elements).
-`tests/fixtures/csharp-writer.mcsnap.json.gz` is a snapshot file written by the Revit add-in's writer; the tests read it back to check that web and add-in agree on the format.
+| File | Covers |
+|---|---|
+| `snapshot-v2.test.mjs` | reading snapshot files (formats 1 and 2), turning them into elements, comparing versions |
+| `align.test.mjs`, `linkalign.test.mjs` | placing models by shared coordinates, project north difference |
+| `teamfix.test.mjs` | Team view: borrowing shapes, same model recognised once, rotation |
+| `lattice.test.mjs`, `panel.test.mjs`, `lattice/cases.mjs` | fence / lattice panels and the triangle budget |
+| `viseye.test.mjs` | eye and Only of a model row leave out helpers (Rooms, Spaces) |
+
+`tests/fixtures/csharp-writer-v2.mcsnap.json.gz` is a snapshot file written by the Revit add-in's writer; the tests read it back to check that web and add-in agree on the format.
+Browser tests (layout shift, themes, undo, clash) need a Revit snapshot or the models of `examples/Substation/` and are not part of this repository.

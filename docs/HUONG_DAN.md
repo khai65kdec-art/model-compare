@@ -1,13 +1,21 @@
 # Model Compare – So sánh model IFC (bản 2)
 
-## Cài đặt (một lần, hoặc mỗi khi cập nhật add-in)
-1. Đóng Revit.
+## Cài đặt
+1. Lần đầu: đóng Revit. Các lần cập nhật sau thường không cần đóng (xem mục dưới).
 2. Bấm đúp **Install-ModelCompare.bat**. Script chép add-in đã build sẵn (thư mục `prebuilt`) cho mọi bản Revit từ 2020 đến 2027 đã cài trên máy (kể cả 2026.5). Không cần quyền admin, không cần cài .NET SDK.
 3. Mở Revit, nếu được hỏi thì chọn **Always Load**.
 
+## Cập nhật không cần đóng Revit (từ add-in 2.10.0)
+- Bấm đúp **Install-ModelCompare.bat** khi Revit đang mở, rồi trong Revit bấm **Add-Ins > Model Compare > Reload**. Nếu bản mới cần đóng Revit, script sẽ báo.
+- Bản mới lỗi thì bản đang chạy vẫn chạy tiếp. Muốn về bản trước: bấm **Reload**, chọn **Go back to version ...**.
+- Đang chụp snapshot thì phải đợi xong (hoặc hủy) rồi mới Reload được.
+
+## Show in Web
+Chọn cấu kiện trong Revit, bấm **Show in Web**. View 3D đang bật Section Box thì web cắt đúng hộp đó; không bật thì web tự đặt hộp ôm cấu kiện. Bấm **Show whole model** để bỏ hộp, cấu kiện vẫn được tô sáng.
+
 ## Tự động cập nhật (từ bản 1.3.0)
 - Mỗi lần mở Revit (tối đa 6 giờ một lần), add-in hỏi GitHub xem có bản mới không. Có thì tải nền, kiểm tra mã sha256 (sai mã thì xóa), rồi hiện thông báo Windows **"Model Compare update ready"**.
-- Bản mới được cài **sau khi bạn đóng Revit** (Revit khóa file DLL khi đang chạy). Không cần quyền admin. Lần mở Revit sau sẽ hiện cửa sổ **What's new** một lần.
+- Bấm **Add-Ins > Model Compare > Check for Updates**, chọn cài: add-in tự tải, tự cài rồi tự Reload. Revit và model vẫn mở, không cần quyền admin. Nếu chưa bấm thì bản đã tải được cài khi bạn đóng Revit. Chỉ khi bản mới đổi phần vỏ mới phải đóng Revit, và add-in sẽ báo. Sau khi cập nhật hiện cửa sổ **What's new** một lần.
 - Bản cũ được lưu ở `%LOCALAPPDATA%\ModelCompare\backup` (giữ 3 bản). Nếu chép lỗi, bản cũ được khôi phục. Snapshot, project và cài đặt không bị đụng tới.
 - Tab **Add-Ins > Model Compare > Check for Updates**: xem bản đang cài / bản mới nhất, kiểm tra ngay, tải về, bật/tắt tự cập nhật.
 - Nhật ký: `%TEMP%\ModelCompareBridge.log` (dòng "update ..." và "updater: ...").
@@ -24,12 +32,13 @@
 
 Snapshot là một file nhỏ (`.mcsnap.json.gz`) do add-in ghi từ model đang mở trong Revit: mọi phần tử model kèm tầng, hộp vị trí, thể tích / diện tích và các tham số.
 
-1. Trong Revit bấm **Model Compare > Snapshot** (có thể gõ ghi chú). Sau mỗi lần **Sync with Central** add-in cũng tự chụp một bản. Từ add-in 2.8.0 file nằm ở `Documents\Model Compare\Snapshots\<dự án>\<model>`. Muốn đổi thư mục (ví dụ thư mục OneDrive dùng chung) hoặc tắt tự chụp, sửa `%APPDATA%\ModelCompare\settings.json`.
-2. Trên web bấm **Snapshots**: chọn dự án (cột trái), model (cột giữa), rồi bấm **A** cho bản cũ và **B** cho bản mới, hoặc bấm **Latest vs previous**, rồi bấm **Compare**. A và B luôn là hai phiên bản của cùng một model. Trong hộp thoại có tìm kiếm, sắp xếp, đổi tên, ghi chú và xoá (chuyển vào `_deleted`). Cũng có thể kéo thả file snapshot vào ô A / B.
+1. Trong Revit bấm **Model Compare > Snapshot** (có thể gõ ghi chú). Add-in không tự chụp: chỉ chụp khi bạn bấm. Từ add-in 2.8.0 file nằm ở `Documents\Model Compare\Snapshots\<dự án>\<model>`. Muốn đổi thư mục (ví dụ thư mục OneDrive dùng chung) sửa `%APPDATA%\ModelCompare\settings.json`.
+2. Trên web bấm **Snapshots**: chọn dự án (cột trái), model (cột giữa), rồi bấm **A** cho bản cũ và **B** cho bản mới, hoặc bấm **Latest vs previous**, rồi bấm **Compare**. A và B luôn là hai phiên bản của cùng một model. Trong hộp thoại có tìm kiếm, sắp xếp, đổi tên, ghi chú và xoá (chuyển vào `_deleted`). Bấm **Take snapshot now**: snapshot chạy nền, Revit vẫn dùng được; hộp thoại hiện %, đang đọc model/link nào, thời gian còn lại (ước tính) và nút **Cancel**. Trước khi chụp có bảng **What to include**: dòng đầu là model đang mở (bỏ tick nếu chỉ muốn lấy link), bỏ tick các link không cần (link chưa tải trong Revit, hoặc không có quyền truy cập, thì không chọn được), tắt **3D shapes** để chụp nhanh hơn (chỉ hộp). Lựa chọn được nhớ theo từng model và dùng cho cả nút Snapshot trong Revit và snapshot tự động sau Sync. Cũng có thể kéo thả file snapshot vào ô A / B.
+Trong 3D có **Undo / Redo**: Ctrl+Z, Ctrl+Y (hoặc Ctrl+Shift+Z), hoặc 2 nút ↶ ↷, nhớ tối đa 10 bước mỗi model (mặt cắt, Section Box, hide/isolate/màu, cây Model, bộ lọc, chọn đối tượng; không gồm camera).
 3. Tab **Model** có cây hiển thị giống Dalux: Model (file chính, từng link) > Bộ môn > Category > Type, và Levels. Bấm con mắt để bật/tắt, bật nhiều mục cùng lúc được (ví dụ Pipes + Ducts), **Only** để chỉ hiện mục đó, lưu preset theo tên; lựa chọn được nhớ theo từng model.
 4. Danh sách, bộ lọc, mặt cắt, issue và báo cáo dùng như với IFC. **Jump to Revit** mở section box quanh đúng phần tử (tìm theo UniqueId).
 
-Lưu ý: 3D trên web là hình khối đơn giản hoá lấy từ Revit (phần tử quá nhiều tam giác thì vẽ bằng hộp). Snapshot gồm cả các model link đã tải. Muốn so với phiên bản cloud cũ, mở nó từ Version history trong Revit (mở dạng detached), bấm Snapshot rồi đóng.
+Lưu ý: 3D trên web là hình khối đơn giản hoá lấy từ Revit (phần tử quá nhiều tam giác thì vẽ bằng hộp). Snapshot rất lớn (hàng trăm MB) vẫn mở được, có thanh tiến độ khi đọc. Nếu model nặng hơn mức card đồ hoạ vẽ mượt (khoảng 8 triệu tam giác), hình 3D được giản lược dần nhưng vẫn giữ hình dạng, không biến thành hộp. Cấu kiện đang chọn hoặc isolate hiện đủ chi tiết, và Clash luôn dùng hình đủ chi tiết. Snapshot gồm cả các model link đã tải. Muốn so với phiên bản cloud cũ, mở nó từ Version history trong Revit (mở dạng detached), bấm Snapshot rồi đóng.
 
 ## Kiểm tra va chạm (trang Clash)
 1. Bấm **Clash** ở góc trên bên trái app. Clash mở ngay trong cùng cửa sổ, model đang mở ở Compare / View vẫn giữ nguyên; nút **Open model** ở mỗi ô dùng lại model đó.
@@ -50,6 +59,16 @@ Lưu ý: 3D trên web là hình khối đơn giản hoá lấy từ Revit (phầ
 - Mỗi lần tạo/sửa/comment là một file nhỏ riêng trong `<thư mục>/comments/`, không ai sửa file của người khác nên OneDrive không tạo bản xung đột. Thay đổi của người khác hiện ra sau khi OneDrive sync; trang tự đọc lại mỗi 30 giây, hoặc bấm ⟳.
 - Chưa chọn thư mục thì issue lưu tạm trong trình duyệt và tự chép vào thư mục khi chọn. **Export / Import** bằng file .json. Báo cáo Excel có sheet **Issues**; PDF có cột issue.
 - Mỗi cách mở (file `ModelCompare.html`, localhost:48591, localhost:48592) hỏi chọn thư mục một lần.
+
+**Chụp nhẹ hơn (add-in 2.12.0):** file link không đổi phiên bản từ lần chụp trước thì được lấy lại từ snapshot cũ, không đọc lại; model đang mở luôn được đọc đầy đủ. Trước khi lấy lại, add-in đọc thử khoảng 120 phần tử trong link để so; lệch một chỗ là đọc lại cả link. Lần chụp đầu tiên sau khi cài vẫn đọc hết. Muốn luôn đọc lại tất cả: thêm `"reuseLinks": false` vào `settings.json`. Khi bạn đang thao tác trong Revit, add-in tự chia việc nhỏ hơn để Revit đỡ lag.
+
+## Xem chung các bộ môn (Team view, add-in 2.11.0)
+Mỗi người chụp snapshot của **model mình** vào cùng một thư mục chung, không cần link file của bộ môn khác.
+1. **Thư mục chung:** mọi người đặt `snapshotDir` trong `%APPDATA%\ModelCompare\settings.json` về cùng một thư mục OneDrive / SharePoint đã đồng bộ. Không có Revit thì **Snapshots > Open folder...** đọc được thư mục đó.
+2. **Chụp snapshot** như bình thường. Mỗi model nằm trong thư mục con riêng, mỗi lần chụp là một file mới nên không ai ghi đè ai.
+3. **Snapshots > chọn project > Team view:** tick các model cần xem, bấm **Open n together**. Bản mới nhất của từng model hiện chung trong View, Model tree có một mục cho mỗi model. Model đang mở trong Revit được đặt đầu tiên; **Jump to Revit** dùng được từ model này. Với phần tử của bộ môn khác, Revit đặt Section Box đúng vị trí (không chọn được phần tử vì nó không có trong model của bạn).
+4. Khi đồng nghiệp lưu bản mới, nút **Snapshots** hiện *(n new)* và model được đánh dấu *New*. Mở lại Team view để lấy bản mới.
+5. **Toạ độ:** các model được căn theo toạ độ chung (shared coordinates), cần snapshot từ add-in 2.11.0 trở lên. Trong Revit hãy Acquire / Publish Coordinates để mọi model dùng cùng toạ độ chung và cùng hướng Project North. Model chưa có thông tin này sẽ nằm ở gốc riêng của nó và web sẽ báo; model khác hướng Project North chỉ được dịch chuyển, không được xoay, và web cũng báo.
 
 ## Phím tắt và mẹo
 - ↓/↑ hoặc N/P: cấu kiện tiếp/trước. Tick **Tự Jump** để Revit nhảy theo mỗi lần chuyển.

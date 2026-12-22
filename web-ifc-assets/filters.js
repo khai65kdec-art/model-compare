@@ -404,7 +404,25 @@ export function createFilters(ctx) {
     changed();
   }
 
+  /** Undo/redo snapshot: everything the user can change here (index based, valid while the same results stay loaded). */
+  function undoState() {
+    return {
+      unchecked: Object.fromEntries(TREE_GROUPS.map((g) => [g.key, [...f.unchecked[g.key]].sort()])),
+      hidden: [...f.hidden].sort((a, b) => a - b),
+      isolate: f.isolate ? [...f.isolate].sort((a, b) => a - b) : null,
+      sets: JSON.parse(JSON.stringify(f.sets))
+    };
+  }
+  function undoApply(d) {
+    for (const g of TREE_GROUPS) f.unchecked[g.key] = new Set(d.unchecked?.[g.key] || []);
+    f.hidden = new Set(d.hidden || []);
+    f.isolate = d.isolate ? new Set(d.isolate) : null;
+    f.sets = JSON.parse(JSON.stringify(d.sets || []));
+    saveSets();
+    changed();
+  }
+
   bindPanel();
   render();
-  return { onNewResults, evaluate, render, hideItems, isolateItems, showAll, itemsWhere, typeOf, treeValue, serialize, restore };
+  return { undoState, undoApply, onNewResults, evaluate, render, hideItems, isolateItems, showAll, itemsWhere, typeOf, treeValue, serialize, restore };
 }
