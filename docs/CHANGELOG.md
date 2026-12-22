@@ -2,20 +2,23 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
-## [Unreleased] - Team view: true shapes, rooms stay off (web only)
+## [1.3.5] - Team view, Reload, faster snapshots, colours by discipline (add-in 2.12.2)
+This release also holds everything that was developed after 1.3.2 (web 1.3.3 and 1.3.4, add-in 2.9.3 to 2.12.2). Add-in 2.12.2 is the first version with the Reload button; the update itself still asks you to close Revit once, because the add-in shell changes.
+
+**Team view: true shapes, rooms stay off (web only)**
 - **Team view borrows 3D shapes.** A scan made with 3D shapes off (boxes only) takes the shapes of the newest 3D scan of the same Revit file, element by element, but only where the element is the same one (same id and link, same box size, volume and area). Nothing is invented: elements that do not match keep their box.
 - **Rotation is applied.** When a model's project north differs from the first model's, the web turns it into the first model's direction (before, it only warned).
 - **A model is drawn once.** A model's own snapshot and a copy of it taken as a link of another model are recognised as the same model (same name and about 30% shared element ids) and drawn once; the newest scan stays, the model open in Revit keeps its own.
 - The eye and **Only** of a model row no longer switch on the *helpers* (Rooms, Spaces, grids, origin points). A Room is a solid volume that can stand higher than the roof and looked like a slab over the building. Helpers have their own eye; **All** still shows everything.
 
-## Add-in 2.12.2
+**Add-in 2.12.2**
 - **No automatic snapshot any more** (after Sync with Central or after Save to cloud). A snapshot is taken only when you press Snapshot, like Dalux where the model is updated only when you upload. The `autoSnapshot` setting is gone; an old `settings.json` that contains it is simply ignored.
 
-## [Unreleased] - lighter snapshots (add-in 2.12.0)
+**lighter snapshots (add-in 2.12.0)**
 - **Unchanged linked models are not read again.** When Revit reports the same file version of a link as in an earlier snapshot of this model, its elements are taken over from that file. The open model is always read in full. Nothing is left out: about 120 elements spread over the link are read from Revit again and compared (all parameters, type parameters and shape), and one difference means the whole link is read. The same goes for a damaged file, another position of the link, other worksets switched off, another Revit or add-in version. The message at the end says how many elements were taken over. The first snapshot after installing 2.12.0 reads everything. Switch off with `"reuseLinks": false` in `settings.json`.
 - **Revit reacts faster while a snapshot runs**: short slices (40 ms) while you work in Revit, longer ones when you do not; the time is checked after every element, and the reduction of 3D shapes runs on low-priority background threads. The shapes are the same as before.
 
-## [Unreleased] - Team view, less memory (add-in 2.11.1)
+**Team view, less memory (add-in 2.11.1)**
 - **Team view** (Snapshots > a project > *Team view*): the latest snapshot of every model of the project (ARC, C&S, ME, ...) opens together in View as one picture, each model as its own entry in the Model tree. Everybody takes snapshots of their own model into the same folder (a shared OneDrive / SharePoint folder, set in the add-in or opened with **Open folder...**); you no longer need a link to the other disciplines. Untick a model to leave it out. A **linked model scanned on its own** (Take snapshot > What to include > untick the open model and the other links) is its own entry, named after the link, so scans of the open model and of each link can be switched on and off one by one; a link that the newest full scan already holds is not listed twice. The model open in Revit goes first, and **Jump to Revit** works from it.
 - **New version marks**: after you opened a Team view, the **Snapshots** button shows "(n new)" when a colleague saved a newer snapshot of one of its models (the list is read again every minute), and the model is marked *New* in the dialog.
 - **Models are lined up by shared coordinates.** The snapshot header now carries where the model's shared coordinates are (`shared`, add-in 2.11.0); the web moves every model into the first model's coordinates. Only the shift is corrected: if a model's project north differs from the first one, the web says so (the picture would look turned). Snapshots made before 2.11.0 have no placement: they are drawn at their own origin and the web says so; take a new snapshot of them.
@@ -24,7 +27,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release is tagg
 - The **colour legend** (Colour by Discipline) can be folded to its title with a click and stays folded; the colours stay.
 - The snapshot header records **where the time went** (`timingsMs`: element list, reading elements, geometry, parameters), to see what a faster snapshot should work on.
 
-## [2.10.2] - Reload without closing Revit, Show in Web with the Section Box (add-in 2.10.2)
+**Reload without closing Revit, Show in Web with the Section Box (add-in 2.10.2)**
 - Fix: long thin parts (e.g. a 4 mm fence rail running round the site) could show as a **large grey plate** over the model. The add-in's mesh reduction no longer lets a surface grow; for snapshots made before 2.10.2 the web leaves out triangles far larger than the element itself.
 - **Worksets that are off in Revit** ("Visible in all views" unticked, or closed; open model and links) are written in the snapshot (`offWorksets`) and start hidden in the web, like in Revit. **Model tree > Worksets off in Revit** switches them on, one by one or all; the choice is remembered per model. Needs a new snapshot. Settings of a single Revit view are not used.
 - **Show in Web cuts the model like Revit does.** When the open 3D view has a Section Box, the web app uses that same box (position, size and rotation). Without one it puts a box around the selected elements (10% margin, at least 1 m), so an element inside the building is not hidden by walls and floors. **Show whole model** removes the box and keeps the elements highlighted.
@@ -33,7 +36,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release is tagg
 - Installer: Revit only has to be closed when the shell itself changes; otherwise it installs with Revit open and tells you to click Reload.
 - Fix: after a Revit restart, a web page that was still open could ignore the first clicks on **Show in Web**.
 
-## [Unreleased] - fit on open, discipline colours, fence panels, reopen cache (web 1.3.3 to 1.3.5, add-in 2.9.3 to 2.9.6)
+**fit on open, discipline colours, fence panels, reopen cache (web 1.3.3 to 1.3.5, add-in 2.9.3 to 2.9.6)**
 - **The model opens fitted to the screen** and the mouse wheel zooms towards what is under the cursor. Fit ignores terrain and site slabs far bigger than the building.
 - **Elements that Revit gives no shape** (shaft openings, floor opening cuts, railing containers, ...) are no longer drawn as large floating plates. They stay in the list and in Compare. Detail Items, Generic Annotations and Revision Clouds (2D, view specific) are not read as model elements.
 - **Colour by Discipline** (toolbar, Original / Discipline), Dalux style: ducts and MEP in purple, fire pipes red, water blue, drain orange, steel and facade green, concrete blue-violet, architecture light grey. A legend lists the classes. In Compare only unchanged elements take the discipline colour. Light and dark themes have their own colours.
