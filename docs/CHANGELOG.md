@@ -2,8 +2,8 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
-## [Unreleased]
-Web only, the add-in is unchanged (2.13.0).
+## [1.5.0] - compact screen, detail level (add-in 2.13.0)
+The changes are in the web app; the add-in works as in 1.4.0. Updating from 1.4.0: Revit can stay open. Refresh the page in the browser afterwards.
 
 **Compact screen**
 - The header is one row. Excel and PDF are under **Export**, Colorize Revit, Clear colours and the connection status under **Revit**, Settings, panel layout, Focus, show / hide panels and the theme under **⋯**, Tolerance under the arrow next to **Compare**.

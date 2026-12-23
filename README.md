@@ -49,7 +49,7 @@ Versions are `vX.Y.Z`: Z is a fix, Y adds features, X can break something (snaps
 | You have | What to do |
 |---|---|
 | 1.3.0 or newer | In Revit: **Add-Ins > Model Compare > Check for Updates** (automatic updates are on unless you turned them off). |
-| 1.3.x to 1.4.0 | Revit must be closed once, because the part that Revit keeps open changed. The add-in says so and installs when you close Revit. |
+| 1.3.x | Revit must be closed once, because the part that Revit keeps open changed in 1.4.0. The add-in says so and installs when you close Revit. From 1.4.0 on, Revit can stay open. |
 | 1.2.0 or older | Download the new zip, extract it, close Revit, run `Install-ModelCompare.bat`. |
 | The old "SG Validate" add-in | Same as above; the installer removes the old one. |
 
