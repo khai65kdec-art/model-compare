@@ -2,7 +2,7 @@
 //
 // Geometry is in scene metres (as produced by ifc-core.js). A model is
 //   { name, disc, pos: Float32Array (xyz...), idx: Uint32Array (global vertex indices),
-//     els: [{ i, guid, tag, name, ifcType, storey, idxStart, idxCount, mesh?, off? }] }
+//     els: [{ ifcType, idxStart, idxCount, mesh?, off?, id?, own? }] }   (id = GUID, own = not from a linked model)
 // An element of a Revit snapshot has `mesh` { mv, mi } (mm, Z up, relative to its box corner, shared by identical
 // elements) and `off` (scene metres) instead of a range in pos / idx.
 // A test is
@@ -14,13 +14,72 @@ const EPS = 1e-7;
 
 // ------------------------------------------------------------------ classes
 
+/*
+ * An IFC file calls an element by its IFC class (IFCPIPESEGMENT), a Revit snapshot by its Revit category (PIPES). Every rule
+ * below knows both, so the same model gives the same clashes whichever way it was opened.
+ */
 /** MEP "runs": a duct / pipe / tray passing through a wall or slab is a penetration (needs an opening / sleeve). */
 const MEP_RUN = /^IFC(FLOWSEGMENT|PIPESEGMENT|DUCTSEGMENT|CABLECARRIERSEGMENT|CABLESEGMENT|FLOWFITTING|PIPEFITTING|DUCTFITTING|CABLECARRIERFITTING)$/;
+const MEP_RUN_CAT = /^((FLEX )?(PIPES|DUCTS)|(PIPE|DUCT) (FITTINGS|INSULATIONS|PLACEHOLDERS)|DUCT LININGS|CABLE TRAYS|CABLE TRAY FITTINGS|CONDUITS|CONDUIT FITTINGS|MEP FABRICATION (PIPEWORK|DUCTWORK|CONTAINMENT))$/;
 const HOST = /^IFC(WALL|WALLSTANDARDCASE|WALLELEMENTEDCASE|SLAB|SLABSTANDARDCASE|SLABELEMENTEDCASE|ROOF|PLATE|CURTAINWALL)$/;
+const HOST_CAT = /^(WALLS|FLOORS|ROOFS|CURTAIN PANELS|CURTAIN SYSTEMS)$/;
 export const ALWAYS_IGNORED = ['IFCSPACE', 'IFCOPENINGELEMENT', 'IFCANNOTATION', 'IFCGRID', 'IFCSITE', 'IFCBUILDING', 'IFCBUILDINGSTOREY', 'IFCVIRTUALELEMENT', 'IFCZONE'];
+/** Revit categories that are not something built: rooms, openings, helper lines, terrain (IfcSite in an IFC file). */
+const IGNORED_CAT = /^(ROOMS|SPACES|AREAS|HVAC ZONES|ZONES|MASS|MASS .*|TOPOGRAPHY|TOPOSOLID|TOPOSOLID .*|.*\bOPENINGS?|.*\bOPENING CUT|CENTER ?LINES?|LINES|PROPERTY LINES|PROPERTY LINE SEGMENTS|GRIDS|LEVELS|REFERENCE (PLANES|LINES|POINTS)|SCOPE BOXES|MATCHLINE|INTERNAL ORIGIN|SURVEY POINT|PROJECT BASE POINT|ANALYTICAL .*|.* TAGS|DETAIL ITEMS|LEGEND COMPONENTS|(PIPING|DUCT) SYSTEMS)$/;
+/** Never tested, whatever the ignore list says. */
+export function neverTested(type) { return ALWAYS_IGNORED.includes(type) || IGNORED_CAT.test(type); }
 
+/** What an IFC class in an ignore list means for a Revit snapshot. */
+const CATS_OF = {
+  COVERING: ['CEILINGS', 'PIPE INSULATIONS', 'DUCT INSULATIONS', 'DUCT LININGS'],
+  WALL: ['WALLS'], WALLSTANDARDCASE: ['WALLS'], SLAB: ['FLOORS', 'SLAB EDGES'], ROOF: ['ROOFS'], DOOR: ['DOORS'], WINDOW: ['WINDOWS'],
+  COLUMN: ['COLUMNS', 'STRUCTURAL COLUMNS'], BEAM: ['STRUCTURAL FRAMING'], MEMBER: ['CURTAIN WALL MULLIONS'], PLATE: ['CURTAIN PANELS'],
+  CURTAINWALL: ['CURTAIN SYSTEMS'], STAIR: ['STAIRS', 'RUNS', 'LANDINGS'], STAIRFLIGHT: ['RUNS'], RAMP: ['RAMPS'], RAMPFLIGHT: ['RAMPS'],
+  RAILING: ['RAILINGS', 'TOP RAILS', 'HANDRAILS', 'BALUSTERS'], FOOTING: ['STRUCTURAL FOUNDATIONS'],
+  FURNISHINGELEMENT: ['FURNITURE', 'FURNITURE SYSTEMS', 'CASEWORK'], FURNITURE: ['FURNITURE', 'FURNITURE SYSTEMS', 'CASEWORK'], SYSTEMFURNITUREELEMENT: ['FURNITURE SYSTEMS'],
+  BUILDINGELEMENTPROXY: ['GENERIC MODELS', 'SPECIALTY EQUIPMENT'], GEOGRAPHICELEMENT: ['PLANTING', 'ENTOURAGE'],
+  REINFORCINGBAR: ['STRUCTURAL REBAR', 'REBAR'], REINFORCINGMESH: ['STRUCTURAL FABRIC REINFORCEMENT', 'STRUCTURAL FABRIC AREAS'], MECHANICALFASTENER: ['STRUCTURAL CONNECTIONS'],
+  FLOWSEGMENT: ['PIPES', 'DUCTS', 'FLEX PIPES', 'FLEX DUCTS', 'CABLE TRAYS', 'CONDUITS'], FLOWFITTING: ['PIPE FITTINGS', 'DUCT FITTINGS', 'CABLE TRAY FITTINGS', 'CONDUIT FITTINGS'],
+  PIPESEGMENT: ['PIPES', 'FLEX PIPES'], PIPEFITTING: ['PIPE FITTINGS'], DUCTSEGMENT: ['DUCTS', 'FLEX DUCTS'], DUCTFITTING: ['DUCT FITTINGS'],
+  CABLECARRIERSEGMENT: ['CABLE TRAYS', 'CONDUITS'], CABLECARRIERFITTING: ['CABLE TRAY FITTINGS', 'CONDUIT FITTINGS'], CABLESEGMENT: ['WIRES'],
+  FLOWCONTROLLER: ['PIPE ACCESSORIES', 'DUCT ACCESSORIES'], VALVE: ['PIPE ACCESSORIES'], DAMPER: ['DUCT ACCESSORIES'],
+  FLOWTERMINAL: ['AIR TERMINALS', 'PLUMBING FIXTURES', 'LIGHTING FIXTURES', 'SPRINKLERS', 'ELECTRICAL FIXTURES'],
+  AIRTERMINAL: ['AIR TERMINALS'], SANITARYTERMINAL: ['PLUMBING FIXTURES'], LIGHTFIXTURE: ['LIGHTING FIXTURES'], FIRESUPPRESSIONTERMINAL: ['SPRINKLERS'],
+  ELECTRICAPPLIANCE: ['ELECTRICAL FIXTURES'], ELECTRICDISTRIBUTIONBOARD: ['ELECTRICAL EQUIPMENT'],
+  ENERGYCONVERSIONDEVICE: ['MECHANICAL EQUIPMENT'], FLOWMOVINGDEVICE: ['MECHANICAL EQUIPMENT'], UNITARYEQUIPMENT: ['MECHANICAL EQUIPMENT']
+};
+
+/**
+ * The ignore box of a test as a list. Revit categories have spaces ("Cable Trays"), so names are separated by commas, semicolons
+ * or lines; IFC classes may also be separated by spaces only.
+ */
+export function parseIgnore(text) {
+  const out = [];
+  for (const part of String(text || '').split(/[,;\n\r\t]+/)) {
+    const words = part.trim().toUpperCase().split(/\s+/).filter(Boolean);
+    out.push(...words.filter((w) => /^IFC/.test(w)));
+    const cat = words.filter((w) => !/^IFC/.test(w)).join(' ');
+    if (cat) out.push(cat);
+  }
+  return out;
+}
+
+/** Every type name (IFC class or Revit category, upper case) that an ignore list leaves out. */
+export function ignoreSet(list) {
+  const out = new Set();
+  for (const raw of list || []) {
+    const t = String(raw).trim().toUpperCase();
+    if (!t) continue;
+    out.add(t);
+    for (const c of CATS_OF[t.replace(/^IFC/, '')] || []) if (/^IFC/.test(t)) out.add(c);
+  }
+  return out;
+}
+
+const isRun = (t) => MEP_RUN.test(t) || MEP_RUN_CAT.test(t);
+const isHost = (t) => HOST.test(t) || HOST_CAT.test(t);
 export function isPenetration(typeA, typeB) {
-  return (MEP_RUN.test(typeA) && HOST.test(typeB)) || (MEP_RUN.test(typeB) && HOST.test(typeA));
+  return (isRun(typeA) && isHost(typeB)) || (isRun(typeB) && isHost(typeA));
 }
 
 // ------------------------------------------------------------------ per element data (cached)
@@ -373,6 +432,28 @@ function segSeg(p0x, p0y, p0z, p1x, p1y, p1z, q0x, q0y, q0z, q1x, q1y, q1z) {
   return Math.hypot(px - qx, py - qy, pz - qz);
 }
 
+// ------------------------------------------------------------------ the same element in two files
+
+/**
+ * A snapshot also holds the linked models, so the walls of ARC can be in the ARC file and again in the MEP file (as a link).
+ * Such a wall would "clash" with its neighbours, and a pipe with it, once per file. The copy that belongs to its own file
+ * stays (`own`), the others are left out. Same id AND same place (5 mm): a copy that stands somewhere else is still tested.
+ */
+export function repeatedElements(models) {
+  const drop = new Set();
+  if (models.length < 2) return drop;
+  const first = new Map(); // id -> [{ el, box, mi }]
+  models.forEach((m, mi) => m.els.forEach((el) => {
+    if (!el.id || !el.idxCount) return;
+    const box = elementBox(m, el), l = first.get(el.id);
+    if (!l) { first.set(el.id, [{ el, box, mi }]); return; }
+    const k = l.findIndex((x) => x.mi !== mi && x.box.every((v, i) => Math.abs(v - box[i]) <= 0.005));
+    if (k < 0) l.push({ el, box, mi });
+    else if (el.own && !l[k].el.own) { drop.add(l[k].el); l[k] = { el, box, mi }; } else drop.add(el);
+  }));
+  return drop;
+}
+
 // ------------------------------------------------------------------ test runner
 
 /**
@@ -380,14 +461,17 @@ function segSeg(p0x, p0y, p0z, p1x, p1y, p1z, q0x, q0y, q0z, q1x, q1y, q1z) {
  * Broad phase: sweep and prune on X over element boxes (grown by the clearance).
  */
 export function runTest(models, test, progress = () => {}) {
-  const ignore = new Set([...ALWAYS_IGNORED, ...(test.ignore || []).map((s) => s.toUpperCase())]);
+  const ignore = ignoreSet(test.ignore);
+  const twice = repeatedElements(models);
   const pick = (disc) => {
     const out = [];
     models.forEach((m, mi) => {
       if (m.disc !== disc) return;
       m.els.forEach((el, ei) => {
-        if (!el.idxCount || ignore.has(el.ifcType)) return;
-        out.push({ mi, ei, box: elementBox(m, el) });
+        if (!el.idxCount || neverTested(el.ifcType) || ignore.has(el.ifcType) || twice.has(el)) return;
+        const box = elementBox(m, el);
+        if (box[3] - box[0] < 1e-6 && box[4] - box[1] < 1e-6 && box[5] - box[2] < 1e-6) return; // no shape in Revit: only a point here
+        out.push({ mi, ei, box });
       });
     });
     return out;

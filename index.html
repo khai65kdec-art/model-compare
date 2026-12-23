@@ -151,6 +151,9 @@
     dialog .db { padding: 12px 14px; display: grid; gap: 10px; }
     dialog .df { padding: 10px 14px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 6px; }
     dialog small { color: var(--muted); }
+    .nzRow { display: flex; gap: 8px; align-items: flex-start; padding: 6px 2px; border-bottom: 1px solid var(--line); cursor: pointer; overflow-wrap: anywhere; }
+    .nzRow input { margin-top: 3px; flex: none; }
+    .nzRow small { display: block; }
 
     /* section tool */
     #hudSection { left: 8px; bottom: 34px; flex-direction: column; align-items: stretch; width: 380px; padding: 8px; gap: 6px; display: none; max-height: calc(100% - 90px); overflow-y: auto; }
@@ -363,6 +366,7 @@
             <option value="status" class="cmpOnly">Group by status</option>
           </select>
           <button class="btn small" id="btnSelectAll" title="Select all elements shown in the list">Select all</button>
+          <button class="btn small cmpOnly" id="btnNoise" title="Parameters that changed on many elements at once">Noise</button>
         </div>
       </div>
       <div id="list"><div id="listInner"></div></div>
@@ -500,6 +504,16 @@
     </div>
   </div>
   <div class="df"><button class="btn" id="setCancel">Cancel</button><button class="btn primary" id="setSave">Save & re-compare</button></div>
+</dialog>
+
+<dialog id="noiseDlg">
+  <div class="dh">Parameters that changed on many elements at once</div>
+  <div class="db">
+    <small>These often come from a project-wide update and can bury the real changes. Ticked parameters are left out of the comparison (saved in Settings). Nothing is ignored until you click the button.</small>
+    <div id="nzList" style="max-height:50vh;overflow:auto"></div>
+    <div id="nzInfo" style="font-weight:600"></div>
+  </div>
+  <div class="df"><button class="btn" id="nzCancel">Cancel</button><button class="btn primary" id="nzApply">Apply & re-compare</button></div>
 </dialog>
 
 <script>

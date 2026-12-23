@@ -53,7 +53,8 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
   - MEP × ARC, Hard, 25 mm, ceilings (IFCCOVERING) ignored.
   - ARC × CST, Hard, 50 mm (off by default: walls against slabs give a lot of noise).
   - Clearance tests find items closer than X mm (e.g. duct to beam).
-  - Tolerance = overlaps smaller than this are ignored. Elements that only touch never count. IfcSpace and IfcOpeningElement are always ignored.
+  - Tolerance = overlaps smaller than this are ignored. Elements that only touch never count. Rooms, spaces, openings and terrain are always ignored, in IFC files and in Revit snapshots.
+  - The ignore box takes IFC classes (IFCCOVERING) and Revit categories (Ceilings, Cable Trays), separated by commas.
 - **Run clash tests**. Pipes, ducts and cable trays through walls or slabs are typed **Penetration** (they may need a sleeve or opening, not a redesign).
 - The list is grouped: one group = one element of the first discipline and everything it hits, sorted by storey and grid. Filter by status, type, test, storey or text.
 - Click a group: the 3D view cuts a Section Box around it, Item 1 red, Item 2 green (see-through). **Jump to Revit** (key J) selects both elements in Revit and uses the same Section Box. Drag the orange handles to push or pull a side, ✥ to move the box, and ⟲ or **Reset box** to go back to the original clash box.
@@ -104,7 +105,7 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 - F: zoom to selection. Esc: clear selection.
 - **Colorize Revit** colours changed elements in the SG view (green added, orange geometry, purple parameters). **Clear colours** removes them.
 - **Export Excel**: summary, list of changes (GUID, ElementId, offsets) and parameter details A/B.
-- **⚙ Settings**: parameters ignored when comparing (one regex per line), Section Box padding, colour on every Jump.
+- **⚙ Settings**: parameters ignored when comparing (one regex per line; the **Noise** button in the Changes list proposes them), Section Box padding, colour on every Jump.
 
 ## How elements are found in Revit
 1. By IFC GUID (IfcGUID parameter or the GUID Revit computes on export), in the open model and then in loaded links.
@@ -115,5 +116,5 @@ Each Jump result is shown in the Details panel. Add-in log: `%TEMP%\ModelCompare
 
 ## Folder layout
 - `index.html`, `web-ifc-assets/`: web app (works offline).
-- `ModelCompare.html` (in the release folder): the same web app in one file. Double-click to open in Chrome or Edge; it can be sent to anyone. Jump to Revit works when the add-in is installed and Revit is open.
+- `ModelCompare.html` (in the release folder): the same web app in one file. Double-click to open in Chrome or Edge; it can be sent to anyone. Jump to Revit works when the add-in is installed and Revit is open: click **Revit: enter code** once and type the connection code from **Add-Ins > Model Compare > Bridge Status**.
 - `prebuilt/` (in the release zip): ready-built, closed-source Revit add-in. See the repository README.

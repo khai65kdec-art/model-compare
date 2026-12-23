@@ -131,7 +131,7 @@ export async function readSnapshotFile(file, onProgress) {
 }
 
 // Revit bookkeeping parameters that change on every save and would flag every element as changed
-const NOISE_PARAMS = new Set(['Edited by']);
+const NOISE_PARAMS = new Set(['Edited by', '[Type] Edited by']);
 const CAD_CAT_RE = /\.(dwg|dxf|dgn|skp|sat|ifc|rvt)$/i;
 const NON_MODEL_CAT_RE = /^(<.*>|Sheets|Cameras|Curtain Wall Grids|Railing Rail Path Extension Lines|Scope Boxes|Views|Viewports|Detail Items|Generic Annotations|Revision Clouds)$/i; // sketches, sheets, helper lines, 2D view-only items (Masking Region, Filled Region, detail components)
 

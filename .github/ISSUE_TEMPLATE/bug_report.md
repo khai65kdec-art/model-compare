@@ -8,16 +8,23 @@ labels: bug
 
 **Steps to reproduce** (for example: load A and B, press Compare, click the third change, press Jump to Revit)
 
-**Versions**
-- Model Compare release (e.g. 1.1.0):
-- Revit version (and Revit update, e.g. 2026.4), or "no Revit":
+**Versions** (in Revit, **Add-Ins > Model Compare > Bridge Status** shows the first two in its title)
+- Model Compare version (e.g. 1.3.5):
+- Add-in version (e.g. 2.12.2), or "web app only":
+- Revit version and update (e.g. 2026.4), or "no Revit":
 - Browser and version:
 - Windows version:
+- How you open the web app: from Revit / `Start-WebApp.bat` / `ModelCompare.html`
+
+**Where**
+- Compare / View / Clash / Snapshot / Jump to Revit / Show in Web / Update / Install:
 
 **Input**
-- IFC or snapshot? Approximate number of elements / file size:
-- Can you share a small file that shows the problem? (please remove confidential data first)
+- IFC or snapshot? Number of elements and file size:
+- Snapshot only: links included? 3D shapes on or off?
+- Can you share a small file that shows the problem? (remove confidential data first)
 
-**Screenshot / console log**
-Drag in a screenshot. For web errors: press F12 in the browser > Console, and paste red messages.
-For add-in errors, attach `%TEMP%\ModelCompareBridge.log`.
+**Screenshot and logs** (check that no project or company names are visible: this issue is public)
+- Screenshot:
+- Web errors: press F12 in the browser > Console, paste the red messages.
+- Add-in errors: attach `%TEMP%\ModelCompareBridge.log`.

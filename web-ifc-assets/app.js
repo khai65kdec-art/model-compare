@@ -2,7 +2,8 @@
 // Compares two IFC versions exported from Revit and jumps a Section Box to the changes in Revit.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { compareModels, pickAnchors, STATUS_ORDER } from './compare.js';
+import { compareModels, pickAnchors, suggestNoise, STATUS_ORDER } from './compare.js';
+import { BRIDGE, bridgeHeaders, askBridgeCode } from './bridge.js';
 import { buildXlsx } from './xlsx.js';
 import { createSection } from './section.js';
 import { createFilters } from './filters.js';
@@ -30,7 +31,6 @@ const STATUS = {
   unchanged: { label: 'Unchanged', color: 0x94a3b8, css: 'var(--unchanged)' }
 };
 const SELECT_COLOR = 0x0ea5e9;
-const BRIDGE = location.port === '48591' ? '' : 'http://localhost:48591';
 const SETTINGS_KEY = 'sgv.settings.v2';
 const MAX_JUMP_ITEMS = 300;
 
@@ -46,6 +46,7 @@ const state = {
   primary: -1,
   anchorRow: -1,
   anchors: [],
+  noise: [],             // parameters that changed on many elements at once (suggestNoise)
   lastJump: null,        // { result, itemIndex }
   bridge: { online: false, revit: '', document: '' },
   settings: loadSettings(),
@@ -1227,7 +1228,8 @@ async function runCompare() {
     const boxedNote = takeBoxedNote();
     toast(`Compare done: ${fmtNum(c.added)} added, ${fmtNum(c.deleted)} deleted, ${fmtNum(c.mod_geom)} geometry changed, ${fmtNum(c.mod_param)} parameters changed.` +
       (bothSnapshotsOrIfc() ? '' : '\nOne side is a snapshot and the other an IFC file: geometry changes are not compared.') +
-      (state.linkNote ? `\nLinked models in only one of the two snapshots were left out: ${state.linkNote.join(', ')}.` : '') + boxedNote, 'success', bothSnapshotsOrIfc() && !state.linkNote && !boxedNote ? 6000 : 12000);
+      (state.linkNote ? `\nLinked models in only one of the two snapshots were left out: ${state.linkNote.join(', ')}.` : '') +
+      (state.noise.length ? `\n${state.noise.length === 1 ? 'One parameter' : `${state.noise.length} parameters`} changed on many elements at once: click "Noise" above the list to see ${state.noise.length === 1 ? 'it' : 'them'}.` : '') + boxedNote, 'success', bothSnapshotsOrIfc() && !state.linkNote && !boxedNote && !state.noise.length ? 6000 : 12000);
   } catch (err) {
     console.error(err);
     busy(false);
@@ -1288,6 +1290,8 @@ function hideAllModels() {
 
 function clearResults() {
   hideAllModels();
+  state.noise = [];
+  showNoiseCount();
   state.items = [];
   state.anchors = [];
   state.selected.clear();
@@ -1347,13 +1351,55 @@ function setMode(mode, init) {
   }
 }
 
+function excludeLines() {
+  return String(state.settings.exclude || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+}
 function excludeRegexes() {
-  return state.settings.exclude
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
+  return excludeLines()
     .map((l) => { try { return new RegExp(l, 'i'); } catch (_) { return null; } })
     .filter(Boolean);
+}
+
+function showNoiseCount() {
+  const n = state.noise.length, ign = excludeLines().length;
+  $('btnNoise').textContent = n ? `Noise (${n})` : 'Noise';
+  $('btnNoise').classList.toggle('primary', n > 0);
+  $('btnNoise').title = (n ? `${n} parameter${n > 1 ? 's' : ''} changed on many elements at once. Click to see them and choose which to ignore.` : 'Parameters that changed on many elements at once would be listed here, so you can ignore them.') +
+    (ign ? `\nIgnored now: ${ign} (Settings).` : '');
+}
+
+/** Parameters that hide the real changes: the user sees what changed and decides; nothing is ignored by itself. */
+function openNoise() {
+  const nParam = state.items.filter((it) => it.status === 'mod_param').length;
+  const lines = excludeLines();
+  const rows = state.noise.map((s, k) => {
+    const same = s.values === 1 ? 'Same change everywhere: ' : 'Example: ';
+    return `<label class="nzRow"><input type="checkbox" data-nz="${k}"${s.bookkeeping ? ' checked' : ''} />
+      <span><b>${esc(s.key)}</b><small>${fmtNum(s.changed)} of ${fmtNum(s.having)} elements that have it (${Math.round(s.share * 100)}%) · ${s.alone ? `${fmtNum(s.alone)} elements changed only in this` : 'always together with other changes'}</small>
+      <small>${same}<span class="mono">${esc(s.from || '(empty)')} → ${esc(s.to || '(empty)')}</span></small></span></label>`;
+  }).join('');
+  $('nzList').innerHTML = (rows || '<div class="empty">No parameter changed on many elements at once.</div>') +
+    (lines.length ? `<div style="margin-top:10px"><b>Ignored now</b> <small>(untick to compare it again)</small></div>` + lines.map((l, k) => `<label class="nzRow"><input type="checkbox" data-ex="${k}" checked /><span class="mono">${esc(l)}</span></label>`).join('') : '');
+  const info = () => {
+    const keys = new Set([...$('nzList').querySelectorAll('[data-nz]:checked')].map((c) => state.noise[Number(c.dataset.nz)].key));
+    const gone = keys.size ? state.items.filter((it) => it.status === 'mod_param' && it.changedKeys.every((k) => keys.has(k))).length : 0;
+    $('nzInfo').textContent = keys.size ? `${fmtNum(gone)} of ${fmtNum(nParam)} "Parameters changed" elements will count as unchanged.` : 'Tick the parameters that do not matter to you.';
+  };
+  $('nzList').onchange = info;
+  info();
+  $('noiseDlg').showModal();
+}
+function applyNoise() {
+  const lines = excludeLines().filter((_, k) => $('nzList').querySelector(`[data-ex="${k}"]`)?.checked);
+  for (const c of $('nzList').querySelectorAll('[data-nz]:checked')) {
+    const re = `^${state.noise[Number(c.dataset.nz)].key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
+    if (!lines.includes(re)) lines.push(re);
+  }
+  $('noiseDlg').close();
+  if (lines.join('\n') === excludeLines().join('\n')) return;
+  state.settings.exclude = lines.join('\n');
+  saveSettings();
+  recompare(false);
 }
 
 function recompare(fit) {
@@ -1365,6 +1411,8 @@ function recompare(fit) {
   const res = compareModels(A.elements, B.elements, { toleranceMm: tol, exclude: excludeRegexes(), skipGeometry: !bothSnapshotsOrIfc() });
   state.items = res.items;
   state.duplicates = res.duplicates;
+  state.noise = isView() ? [] : suggestNoise(res, A.elements, B.elements);
+  showNoiseCount();
   A.itemOfElement = new Array(A.elements.length);
   B.itemOfElement = new Array(B.elements.length);
   state.items.forEach((it, i) => {
@@ -1893,7 +1941,7 @@ async function bridgeFetch(path, body) {
   if (body && snapshotSpace() && !body.space) body = { ...body, space: 'revit-internal' };
   const res = await fetch(BRIDGE + path, {
     method: body ? 'POST' : 'GET',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: bridgeHeaders(body ? { 'Content-Type': 'application/json' } : undefined),
     body: body ? JSON.stringify(body) : undefined
   });
   const json = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` }));
@@ -1905,10 +1953,10 @@ async function pollBridge() {
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 2500);
-    const res = await fetch(BRIDGE + '/health', { signal: ctrl.signal });
+    const res = await fetch(BRIDGE + '/health', { signal: ctrl.signal, headers: bridgeHeaders(undefined) });
     clearTimeout(t);
     const h = await res.json();
-    state.bridge = { online: true, revit: h.revit || '', document: h.document || '', version: h.bridgeVersion || '1.x' };
+    state.bridge = { online: true, revit: h.revit || '', document: h.document || '', version: h.bridgeVersion || '1.x', needCode: !!h.needCode };
   } catch (_) {
     state.bridge = { online: false };
   }
@@ -1917,8 +1965,12 @@ async function pollBridge() {
   $('bridgeText').textContent = b.online
     ? (b.version && b.version.startsWith('2') ? `Revit ${String(b.revit).split(' ')[0]}${b.document ? ' · ' + b.document : ''}` : 'Revit: old add-in, reinstall')
     : 'Revit: not connected';
-  $('bridgePill').title = b.online ? `Revit ${b.revit}\nModel: ${b.document || '(none open)'}\nAdd-in ${b.version}` : 'Model Compare add-in not found on port 48591. Open Revit (with the add-in installed).';
+  if (b.needCode) { $('bridgeDot').className = 'dot warn'; $('bridgeText').textContent = 'Revit: enter code'; }
+  $('bridgePill').style.cursor = b.needCode ? 'pointer' : '';
+  $('bridgePill').title = b.needCode ? 'This page was opened from disk. Click and type the code that Revit shows in Add-Ins > Model Compare > Bridge Status.' : b.online ? `Revit ${b.revit}\nModel: ${b.document || '(none open)'}\nAdd-in ${b.version}` : 'Model Compare add-in not found on port 48591. Open Revit (with the add-in installed).';
 }
+
+$('bridgePill').addEventListener('click', () => { if (state.bridge.needCode && askBridgeCode()) pollBridge(); });
 
 function itemPayload(it) {
   const bb = it.bboxMm;
@@ -2624,10 +2676,11 @@ $('btnCompare').addEventListener('click', () => (isView() ? openView() : runComp
 const snapMgr = createSnapshotManager({
   bridgeFetch: (path, body) => fetch(BRIDGE + path, {
     method: body ? 'POST' : 'GET',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: bridgeHeaders(body ? { 'Content-Type': 'application/json' } : undefined),
     body: body ? JSON.stringify(body) : undefined
   }).then((r) => r.json().catch(() => ({ ok: false, message: `HTTP ${r.status}` }))),
   bridge: BRIDGE,
+  bridgeHeaders,
   isView,
   chooseFile,
   chooseTeam,
@@ -2789,6 +2842,9 @@ async function showCacheInfo() {
   $('cacheInfo').textContent = l.length ? `${l.length} snapshot${l.length > 1 ? 's' : ''}, ${fmtNum(Math.round(mb))} MB, in this browser on this computer only. The oldest are removed automatically.` : 'None yet. Stored in this browser, on this computer only.';
 }
 $('cacheClear').addEventListener('click', async () => { await clearCache(); showCacheInfo(); });
+$('btnNoise').addEventListener('click', openNoise);
+$('nzCancel').addEventListener('click', () => $('noiseDlg').close());
+$('nzApply').addEventListener('click', applyNoise);
 $('setCancel').addEventListener('click', () => $('settings').close());
 $('setSave').addEventListener('click', () => {
   state.settings.exclude = $('setExclude').value;
@@ -2802,7 +2858,7 @@ $('setSave').addEventListener('click', () => {
 // keyboard
 window.addEventListener('keydown', (e) => {
   if (e.target.matches('input:not([type=checkbox]):not([type=range]), textarea, select')) return;
-  if ($('settings').open || document.querySelector('#mccOv.open, dialog.mcc-dlg[open]')) return;
+  if ($('settings').open || $('noiseDlg').open || document.querySelector('#mccOv.open, dialog.mcc-dlg[open]')) return;
   const k = e.key.toLowerCase();
   if (k === 'arrowdown' || k === 'n') { e.preventDefault(); step(1); }
   else if (k === 'arrowup' || k === 'p') { e.preventDefault(); step(-1); }
@@ -2932,7 +2988,7 @@ function applyRevitSelection(sel) {
 }
 
 async function pollRevitSelection() {
-  if (!state.bridge.online) return;
+  if (!state.bridge.online || state.bridge.needCode) return;
   try {
     // first call without #show only learns the current number, so an old selection is not replayed
     const since = showFromRevit.seq === null ? (showFromRevit.fromHash ? 0 : 1e15) : showFromRevit.seq;

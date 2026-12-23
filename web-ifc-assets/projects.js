@@ -648,7 +648,7 @@ export function createSnapshotManager(o) {
     const url = S.relOk
       ? `${o.bridge}/snapshots/file?rel=${encodeURIComponent(v.rel)}`
       : `${o.bridge}/snapshots/file?model=${encodeURIComponent(v.model)}&name=${encodeURIComponent(v.name)}`;
-    const res = await fetch(url);
+    const res = await fetch(url, { headers: o.bridgeHeaders?.(undefined) });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const total = Number(res.headers.get('Content-Length')) || 0;
     const keyed = (f) => { f.mcKey = v.rel || `${v.model}/${v.name}`; return f; }; // snapshots never change: this identifies it for the cache
@@ -707,7 +707,7 @@ export function createSnapshotManager(o) {
     const stop = new AbortController();
     try {
       const f = S.source === 'folder' ? S.folderFiles.get(v.rel) : null;
-      const body = f ? f.stream() : (await fetch(`${o.bridge}/snapshots/file?rel=${encodeURIComponent(v.rel)}`, { signal: stop.signal })).body;
+      const body = f ? f.stream() : (await fetch(`${o.bridge}/snapshots/file?rel=${encodeURIComponent(v.rel)}`, { signal: stop.signal, headers: o.bridgeHeaders?.(undefined) })).body;
       const rd = body.pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TextDecoderStream()).getReader();
       let text = '';
       while (text.length < 262144) {

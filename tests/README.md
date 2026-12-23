@@ -12,6 +12,7 @@ for f in tests/*.test.mjs; do node --test $f; done
 | `align.test.mjs`, `linkalign.test.mjs` | placing models by shared coordinates, project north difference |
 | `teamfix.test.mjs` | Team view: borrowing shapes, same model recognised once, rotation |
 | `lattice.test.mjs`, `panel.test.mjs`, `lattice/cases.mjs` | fence / lattice panels and the triangle budget |
+| `clashsnap.test.mjs` | Clash rules on Revit snapshots (categories, penetrations, elements in two files) |
 | `viseye.test.mjs` | eye and Only of a model row leave out helpers (Rooms, Spaces) |
 
 `tests/fixtures/csharp-writer-v2.mcsnap.json.gz` is a snapshot file written by the Revit add-in's writer; the tests read it back to check that web and add-in agree on the format.

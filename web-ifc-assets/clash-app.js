@@ -3,11 +3,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { pickAnchors } from './compare.js';
+import { parseIgnore } from './clash-engine.js';
+import { BRIDGE, bridgeHeaders, askBridgeCode } from './bridge.js';
 import { initLayout } from './layout.js';
 import { buildXlsx } from './xlsx.js';
 import { createComments, createIssueUi, injectCommentCss, barHtml, bindBar, itemHtml, threadsText, issueRows } from './comments.js';
 
-const BRIDGE = location.port === '48591' ? '' : 'http://localhost:48591';
 const DISCS = ['ARC', 'CST', 'MEP', 'Other'];
 const STATUSES = ['New', 'Active', 'Approved', 'Resolved'];
 const KINDS = ['Hard', 'Penetration', 'Clearance'];
@@ -191,6 +192,9 @@ function buildBatch(parsed) {
   return batch;
 }
 
+/** Who the element is, so the engine sees when two files hold the same one (a snapshot also holds the linked models). */
+const clashId = (e) => ({ id: e.guid && !e.guid.startsWith('NO_GUID') ? e.guid : e.uid || '', own: !e.props?.['Linked model'] });
+
 /** Geometry for the clash worker (one copy, made before the batch frees the per element arrays). */
 function clashGeometry(parsed, disc, name) {
   let nv = 0, ni = 0;
@@ -204,13 +208,13 @@ function clashGeometry(parsed, disc, name) {
       let m = meshes.get(mv);
       if (!m || m.mi !== mi) meshes.set(mv, m = { mv, mi });
       e.exact = null;
-      return { ifcType: e.ifcType, idxStart: 0, idxCount: mi.length, mesh: m, off };
+      return { ifcType: e.ifcType, idxStart: 0, idxCount: mi.length, mesh: m, off, ...clashId(e) };
     }
     pos.set(e.positions, ov);
     const base = ov / 3, s = oi;
     for (let k = 0; k < e.indices.length; k++) idx[oi++] = e.indices[k] + base;
     ov += e.positions.length;
-    return { ifcType: e.ifcType, idxStart: s, idxCount: e.indices.length };
+    return { ifcType: e.ifcType, idxStart: s, idxCount: e.indices.length, ...clashId(e) };
   });
   return { name, disc, pos, idx, els };
 }
@@ -372,12 +376,14 @@ async function useOpenModel(o, disc) {
     }
     const id = state.nextId++;
     const model = { id, file: o.file, srcKey: o.key, name: o.name, disc, parsed, batch: null, coordinateBase: o.coordinateBase || null };
+    const boxes = boxOnly(parsed); // before the geometry moves to the worker and the batch
     const geo = clashGeometry(parsed, disc, o.name);
     clashWorker.postMessage({ type: 'add', id, model: geo }, [geo.pos.buffer, geo.idx.buffer]);
     model.batch = buildBatch(parsed);
     scene.add(model.batch);
     state.models.push(model);
     const kinds = new Set(state.models.map((m) => (m.coordinateBase === 'Revit internal coordinates' ? 'snap' : 'ifc')));
+    if (boxes) toast(`${o.name}: ${boxes === parsed.elements.length ? 'this snapshot was' : `${fmt(boxes)} elements were`} taken without 3D shapes. Clashes there are calculated from bounding boxes, so many of them will not be real. Take a snapshot with 3D shapes ticked for a reliable result.`, 'warn', 12000);
     if (kinds.size > 1) toast('A Revit snapshot and IFC files are mixed. Their coordinates differ, so they may not line up. Use IFC files for all disciplines, or snapshots for all.', 'warn', 12000);
   } catch (err) {
     console.error(err);
@@ -388,6 +394,13 @@ async function useOpenModel(o, disc) {
   renderModels();
   applyVisuals();
   fitBox(sceneBounds(), false);
+}
+
+/** Elements of a snapshot drawn as their bounding box because the snapshot was taken without 3D shapes. */
+function boxOnly(parsed) {
+  if (parsed.schema !== 'Revit snapshot') return 0;
+  // an element that has no shape in Revit is a single point here (snapshot.js), a box is not
+  return parsed.elements.filter((e) => !e.hasMesh && e.positions?.some((v, i) => i > 2 && Math.abs(v - e.positions[i % 3]) > 1e-6)).length;
 }
 
 let openMenuEl = null;
@@ -473,7 +486,7 @@ function renderTests() {
         : `<input type="number" min="0" step="5" data-k="${k}" data-f="tolMm" value="${t.tolMm}" /> mm`}</td>
       <td><button class="btn small" data-del="${k}" title="Delete this test">✕</button></td>
     </tr>
-    <tr><td></td><td colspan="4"><input class="ign" type="text" data-k="${k}" data-f="ignore" value="${esc(t.ignore)}" placeholder="Ignore IFC classes, e.g. IFCCOVERING, IFCFURNISHINGELEMENT" /></td></tr>`).join('') +
+    <tr><td></td><td colspan="4"><input class="ign" type="text" data-k="${k}" data-f="ignore" value="${esc(t.ignore)}" placeholder="Ignore, e.g. Ceilings, Furniture or IFCCOVERING" title="Element types left out of this test, separated by commas. Revit categories (snapshots) and IFC classes both work; an IFC class also leaves out the matching Revit categories." /></td></tr>`).join('') +
     `<tr><td colspan="5"><button class="btn small" id="btnAddTest">+ Add test</button> <button class="btn small" id="btnResetTests" title="Back to the recommended tests">Reset</button></td></tr>`;
   $('testTable').querySelectorAll('[data-f]').forEach((el) => el.addEventListener('change', () => {
     const t = state.tests[Number(el.dataset.k)];
@@ -493,7 +506,7 @@ async function runTests() {
   const discs = new Set(state.models.map((m) => m.disc));
   const tests = state.tests.filter((t) => t.on).map((t) => ({
     id: t.id, name: testName(t), a: t.a, b: t.b, type: t.type, tolMm: t.tolMm, clearMm: t.clearMm,
-    ignore: String(t.ignore || '').split(/[\s,;]+/).filter(Boolean)
+    ignore: parseIgnore(t.ignore)
   }));
   const usable = tests.filter((t) => discs.has(t.a) && discs.has(t.b));
   if (!usable.length) { toast(`No ticked test has files for both disciplines. Loaded: ${[...discs].join(', ')}.`, 'warn', 8000); return; }
@@ -1111,28 +1124,32 @@ comments.subscribe(updateIssueCount);
 // Revit bridge
 // =====================================================================================
 async function bridgeFetch(path, body) {
-  const res = await fetch(BRIDGE + path, { method: body ? 'POST' : 'GET', headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+  const res = await fetch(BRIDGE + path, { method: body ? 'POST' : 'GET', headers: bridgeHeaders(body ? { 'Content-Type': 'application/json' } : undefined), body: body ? JSON.stringify(body) : undefined });
   return res.json();
 }
 async function pollBridge() {
   try {
     const h = await bridgeFetch('/health');
-    state.bridge = { online: true, version: h.bridgeVersion || '', revit: h.revit || '', document: h.document || '' };
+    state.bridge = { online: true, version: h.bridgeVersion || '', revit: h.revit || '', document: h.document || '', needCode: !!h.needCode };
   } catch (_) {
     state.bridge = { online: false, version: '' };
   }
   const b = state.bridge;
   $('bridgeDot').className = 'dot ' + (b.online ? 'ok' : 'bad');
   $('bridgeText').textContent = b.online ? `Revit ${String(b.revit).split(' ')[0]}${b.document ? ' · ' + b.document : ''}` : 'Revit: not connected';
+  const pill = $('bridgeText').parentElement;
+  if (b.needCode) { $('bridgeDot').className = 'dot bad'; $('bridgeText').textContent = 'Revit: enter code'; }
+  pill.style.cursor = b.needCode ? 'pointer' : '';
+  pill.onclick = b.needCode ? () => { if (askBridgeCode()) pollBridge(); } : null;
 }
 function computeAnchors() {
   const items = [];
-  for (const m of state.models) for (const e of m.parsed.elements) items.push({ guid: e.guid, bboxMm: e.bboxMm, status: 'unchanged' });
+  for (const m of state.models) for (const e of m.parsed.elements) items.push({ guid: e.guid, tag: e.tag, uid: e.uid, lk: e.lk, bboxMm: e.bboxMm, status: 'unchanged' });
   return pickAnchors(items, 40);
 }
 function payload(el) {
   const bb = el.bboxMm;
-  return { globalId: el.guid, tag: el.tag, name: el.name, category: el.ifcType, status: null, bboxMm: { minX: bb[0], minY: bb[1], minZ: bb[2], maxX: bb[3], maxY: bb[4], maxZ: bb[5] } };
+  return { globalId: el.guid, tag: el.tag, uniqueId: el.uid || undefined, linkUid: el.lk || undefined, name: el.name, category: el.ifcType, status: null, bboxMm: { minX: bb[0], minY: bb[1], minZ: bb[2], maxX: bb[3], maxY: bb[4], maxZ: bb[5] } };
 }
 /** Scene box (metres, Y up) -> IFC mm box for the add-in, so Revit uses the same Section Box as this page. */
 function boxToSection(box) {

@@ -2,6 +2,21 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
+## [Unreleased] - clash on snapshots, connection code, faster first Jump, Noise (add-in 2.13.0)
+Not in a release zip yet.
+
+- **Clash on Revit snapshots follows the same rules as on IFC files.** Snapshots use Revit category names (Pipes, Walls, Rooms), the rules only knew IFC classes. Now rooms, spaces, areas, openings, masses, terrain and helper lines are never tested; pipes, ducts, trays and conduits through walls, floors and roofs are typed **Penetration**; IFCCOVERING in the ignore box also means ceilings and insulation. The box takes Revit categories too, separated by commas (`Ceilings, Cable Trays`).
+- An element that is in two files (a linked model scanned again with the host) counts once in Clash. An element without any shape is left out. Clash says so when a snapshot was taken without 3D shapes, because boxes find too many clashes.
+- After the update, clashes with rooms and the like that were found before turn to *Resolved* at the next run.
+- **Only the Model Compare page can talk to the add-in.** Until now any website open in the same browser could read snapshots and send commands to Revit through a sandboxed frame. The normal page (`localhost:48591/app`, Start-WebApp) works as before. The single file `ModelCompare.html` opened from disk asks once for a **connection code**: click **Revit: enter code** and type the code from **Bridge Status** in Revit.
+- **Faster first Jump**: the add-in finds the element directly by its id instead of reading the whole model and all links first. The whole model is still read when an element cannot be found that way (IFC without element ids, or an element that is no longer in the model).
+- **Noise** button in Compare: lists parameters that changed on many elements at once (a save date, a code filled in for the whole project), with counts and an example. Tick the ones that do not matter and compare again. Nothing is ignored by itself, and it can be undone in the same place.
+- The type parameter "Edited by" is left out like the element's own "Edited by".
+- The shell is unchanged: install with Revit open and click **Reload**.
+
+**Icons (add-in 2.12.4)**
+- New ribbon icons: one colour (light blue #7FB8F5), thin line shapes, for all seven buttons. No other change. The **Reload** icon is in the shell, so Revit must be closed once when installing.
+
 ## [1.3.5] - Team view, Reload, faster snapshots, colours by discipline (add-in 2.12.2)
 This release also holds everything that was developed after 1.3.2 (web 1.3.3 and 1.3.4, add-in 2.9.3 to 2.12.2). Add-in 2.12.2 is the first version with the Reload button; the update itself still asks you to close Revit once, because the add-in shell changes.
 

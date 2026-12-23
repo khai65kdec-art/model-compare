@@ -47,6 +47,7 @@ export function compareModels(elsA, elsB, opts = {}) {
   const ia = indexByGuid(elsA);
   const ib = indexByGuid(elsB);
   const items = [];
+  const having = new Map(); // parameter -> compared elements that have it
 
   const push = (guid, status, a, b, extra = {}) => {
     const ea = a >= 0 ? elsA[a] : null;
@@ -100,10 +101,12 @@ export function compareModels(elsA, elsB, opts = {}) {
 
     // ---- data
     const changedKeys = [];
-    const keys = new Set([...Object.keys(ea.props), ...Object.keys(eb.props)]);
+    const pa = ea.props, pb = eb.props; // once per element: a snapshot element puts its parameters together on every request
+    const keys = new Set([...Object.keys(pa), ...Object.keys(pb)]);
     for (const k of keys) {
       if (excluded(k)) continue;
-      if (!sameValue(ea.props[k], eb.props[k])) changedKeys.push(k);
+      having.set(k, (having.get(k) || 0) + 1);
+      if (!sameValue(pa[k], pb[k])) changedKeys.push(k);
     }
     if (ea.ifcType !== eb.ifcType && !excluded('IfcClass')) changedKeys.unshift('IfcClass');
     if (ea.name !== eb.name && !excluded('Name')) changedKeys.unshift('Name');
@@ -121,7 +124,50 @@ export function compareModels(elsA, elsB, opts = {}) {
     byText(x.storey, y.storey) ||
     byText(x.name, y.name));
 
-  return { items, duplicates: { A: ia.duplicates, B: ib.duplicates } };
+  return { items, having, duplicates: { A: ia.duplicates, B: ib.duplicates } };
+}
+
+// Parameters that say who saved or exported a file and when, not what the element is
+const BOOKKEEPING = /(^|[.\] ])(edited by|(last )?(saved|modified|changed|updated) (by|on|at|date|time)|(export|creation|save) ?(date|time)|time ?stamp|ifc ?guid)$/i;
+
+/**
+ * Parameters that changed on many elements at once (a renamed workset, a value filled in for the whole project, a save date).
+ * They bury the few real changes under thousands of rows, so the user is offered to ignore them. This only counts and shows
+ * examples: whether such a change matters is for the user to say.
+ * Returns [{ key, changed, having, share, alone, values, from, to, bookkeeping }], most effect first.
+ */
+export function suggestNoise(res, elsA, elsB, { minCount = 10, minShare = 0.2 } = {}) {
+  const by = new Map();
+  let nParam = 0;
+  for (const it of res.items) {
+    if (it.status === 'mod_param') nParam++;
+    for (const k of it.changedKeys) {
+      if (k === 'Name' || k === 'IfcClass') continue; // what the element is
+      let s = by.get(k);
+      if (!s) by.set(k, s = { key: k, changed: 0, param: 0, alone: 0, items: [] });
+      s.changed++;
+      if (it.status !== 'mod_param') continue; // with a geometry change the element stays in the list anyway
+      s.param++;
+      if (it.changedKeys.length === 1) s.alone++;
+      if (s.items.length < 200) s.items.push(it);
+    }
+  }
+  const out = [];
+  for (const s of by.values()) {
+    const having = res.having?.get(s.key) || s.changed, share = s.changed / having;
+    const bookkeeping = BOOKKEEPING.test(s.key);
+    if (!s.param || !(bookkeeping || (s.param >= Math.max(minCount, 0.1 * nParam) && share >= minShare))) continue;
+    const seen = new Map();
+    for (const it of s.items) {
+      const a = elsA[it.ia].props[s.key], b = elsB[it.ib].props[s.key];
+      const id = JSON.stringify([a ?? null, b ?? null]);
+      seen.set(id, (seen.get(id) || 0) + 1);
+    }
+    const [from, to] = JSON.parse([...seen].sort((x, y) => y[1] - x[1])[0][0]);
+    const cut = (v) => { const t = String(v ?? ''); return t.length > 60 ? t.slice(0, 57) + '...' : t; };
+    out.push({ key: s.key, changed: s.changed, having, share, alone: s.alone, values: seen.size, from: cut(from), to: cut(to), bookkeeping });
+  }
+  return out.sort((x, y) => y.alone - x.alone || y.changed - x.changed).slice(0, 30);
 }
 
 function center(b) {
@@ -172,6 +218,7 @@ export function pickAnchors(items, count = 40) {
   const seen = new Set();
   return chosen.filter((it) => !seen.has(it.guid) && seen.add(it.guid)).map((it) => {
     const c = center(it.bboxMm);
-    return { globalId: it.guid, centerMm: { x: c[0], y: c[1], z: c[2] } };
+    // tag (ElementId) and uniqueId let the add-in find the element directly instead of reading the whole model first
+    return { globalId: it.guid, tag: it.tag || undefined, uniqueId: it.uid || undefined, linkUid: it.lk || undefined, centerMm: { x: c[0], y: c[1], z: c[2] } };
   });
 }

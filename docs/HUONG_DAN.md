@@ -43,7 +43,7 @@ Lưu ý: 3D trên web là hình khối đơn giản hoá lấy từ Revit (phầ
 ## Kiểm tra va chạm (trang Clash)
 1. Bấm **Clash** ở góc trên bên trái app. Clash mở ngay trong cùng cửa sổ, model đang mở ở Compare / View vẫn giữ nguyên; nút **Open model** ở mỗi ô dùng lại model đó.
 2. Bên trái có 3 ô ARC, CST, MEP: bấm **+ Add IFC** trong đúng ô (hoặc kéo thả file vào ô đó). Các file phải xuất cùng Coordinate Base. File mẫu để thử: `examples/Substation/`.
-3. Bấm **Run clash tests**. Bộ test có sẵn: MEP×CST 10 mm, MEP×ARC 25 mm (bỏ trần), ARC×CST 50 mm (mặc định tắt).
+3. Bấm **Run clash tests**. Bộ test có sẵn: MEP×CST 10 mm, MEP×ARC 25 mm (bỏ trần), ARC×CST 50 mm (mặc định tắt). Phòng, không gian, lỗ mở và địa hình không bao giờ được tính. Ô bỏ qua nhận cả tên IFC (IFCCOVERING) và tên category Revit (Ceilings, Cable Trays), cách nhau bằng dấu phẩy.
 4. Bấm một nhóm để xem 3D (đỏ = Item 1, xanh = Item 2), **Jump to Revit** chọn cả hai cấu kiện.
    Section Box trên trang Clash kéo được: nút cam để đẩy/kéo từng mặt, ✥ để di chuyển, ⟲ hoặc **Reset box** để về khung ban đầu. Jump to Revit dùng đúng box đang thấy.
 5. Đặt trạng thái, người xử lý, ghi chú. Lần chạy sau: clash còn thì thành Active, clash hết thì tự thành Resolved.
@@ -76,7 +76,7 @@ Mỗi người chụp snapshot của **model mình** vào cùng một thư mục
 - F: phóng tới cấu kiện đang chọn. Esc: bỏ chọn.
 - **Tô màu Revit**: tô các cấu kiện thay đổi trong view SG (xanh: thêm, cam: đổi hình học, tím: đổi thông số). **Xóa màu** để bỏ.
 - **Xuất Excel**: 3 sheet gồm tổng hợp, danh sách thay đổi (GUID, ElementId, Δ dịch chuyển) và chi tiết thông số A/B.
-- **⚙ Cài đặt**: thông số bỏ qua khi so sánh (mỗi dòng một mẫu), khoảng đệm Section Box, tô màu mỗi lần Jump.
+- **⚙ Cài đặt**: thông số bỏ qua khi so sánh (mỗi dòng một mẫu; nút **Noise** ở danh sách Changes gợi ý sẵn), khoảng đệm Section Box, tô màu mỗi lần Jump.
 
 ## Cách tìm cấu kiện trong Revit
 1. Theo IFC GUID (tham số IfcGUID hoặc GUID mà Revit tạo khi xuất), trong model đang mở và các file link.
@@ -87,6 +87,6 @@ Kết quả của mỗi lần Jump hiện trong bảng Chi tiết. Log của add
 
 ## Cấu trúc thư mục
 - `index.html`, `web-ifc-assets/`: web app (chạy offline, không cần internet).
-- `ModelCompare.html` (trong thư mục release): cả web app gộp trong 1 file. Bấm đúp là mở bằng Chrome hoặc Edge, gửi cho người khác được. Nút Jump sang Revit chạy khi máy đó đã cài add-in và đang mở Revit.
+- `ModelCompare.html` (trong thư mục release): cả web app gộp trong 1 file. Bấm đúp là mở bằng Chrome hoặc Edge, gửi cho người khác được. Nút Jump sang Revit chạy khi máy đó đã cài add-in và đang mở Revit: bấm **Revit: enter code** một lần rồi gõ mã trong **Add-Ins > Model Compare > Bridge Status**.
 - `SGValidateRevitBridge/`: mã nguồn add-in Revit.
 - `_backup_v1/`: bản cũ trước khi sửa.
