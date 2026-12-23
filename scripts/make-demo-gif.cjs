@@ -25,13 +25,13 @@ const server = http.createServer((req, res) => {
 
 // where the elements are in the 3D view (px), checked by eye: look at the GIF again after a change to the layout or the camera
 const DUCT = [
-  { rect: [440, 250, 470, 290], label: 'Old position', at: [760, 235], to: [652, 389] },
-  { label: 'New position', at: [520, 520], to: [640, 420] },
+  { rect: [465, 275, 400, 245], label: 'Old position', at: [760, 262], to: [692, 384] },
+  { label: 'New position', at: [560, 545], to: [628, 414] },
 ];
 const CLASH = [
-  { rect: [430, 190, 400, 430], label: 'Duct', at: [820, 640], to: [676, 466] },
-  { label: 'Beam', at: [480, 190], to: [596, 356] },
-  { rect: [2, 629, 322, 40], label: 'The clash you clicked', at: [560, 655] },
+  { rect: [420, 175, 432, 440], label: 'Duct', at: [850, 630], to: [695, 455] },
+  { label: 'Beam', at: [470, 185], to: [598, 302] },
+  { rect: [2, 660, 324, 44], label: 'The clash you clicked', at: [560, 682] },
 ];
 const steps = [];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
@@ -65,23 +65,23 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   await page.waitForTimeout(500);
   await step('1. Load the old and the new version, press Compare', 'Two IFC files, or two snapshots taken in Revit.', 4, [
     { rect: await box(page.locator('#slotA')), label: 'Old version', at: [350, 180] },
-    { rect: await box(page.locator('#slotB')), label: 'New version', at: [550, 180] },
-    { rect: await box(page.locator('#btnCompare')), label: 'Press Compare', at: [790, 180], to: [818, 48] },
-  ], [235, 0, 680]);
+    { rect: await box(page.locator('#slotB')), label: 'New version', at: [545, 180] },
+    { rect: await box(page.locator('#btnCompare')), label: 'Press Compare', at: [760, 180], to: [694, 50] },
+  ], [235, 0, 640]);
   await page.click('#btnCompare');
   await page.waitForFunction(() => window.__mcState.items?.length, null, { timeout: 120000 });
   await page.waitForTimeout(3000);
   await step('2. Only what changed is in the list', 'The model has 32 elements, 3 of them changed.', 3.5, [
-    { rect: [2, 545, 322, 134], label: '3 changes', at: [470, 612] },
-  ], [0, 360, 640]);
+    { rect: [2, 236, 324, 132], label: '3 changes', at: [470, 302] },
+  ], [0, 60, 640]);
 
   const change = (text) => page.getByText(text).filter({ visible: true }).first();
   await change('Duct:Return Air').click();
   await page.waitForTimeout(2500);
   const compare = await step('3. Click a change to see what moved', 'The duct is 550 mm lower than before.', 5, [
-    { rect: [2, 633, 322, 46], label: 'The change you clicked', at: [560, 665] },
+    { rect: [2, 323, 324, 46], label: 'The change you clicked', at: [200, 470], to: [160, 376] },
     ...DUCT,
-    { rect: [936, 322, 314, 36], label: 'How far it moved', at: [1080, 440] },
+    { rect: [936, 282, 316, 38], label: 'How far it moved', at: [1080, 400] },
   ]);
   await page.click('#modeSw a[href*="clash"]');
   await page.waitForFunction(() => document.getElementById('clashFrame')?.style.visibility === 'visible');
@@ -89,6 +89,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   await clash.waitForFunction(() => window.__mcClash);
   let loaded = 0;
   for (const disc of ['ARC', 'CST', 'MEP']) {
+    await clash.click(`[data-use="${disc}"]`);
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), clash.click(`[data-add="${disc}"]`)]);
     await chooser.setFiles(SAMPLE(disc));
     loaded++;
@@ -99,7 +100,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   await clash.waitForFunction(() => window.__mcClash.clashes?.length > 0, null, { timeout: 60000 });
   await page.waitForTimeout(3000);
   await step('4. Clash: architecture, structure and MEP against each other', '10 clashes, put together in 8 groups.', 3.5, [
-    { rect: [2, 556, 322, 136], label: 'List of clash groups', at: [620, 624] },
+    { rect: [2, 380, 324, 324], label: 'List of clash groups', at: [560, 650] },
   ]);
   await clash.locator('#left').getByText(/^G007/).first().click();
   await page.waitForTimeout(2000);
@@ -117,13 +118,14 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   await writeStill(browser, { ...compare, title: 'Compare: old and new position of a change', sub: 'The list on the left, the exact offset on the right.' }, path.join(IMG, 'compare.png'));
   await writeStill(browser, { ...clashStep, title: 'Clash: one group at a time', sub: 'Red and green are the two elements that clash.' }, path.join(IMG, 'clash.png'));
   // the marked place is the one that the 3D view shows (the duct)
-  await writeStill(browser, { image, crop: [0, 92, 1000], title: 'Locations: changes grouped by place', sub: 'Each place has its own Section Box and Jump to Revit button.', spots: [
-    { rect: [6, 374, 316, 68], label: 'One place', at: [90, 540], to: [50, 450] },
-    { rect: [98, 415, 98, 26], label: 'Opens it in Revit', at: [270, 600], to: [160, 447] },
-    { rect: [440, 250, 460, 290], label: 'The same place in 3D', at: [700, 610] },
+  await writeStill(browser, { image, crop: [0, 50, 1000], title: 'Locations: changes grouped by place', sub: 'Each place has its own Section Box and Jump to Revit button.', spots: [
+    { rect: [6, 335, 318, 70], label: 'One place', at: [90, 500], to: [50, 414] },
+    { rect: [98, 376, 98, 24], label: 'Opens it in Revit', at: [270, 565], to: [155, 409] },
+    { rect: [465, 275, 400, 245], label: 'The same place in 3D', at: [690, 580] },
   ] }, path.join(IMG, 'locations.png'));
   await writeGif(browser, steps, path.join(IMG, 'demo.gif'));
   await browser.close();
   server.close();
-  if (process.env.KEEP) fs.cpSync(tmp, process.env.KEEP, { recursive: true }); fs.rmSync(tmp, { recursive: true, force: true });
+  if (process.env.KEEP) fs.cpSync(tmp, process.env.KEEP, { recursive: true }); // the plain screenshots, to check positions
+  fs.rmSync(tmp, { recursive: true, force: true });
 })().catch((e) => { console.error(e); process.exit(1); });

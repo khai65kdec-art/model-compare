@@ -45,11 +45,28 @@ test('ignore list: IFC classes, Revit categories with spaces, or both', () => {
   assert.ok(ignoreSet(['IFCCOVERING']).has('CEILINGS') && ignoreSet(['ceilings']).has('CEILINGS') && !ignoreSet(['CEILINGS']).has('IFCCOVERING'));
 });
 
-test('a wall that is in the ARC file and again in the MEP file as a link counts once; a moved copy is another wall', () => {
-  const run = (shift) => runTest([model('MEP', [['PIPES', PIPE, { id: 'p', own: true }], ['WALLS', WALL.map((v, i) => (i % 3 === 0 ? v + shift : v)), { id: 'w', own: false }]]), model('ARC', [['WALLS', WALL, { id: 'w', own: true }]])], T()).clashes;
-  assert.equal(run(0).length, 1);
-  assert.equal(run(0)[0].kind, 'Penetration');
-  assert.equal(run(0.1).length, 2);
+test('a wall that is in the ARC file and again in the MEP file counts once, also when its copy is an older version', () => {
+  const moved = (d) => WALL.map((v, i) => (i % 3 === 0 ? v + d : v));
+  const run = (shift, src) => runTest([model('MEP', [['PIPES', PIPE, { id: 'p' }], ['WALLS', moved(shift), { id: 'w', src }]]), model('ARC', [['WALLS', WALL, { id: 'w' }]])], T()).clashes;
+  for (const src of ['ARC.rvt : 3 : location Site', '']) { // as a link in a snapshot, and exported with the pipes in one IFC file
+    assert.deepEqual(run(0, src).map((c) => [c.kind, c.a, c.b]), [['Penetration', [0, 0], [1, 0]]]);
+    assert.equal(run(0.1, src).length, 1, 'only the pipe: a wall does not clash with an older copy of itself');
+  }
+});
+
+test('one linked model in two snapshots, one of them without 3D shapes: no clash with itself, and the page can say so', () => {
+  const SLAB = [-1, -3, 0, 1.1, 3, 0.3], link = 'Tower_ARC.rvt : 43 : location <Not Shared>', bb = (b) => b.map((v) => v * 1000);
+  // the drawn shape of the second copy is smaller than its box in Revit (a tree, a simplified mesh)
+  const a = [['WALLS', WALL, { id: 'w', src: link, bb: bb(WALL) }], ['FLOORS', SLAB, { id: 's', src: link, bb: bb(SLAB) }]];
+  const shrunk = (b) => b.map((v, i) => (i < 3 ? v + 0.02 : v - 0.02));
+  const b = a.map(([t, x, o]) => [t, shrunk(x), { ...o, src: 'Tower_ARC.rvt : 7 : location Site' }]);
+  const own = [['COLUMNS', [0, 2, -3, 0.4, 2.4, 3], { id: 'c', bb: bb([0, 2, -3, 0.4, 2.4, 3]) }], ['FURNITURE', [8, 8, 8, 9, 9, 9], { id: 'f', bb: bb([8, 8, 8, 9, 9, 9]) }]];
+  const r = runTest([model('ARC', a), model('CST', [...own, ...b])], T({ a: 'ARC', b: 'CST' }));
+  assert.deepEqual(r.clashes.map((c) => c.b), [[1, 0], [1, 0]], 'only with the column');
+  assert.deepEqual(r.repeated, [{ name: 'Tower_ARC.rvt', kept: 0, dropped: 1, count: 2 }]);
+  // the same link placed somewhere else is another building
+  const far = b.map(([t, x, o]) => [t, x.map((v, i) => (i % 3 === 0 ? v + 0.15 : v)), { ...o, bb: o.bb.map((v, i) => (i % 3 === 0 ? v + 150 : v)) }]);
+  assert.equal(runTest([model('ARC', a), model('CST', [...own, ...far])], T({ a: 'ARC', b: 'CST' })).repeated.length, 0);
 });
 
 test('an element without a shape (a point) is not tested', () => {

@@ -223,14 +223,40 @@ export function linksOf(raw) {
   return m;
 }
 
+/** Stands for the model itself (its own elements, not those of a link) in the sets of alignLinks(). */
+export const HOST = '*host*';
+
+/** False when only links were scanned ("this model" unticked). Files without that mark are judged by their elements. */
+export function hasHost(raw) {
+  if (raw.skippedHost) return false;
+  return (raw.elements || []).some((e) => !e.link) || !linksOf(raw).size;
+}
+
 /**
- * Two snapshots taken with different links (one left out, or not loaded) would show every element of that link
- * as added or deleted. Returns, per side, the links to leave out so both compare the same set of models.
+ * Two snapshots taken with different parts (the model itself or a link left out, or a link not loaded) would show every
+ * element of that part as added or deleted. Returns, per side, the parts to leave out so both compare the same set of
+ * models, and `common`: how many parts are left on both sides (0 = nothing to compare).
  */
 export function alignLinks(rawA, rawB) {
-  const a = linksOf(rawA), b = linksOf(rawB);
+  const parts = (raw) => {
+    const m = linksOf(raw);
+    if (hasHost(raw)) m.set(HOST, raw.model?.title || 'the model itself');
+    return m;
+  };
+  const a = parts(rawA), b = parts(rawB);
   const onlyA = [...a.keys()].filter((k) => !b.has(k)), onlyB = [...b.keys()].filter((k) => !a.has(k));
-  return { skipA: new Set(onlyA), skipB: new Set(onlyB), names: [...onlyA.map((k) => a.get(k)), ...onlyB.map((k) => b.get(k))] };
+  return {
+    skipA: new Set(onlyA), skipB: new Set(onlyB), common: a.size - onlyA.length,
+    names: [...onlyA.map((k) => a.get(k)), ...onlyB.map((k) => b.get(k))], namesA: [...a.values()], namesB: [...b.values()]
+  };
+}
+
+/** The version to compare the newest one (versions[0]) with: the one before it that scanned the same part, or null. */
+export function previousOf(M) {
+  const n = M.versions[0];
+  const links = (v) => new Set((v.links || []).map(linkKey));
+  const mine = n && links(n);
+  return M.versions.find((v, i) => i && !!v.skippedHost === !!n.skippedHost && (!n.skippedHost || !mine.size || [...links(v)].some((l) => mine.has(l)))) || null;
 }
 
 /**
@@ -267,10 +293,10 @@ export function dropGiantTriangles(list, addinVersion) {
 /**
  * Snapshot -> the object the IFC worker returns: { schema, grids, origin, elements, stats }.
  * @param origin shared scene origin in Three.js Y-up metres; null = take it from the first element
- * @param skipLinks optional Set of linkKey()s whose elements are left out
+ * @param skipLinks optional Set of linkKey()s (and HOST) whose elements are left out
  */
 export function snapshotToParsed(raw, origin, skipLinks, opts = {}) {
-  const els = skipLinks && skipLinks.size ? raw.elements.filter((e) => !e.link || !skipLinks.has(linkKey(e.link))) : raw.elements;
+  const els = skipLinks && skipLinks.size ? raw.elements.filter((e) => !skipLinks.has(e.link ? linkKey(e.link) : HOST)) : raw.elements;
   let org = origin;
   const shiftMm = Array.isArray(opts.shiftMm) && opts.shiftMm.some((v) => v) ? opts.shiftMm : null; // see alignShift()
   if (!org) {

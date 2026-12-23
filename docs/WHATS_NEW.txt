@@ -1,0 +1,19 @@
+# Shown by Install-ModelCompare.exe after installing. Short: at most 8 lines a version, one sentence each, for users.
+# Heading = version of the add-in (the number Revit shows after Reload). Newest first. The full list is CHANGELOG.md.
+
+## 2.14.0
+- Jump to Revit looks from the same side as the web, also from an issue.
+- Show in Web always boxes the element you picked, not an old or much larger Section Box.
+- Section Box arrows and cuts always follow the mouse.
+- Clash: a model that is in both files is counted once, no more thousands of false clashes.
+- Issues: who created it, who fixes it, Approve / Reject, dates as day/month/year.
+- Project window (Settings > Project): models, people and activity.
+- Compact screen, and detail level Coarse / Medium / Fine for heavy models.
+- Compare: snapshots with different models ticked no longer show a whole building as deleted.
+
+## 2.13.0
+- Clash on Revit snapshots follows the same rules as on IFC files.
+- Faster first Jump to Revit.
+- Noise: leave out parameters that changed on many elements at once.
+- Only the Model Compare page can talk to the add-in.
+- New ribbon icons.

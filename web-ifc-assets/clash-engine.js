@@ -434,24 +434,65 @@ function segSeg(p0x, p0y, p0z, p1x, p1y, p1z, q0x, q0y, q0z, q1x, q1y, q1z) {
 
 // ------------------------------------------------------------------ the same element in two files
 
+const MEP_TYPE = /^IFC(FLOW|PIPE|DUCT|CABLE|ENERGYCONVERSION|DISTRIBUTION|UNITARYEQUIPMENT|VALVE|DAMPER|AIRTERMINAL|SANITARY|FIRESUPPRESSION|LIGHTFIXTURE|ELECTRIC)|^(FLEX )?(PIPE|DUCT|CABLE TRAY|CONDUIT)|^(MEP |MECHANICAL|ELECTRICAL|PLUMBING|LIGHTING|SPRINKLERS|AIR TERMINALS|FIRE ALARM|DATA DEVICES|COMMUNICATION|SECURITY DEVICES|WIRES)/;
+const isMep = (t) => MEP_TYPE.test(t);
+const NEAR_MM = 5;
+/** The element's box as its file states it (mm). The drawn shape is no measure: a snapshot without 3D shapes has only a box, and a mesh can be simplified. */
+function statedBox(m, el) { return el.bb || elementBox(m, el).map((v) => v * 1000); }
+const sameBox = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= NEAR_MM);
+/** "ARC_A.rvt : 43 : location Site" and "Project > ARC_A" -> "arc_a" */
+const modelName = (s) => String(s || '').split(' > ').pop().split(' : ')[0].split(' · ')[0].trim().toLowerCase().replace(/\.(rvt|ifc)$/, '');
+
 /**
- * A snapshot also holds the linked models, so the walls of ARC can be in the ARC file and again in the MEP file (as a link).
- * Such a wall would "clash" with its neighbours, and a pipe with it, once per file. The copy that belongs to its own file
- * stays (`own`), the others are left out. Same id AND same place (5 mm): a copy that stands somewhere else is still tested.
+ * The same model can be in two files: a snapshot also holds the linked models, so ARC can be in the ARC file and again in the
+ * CST file (as a link). Each of its elements would clash with its own copy and with the neighbours of that copy.
+ * Same model = same name, at least 30% of the elements in common and most of those in the same place, so an older version is
+ * recognised and a link placed somewhere else is not. The copy that belongs to its own file stays, else the one that fills
+ * most of its file, else the first. Elements that are repeated in models with other names are left out one by one.
+ * @returns { drop: Set of elements left out, models: [{ name, kept, dropped, count }] } kept / dropped: index in `models`
  */
 export function repeatedElements(models) {
-  const drop = new Set();
-  if (models.length < 2) return drop;
-  const first = new Map(); // id -> [{ el, box, mi }]
+  const drop = new Set(), found = [];
+  if (models.length < 2) return { drop, models: found };
+  const groups = new Map(); // one per file and linked model instance
   models.forEach((m, mi) => m.els.forEach((el) => {
-    if (!el.id || !el.idxCount) return;
-    const box = elementBox(m, el), l = first.get(el.id);
-    if (!l) { first.set(el.id, [{ el, box, mi }]); return; }
-    const k = l.findIndex((x) => x.mi !== mi && x.box.every((v, i) => Math.abs(v - box[i]) <= 0.005));
-    if (k < 0) l.push({ el, box, mi });
-    else if (el.own && !l[k].el.own) { drop.add(l[k].el); l[k] = { el, box, mi }; } else drop.add(el);
+    const key = mi + '|' + (el.src || '');
+    let g = groups.get(key);
+    if (!g) groups.set(key, g = { mi, own: !el.src, name: modelName(el.src || m.title || m.name), label: el.src || m.title || m.name, els: [], ids: new Map() });
+    g.els.push(el);
+    if (el.id) g.ids.set(el.id, el);
   }));
-  return drop;
+  const share = (g) => g.els.length / models[g.mi].els.length;
+  const kept = [];
+  for (const g of [...groups.values()].sort((x, y) => (y.own - x.own) || (share(y) - share(x)) || (x.mi - y.mi))) {
+    const twin = kept.find((k) => {
+      if (k.mi === g.mi || k.name !== g.name || !g.name) return false;
+      const [few, many] = g.ids.size <= k.ids.size ? [g, k] : [k, g];
+      let both = 0, there = 0;
+      for (const [id, el] of few.ids) {
+        const o = many.ids.get(id);
+        if (!o) continue;
+        both++;
+        if (sameBox(statedBox(models[few.mi], el), statedBox(models[many.mi], o))) there++;
+      }
+      return both > 0 && both >= 0.3 * few.ids.size && there >= 0.5 * both;
+    });
+    if (!twin) { kept.push(g); continue; }
+    for (const el of g.els) drop.add(el);
+    found.push({ name: g.label.split(' : ')[0], kept: twin.mi, dropped: g.mi, count: g.els.length });
+  }
+  // Which of two copies stays: the one that is not a link, else the one in the slot of its trade (IFC does not say what was a link)
+  const better = (x, y) => (!x.el.src !== !y.el.src ? !x.el.src : fits(x) !== fits(y) ? fits(x) : false);
+  const fits = (x) => (models[x.mi].disc === 'MEP') === isMep(x.el.ifcType);
+  const first = new Map(); // id -> [{ el, box, mi }]
+  for (const g of kept) for (const el of g.els) {
+    if (!el.id || !el.idxCount) continue;
+    const me = { el, box: statedBox(models[g.mi], el), mi: g.mi }, l = first.get(el.id);
+    if (!l) { first.set(el.id, [me]); continue; }
+    const k = l.findIndex((x) => x.mi !== g.mi && sameBox(x.box, me.box));
+    if (k < 0) l.push(me); else if (better(me, l[k])) { drop.add(l[k].el); l[k] = me; } else drop.add(el);
+  }
+  return { drop, models: found };
 }
 
 // ------------------------------------------------------------------ test runner
@@ -462,7 +503,7 @@ export function repeatedElements(models) {
  */
 export function runTest(models, test, progress = () => {}) {
   const ignore = ignoreSet(test.ignore);
-  const twice = repeatedElements(models);
+  const { drop: twice, models: repeated } = repeatedElements(models);
   const pick = (disc) => {
     const out = [];
     models.forEach((m, mi) => {
@@ -500,6 +541,8 @@ export function runTest(models, test, progress = () => {}) {
       const pa = side === 0 ? me : o, pb = side === 0 ? o : me;
       if (same && (pa.mi > pb.mi || (pa.mi === pb.mi && pa.ei >= pb.ei))) continue; // each pair once, not itself
       if (same && pa.mi === pb.mi) continue; // same file: not a coordination clash
+      const ia = models[pa.mi].els[pa.ei].id;
+      if (ia && pa.mi !== pb.mi && ia === models[pb.mi].els[pb.ei].id) continue; // an older version of the same element
       pairs.push([pa, pb]);
     }
     (side === 0 ? activeA : activeB).push(k);
@@ -529,7 +572,7 @@ export function runTest(models, test, progress = () => {}) {
   }
   progress(1, `${test.name}: ${out.length} clashes`);
   void tol;
-  return { clashes: out, pairs: pairs.length };
+  return { clashes: out, pairs: pairs.length, repeated };
 }
 
 /** Free the per element caches (after a run, to give memory back). */

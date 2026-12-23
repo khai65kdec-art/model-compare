@@ -6,6 +6,8 @@
 //
 // Pure helpers (groupSnapshots, readHeader, ...) have no DOM and are tested in Node.
 
+import { previousOf } from './snapshot.js';
+
 // ------------------------------------------------------------------------------------------------ helpers
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const low = (v) => String(v ?? '').trim().toLowerCase();
@@ -368,6 +370,13 @@ export function createSnapshotManager(o) {
   }
 
   let projects = [];
+  const dataListeners = new Set();
+  /** The list was read again: tell the Project window, and offer the names typed there in issues. */
+  function listChanged() {
+    const names = Object.values(S.catalog?.projects || {}).flatMap((p) => (Array.isArray(p.people) ? p.people : []).map((x) => x.name)).filter(Boolean);
+    if (S.source === 'bridge' && !S.offline) jset('mc.people.extra', [...new Set(names)]);
+    for (const f of dataListeners) f();
+  }
   const visibleProjects = () => filterProjects(sortProjects(projects, S.sort), S.q);
   const findModel = (list, pk, mk) => list.find((p) => p.key === pk)?.models.find((m) => m.key === mk) || null;
 
@@ -443,7 +452,7 @@ export function createSnapshotManager(o) {
         <span class="pn">${esc(l.title)}${n > 1 ? `<i>${n} placements</i>` : ''}${l.loaded ? '' : `<i>${esc(why(l))}</i>`}</span>
         <span class="pc2">${l.loaded ? fmtN(per(l)) + ' elements' : '—'}</span></label>`;
     }).join('');
-    box.innerHTML = `<div class="ph"><b>What to include</b><div class="s">Fewer models = faster snapshot. Your choice is remembered for this model, and also used by the Revit Snapshot button and the snapshot after Sync.</div></div>
+    box.innerHTML = `<div class="ph"><b>What to include</b><div class="s">Fewer models = faster snapshot. Your choice is remembered for this model, and also used by the Snapshot button in the Revit ribbon.</div></div>
       <div class="pl">
         <div class="pg">Open model (the file open in Revit, not a link)</div>
         <label class="pr" title="Elements of the model you have open in Revit. Untick to take the links only."><input type="checkbox" id="smPickHost" ${P.skipHost ? '' : 'checked'}><span class="pn">${esc(I.host)}</span><span class="pc2">${fmtN(I.hostCount)} elements</span></label>
@@ -547,7 +556,7 @@ export function createSnapshotManager(o) {
     endTake(!!(r && r.ok), r && r.ok ? r.message : 'Snapshot failed: ' + (r?.message || 'Revit is not connected.'));
   }
 
-  /** A snapshot started in Revit (ribbon button, Sync) or before a reload: show its progress too. */
+  /** A snapshot started in Revit (ribbon button) or before a reload: show its progress too. */
   async function attachRunning() {
     if (S.taking || S.source !== 'bridge') return;
     const p = await o.bridgeFetch('/snapshot/progress').catch(() => null);
@@ -585,6 +594,7 @@ export function createSnapshotManager(o) {
     S.loading = false;
     choose();
     render();
+    listChanged();
   }
 
   /** Keep the selection valid: open model first, else the last used, else the newest. */
@@ -611,6 +621,7 @@ export function createSnapshotManager(o) {
     if (!r || r.ok === false) { o.toast('Could not save: ' + (r?.message || 'Revit is not connected (add-in 2.8 or newer is needed).'), 'error', 8000); return false; }
     S.catalog = c;
     projects = groupSnapshots(S.items, S.catalog, S.current);
+    listChanged();
     return true;
   }
   const setEntry = (c, kind, key, patch) => {
@@ -779,6 +790,7 @@ export function createSnapshotManager(o) {
     S.items = items; S.catalog = data.catalog || S.catalog;
     projects = groupSnapshots(S.items, S.catalog, S.current);
     teamBadge();
+    listChanged();
     if (changed && root.classList.contains('open') && !S.edit && !S.del && !S.picking && !root.querySelector('input:focus, textarea:focus')) { choose(); render(); }
   }
   setInterval(quietRefresh, 60000);
@@ -824,13 +836,13 @@ export function createSnapshotManager(o) {
 
     let verHtml = '<div class="empty">Choose a model.</div>';
     if (M) {
-      const latestPrev = M.versions.length >= 2;
+      const latestPrev = previousOf(M);
       verHtml = `<div class="vhd">
           <div class="t">${M.cloud ? '☁ ' : ''}${esc(M.label)}</div>
           <div class="s">${esc(P.label)}${M.path ? ' · ' + esc(M.path) : ''}</div>
           ${M.note ? `<div class="s" style="white-space:pre-wrap">${esc(M.note)}</div>` : ''}
           <div class="row">
-            ${view ? '' : `<button class="btn" id="smLatest" ${latestPrev ? '' : 'disabled'} title="A = the version before the latest, B = the latest">Latest vs previous</button>`}
+            ${view ? '' : `<button class="btn" id="smLatest" ${latestPrev ? '' : 'disabled'} title="${latestPrev ? 'A = the version before the latest that scanned the same models, B = the latest' : 'No earlier version scanned the same models as the latest one'}">Latest vs previous</button>`}
             ${(() => { const t = M.versions.filter((v) => v.seconds != null); return t.length ? `<span class="n" title="Time from start to file saved, ${t.length} of ${M.versions.length} versions recorded">Snapshot time: last ${esc(fmtDur(t[0].seconds))} · average ${esc(fmtDur(t.reduce((a, v) => a + v.seconds, 0) / t.length))}</span>` : ''; })()}
             ${M.versions.some((v) => v.matched) ? '<span class="n warn" title="These files were made by an older add-in without project information; they were put here because the model name matches.">Includes older snapshots matched by name</span>' : ''}
           </div>
@@ -875,7 +887,7 @@ export function createSnapshotManager(o) {
       </div>
       ${S.source === 'bridge' && S.offline ? '<div class="smNote">Revit is not connected. Open Revit with the Model Compare add-in, or click <b>Open folder...</b> and choose the snapshot folder (Documents\\Model Compare\\Snapshots, or your shared folder).</div>' : ''}
       ${S.loading ? '<div class="empty">Loading snapshots...</div>' : empty
-        ? `<div class="empty">No snapshots yet. ${S.source === 'bridge' && !S.offline ? 'Click <b>Take snapshot now</b>, or use the Snapshot button in the Revit ribbon. A snapshot is also saved after every Sync with Central.' : ''}</div>`
+        ? `<div class="empty">No snapshots yet. ${S.source === 'bridge' && !S.offline ? 'Click <b>Take snapshot now</b>, or use the Snapshot button in the Revit ribbon. Nothing is saved automatically.' : ''}</div>`
         : `<div class="smBody">
           <div class="col" id="smProj"><div class="colHd">Projects <span style="font-weight:400">${list.length}</span></div>${projHtml || '<div class="empty">Nothing matches the search.</div>'}</div>
           <div class="col" id="smModels"><div class="colHd">Models <span style="font-weight:400">${P ? P.models.length : ''}</span></div>${teamHtml}${modelHtml}</div>
@@ -945,7 +957,7 @@ export function createSnapshotManager(o) {
     if ($('smTeam') && P) $('smTeam').onclick = () => openTeam(P);
     if ($('smLatest') && M) $('smLatest').onclick = () => {
       S.pick.A = null; S.pick.B = null;
-      pick('B', M, M.versions[0]); pick('A', M, M.versions[1]);
+      pick('B', M, M.versions[0]); pick('A', M, previousOf(M));
     };
     if (M) {
       root.querySelectorAll('tr[data-rel]').forEach((tr) => {
@@ -1040,10 +1052,40 @@ export function createSnapshotManager(o) {
     document.addEventListener('keydown', onKey);
     if (S.source === 'bridge' || !S.items.length) load(); else { projects = groupSnapshots(S.items, S.catalog, S.current); choose(); render(); }
   }
+  // ---------------------------------------------------------------- used by the Project window (project-page.js)
+  /** Opens this window on a project / model without reading the list again (the caller just showed it). */
+  function openAt(pk, mk) {
+    if (pk) { S.pk = pk; S.mk = mk || null; S.q = ''; choose(); }
+    root.classList.add('open');
+    S.edit = null; S.del = null;
+    document.addEventListener('keydown', onKey);
+    render();
+  }
+  /** One version: open it in View. Two versions (old, new): compare them. */
+  async function show(pk, mk, versions) {
+    const M = findModel(projects, pk, mk);
+    if (!M || S.loadProg) return;
+    o.setMode(versions.length === 2 ? 'compare' : 'view');
+    openAt(pk, mk);
+    S.pick.A = null; S.pick.B = null;
+    await pick('B', M, versions[versions.length - 1]);
+    if (versions.length === 2) await pick('A', M, versions[0]);
+    await loadPicked();
+  }
+  const people = (pk) => { const l = S.catalog?.projects?.[pk]?.people; return Array.isArray(l) ? l : []; };
+  const savePeople = (pk, fn) => saveCatalog((c) => {
+    const l = c.projects?.[pk]?.people;
+    const next = fn(Array.isArray(l) ? l : []);
+    setEntry(c, 'projects', pk, { people: next.length ? next : null });
+  });
   function close() {
     S.picking = null;
     root.classList.remove('open');
     document.removeEventListener('keydown', onKey);
   }
-  return { open, close, state: S, reload: load, refresh: quietRefresh };
+  return {
+    open, close, state: S, reload: load, refresh: quietRefresh,
+    projects: () => sortProjects(projects, 'newest'), onData: (f) => dataListeners.add(f),
+    openAt, show, people, savePeople, openFolder: () => { openAt(); folderInput.click(); }
+  };
 }

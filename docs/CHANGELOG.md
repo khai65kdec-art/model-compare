@@ -2,7 +2,78 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
-## [Unreleased]
+## [1.5.0] - one-file installer, same picture in Revit and web, compact screen (add-in 2.14.0)
+- Jump to Revit looks from the same side as the web, also from an issue.
+- Show in Web always boxes the element you picked, not an old or much larger Section Box.
+- Section Box arrows and cuts always follow the mouse.
+- Clash: a model that is in both files is counted once, no more thousands of false clashes.
+- Issues: who created it, who fixes it, Approve / Reject, dates as day/month/year.
+- Project window (Settings > Project): models, people and activity.
+- Compact screen, and detail level Coarse / Medium / Fine for heavy models.
+- Compare: snapshots with different models ticked no longer show a whole building as deleted.
+- One-file installer: download `Install-ModelCompare.exe`, double-click, done.
+
+Updating from 1.4.0: Revit can stay open. Refresh the page in the browser afterwards.
+
+**One-file installer**
+- `Install-ModelCompare.exe`: download one file, double-click, done. No unpacking and no admin rights; the web app goes to `%LOCALAPPDATA%\ModelCompare\app`, so the download can be deleted afterwards.
+- It shows that it is installing, then which version was installed or updated (you close the window) and what is new since the version you had, waits when Revit has to be closed, and an older file refuses to run when a newer version is installed.
+- The zip stays: Check for Updates needs it.
+
+**Show in Web**
+- **Show in Web** uses Revit's Section Box only when it was made for the picked elements. A box that still sits around something else, or that is much larger, is replaced by a box around the picked elements; **Use Revit's Section Box** switches to Revit's.
+- While Revit is busy the page already shows the box around the element instead of the old one.
+- When the element is not in the loaded model, the box of the previous Show in Web is removed.
+- A model linked more than once: the copy that was picked is selected, not the first one.
+- The message says when a filter or a section cut hides the element.
+
+**Compare**
+- One snapshot with the whole model and one with only its links (or only the model) no longer shows every missing element as **Deleted** or **Added**: what only one of the two contains is left out, and the message names it.
+- Two snapshots with no model in common stopped with "Invalid instanceId 0". The page now says that there is nothing to compare and what each snapshot contains.
+- **Latest vs previous** takes the last earlier version that scanned the same part.
+- An element of a linked model that was copied from another model keeps its partner when the two snapshots hold different links.
+- When the files of the web app were moved while the page was open, reading an IFC file says to click Reload in Revit and refresh the page (before: "Web worker error").
+
+**Section handles**
+- Dragging the Section Box arrows (Compare, View, Clash) or the ✂ of a cut could move the opposite way, or not react to left / right, when the model was zoomed out (about 100 m and further) or the arrow pointed at the viewer. The handle now follows the mouse at every zoom and angle, and its arrow shows the way that pushes outwards.
+- The ↻ knob of the Section Box follows the mouse around the box; before, it turned the other way when seen from the opposite side.
+
+**Project window (Settings > Project > Open)**
+- The models of a project with their newest snapshot (number, time, who), a **New** mark, and buttons to open the newest version in View or compare it with the one before.
+- **People**: who took snapshots and who is in the issues, with the number of issues to fix. **+ Name** adds a name to choose as Responsible in issues; no e-mail and no sign-in. The names are kept in `catalog.json` next to the snapshots.
+- **Activity**: every snapshot and every change to an issue, newest first, with search and Excel export. Snapshots that were deleted are not listed. An issue made on an IFC file, or on a model name that exists in two projects, belongs to no project and is not listed.
+
+**Jump to Revit**
+- Revit now looks from the same side as the web, in Compare, View and Clash, and zooms to the Section Box as it is seen from there. Before, only the box was the same and Revit kept its own viewing direction. A locked view is left as it is. Revit draws without perspective and shows every link that is visible in the view, so the two pictures are alike but not pixel for pixel.
+- **Jump from an issue** goes to the saved box and direction, also when the box is switched off, another element or clash is open, the clash is no longer in the list, or the element is not in the open model (then only the box is opened and the page says so).
+- Resolved clashes can be jumped to as well.
+
+**Clash**
+- The same linked model in both files (for example a snapshot with its links on each side) is counted once. Before, when one of the two snapshots was taken without 3D shapes, the model was tested against its own copy and gave thousands of false clashes. A message names the model and the discipline it is counted in.
+- A snapshot without 3D shapes borrows the shapes of the same elements from another open snapshot, so a tree is no longer a solid red box.
+
+**Issues: who created and who fixes**
+- **New issue** shows and asks for **Created by** (remembered) next to **Responsible**. The issue list, the issue itself and the table show both, and "Not assigned" when nobody is responsible.
+- A line in each issue says who has to act now, with the buttons **Mark resolved**, **Approve**, **Reject** (with a reason, kept as a comment) and **Reopen**. The Issues tab can be filtered by **Created by me**.
+- Dates in issues are always day/month/year, also when Windows or the browser is set to US English. The Excel Issues sheet and e-mails use the same format. Saved issues are not changed.
+- Fixed: without a shared folder, an issue made in Clash could be lost when another one was made in Compare afterwards, or the other way round.
+
+**Compact screen**
+- The header is one row. Excel and PDF are under **Export**, Colorize Revit, Clear colours and the connection status under **Revit**, Settings, panel layout, Focus, show / hide panels and the theme under **⋯**, Tolerance under the arrow next to **Compare**.
+- The list has its change counts as small chips, and the category / level tree opens from the **Filter** button, so many more rows are visible.
+- The 3D toolbar is one row: **3D view**, Fit, Measure, Detail, **Cut**, **Display**, **Views**, undo and redo. Older guides that name a button by its old place still name the same button, now inside one of these menus.
+- Clash shows one line per discipline; **＋** adds a model that is already open or IFC files.
+
+**Detail level**
+- **Detail: Coarse / Medium / Fine** above the 3D view, in View and Compare, for snapshots (old ones too) and IFC files. Fine is the model as before. Medium and Coarse draw lighter shapes made in the browser from the Fine ones: round pipes get fewer sides, dense wire fences become flat panels at Coarse. No element is dropped or replaced by a box. These are not Revit's own Coarse / Medium shapes (no single-line pipes).
+- Only the picture changes: Compare, Clash and Jump to Revit give the same results at every level. Selection, cuts, colours and hidden elements stay, undo works, and the choice is remembered. Measure reminds you to use Fine for exact sizes.
+- At Medium and Coarse the selected or isolated elements stay at that level; at Fine they are shown in full detail as before.
+
+**Fixes**
+- Snapshots window: small text and the A / B / Open marks are readable in light and dark.
+- The "What to include" card and the empty list no longer mention a snapshot after Sync, which was removed in 2.12.2.
+
+**Licenses**
 - Complete list of third-party licenses, also for the libraries inside web-ifc and jsPDF. The single file `ModelCompare.html` now holds all license texts.
 
 ## [1.4.0] - clash on snapshots, connection code, faster first Jump, Noise, new icons (add-in 2.13.0)

@@ -44,10 +44,12 @@ const idbGet = (k) => idb('readonly', (s) => s.get(k)).catch(() => undefined);
 const idbSet = (k, v) => idb('readwrite', (s) => s.put(v, k)).catch(() => undefined);
 const idbDel = (k) => idb('readwrite', (s) => s.delete(k)).catch(() => undefined);
 
+/** Dates are always day/month/year, whatever the language of Windows or the browser. */
+const dmy = (d) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
 export function fmtTime(iso) {
   const d = new Date(iso);
   if (isNaN(d)) return '';
-  return d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return `${dmy(d)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 /**
@@ -72,7 +74,16 @@ export function createComments(opt = {}) {
   let refreshing = null;
 
   function loadLocal() { try { return JSON.parse(localStorage.getItem(LOCAL_KEY) || '[]'); } catch (_) { return []; } }
-  function saveLocal() { try { localStorage.setItem(LOCAL_KEY, JSON.stringify(st.local)); } catch (_) { /* ignore */ } }
+  let localSaved = true; // false when the browser storage is full: then the list in memory is the only complete one
+  function saveLocal() { try { localStorage.setItem(LOCAL_KEY, JSON.stringify(st.local)); localSaved = true; } catch (_) { localSaved = false; } }
+  /** Compare and Clash are two pages with one browser storage: take the other page's changes before writing, or they are lost. */
+  function syncLocal() { if (localSaved) st.local = loadLocal(); }
+  window.addEventListener('storage', (e) => {
+    if (e.key !== LOCAL_KEY || !localSaved) return;
+    syncLocal();
+    st.lastWrite = (st.lastWrite || 0) + 1;
+    onChange();
+  });
 
   // ---------------- user name -----------------
   function user() { return localStorage.getItem(USER_KEY) || ''; }
@@ -169,13 +180,15 @@ export function createComments(opt = {}) {
     st.files.set(name, rec);
   }
   async function flushLocal() {
+    syncLocal();
     if (!st.dir || st.needsPermission || !st.local.length) return;
-    const left = [];
-    for (const r of st.local) {
-      try { await writeRecord(r); } catch (_) { left.push(r); }
+    const done = new Set();
+    for (const r of [...st.local]) {
+      try { await writeRecord(r); done.add(r.rev); } catch (_) { /* stays for the next time */ }
     }
-    const moved = st.local.length - left.length;
-    st.local = left;
+    const moved = done.size;
+    syncLocal(); // something may have been added while the files were written
+    st.local = st.local.filter((r) => !done.has(r.rev));
     saveLocal();
     if (moved) toast(`${moved} comment change(s) saved in this browser were copied to the shared folder.`, 'success', 4000);
   }
@@ -283,7 +296,7 @@ export function createComments(opt = {}) {
     out.push({ ts: vs[0].ts, who: vs[0].author, kind: 'created', notify: vs[0].notify || [] });
     for (let i = 1; i < vs.length; i++) {
       const a = vs[i - 1], b = vs[i], ch = [];
-      if (normStatus(a.status) !== normStatus(b.status)) ch.push(`changed status to ${STATUS_LABEL[normStatus(b.status)]}`);
+      if (normStatus(a.status) !== normStatus(b.status)) ch.push(STATUS_TEXT[`${normStatus(a.status)}>${normStatus(b.status)}`]);
       if ((a.assignee || '') !== (b.assignee || '')) ch.push(b.assignee ? `assigned it to ${b.assignee}` : 'removed the responsible person');
       if ((a.deadline || '') !== (b.deadline || '')) ch.push(b.deadline ? `set the deadline to ${fmtDate(b.deadline)}` : 'removed the deadline');
       if ((a.title || '') !== (b.title || '')) ch.push('renamed it');
@@ -322,6 +335,7 @@ export function createComments(opt = {}) {
   function people() {
     const s = new Set();
     if (user()) s.add(user());
+    try { for (const n of JSON.parse(localStorage.getItem('mc.people.extra') || '[]')) s.add(n); } catch (_) { /* ignore */ } // names added in the Project window
     for (const r of allRecords()) {
       if (r.author) s.add(r.author);
       if (r.assignee) s.add(r.assignee);
@@ -339,6 +353,7 @@ export function createComments(opt = {}) {
         toast('Cannot write to the comments folder, so the change is kept in this browser for now:\n' + e.message, 'warn', 8000);
       }
     }
+    syncLocal();
     st.local.push(rec);
     saveLocal();
     onChange();
@@ -394,12 +409,15 @@ export function createComments(opt = {}) {
     const recs = Array.isArray(data) ? data : data.records || [];
     const have = new Set(allRecords().map((r) => r.rev));
     let n = 0;
+    const keep = [];
     for (const r of recs) {
       if (!r || r.schema !== SCHEMA || !r.id || !r.rev || have.has(r.rev)) continue;
       have.add(r.rev);
       if (st.dir && !st.needsPermission) { try { await writeRecord(r); n++; continue; } catch (_) { /* keep local */ } }
-      st.local.push(r); n++;
+      keep.push(r); n++;
     }
+    syncLocal();
+    st.local.push(...keep);
     saveLocal();
     st.lastWrite = (st.lastWrite || 0) + 1;
     onChange();
@@ -430,11 +448,28 @@ export function createComments(opt = {}) {
 // =====================================================================================
 export const STATUSES = ['active', 'resolved', 'closed'];
 export const STATUS_LABEL = { active: 'Active', resolved: 'Resolved', closed: 'Closed' };
+const STATUS_TEXT = {
+  'active>resolved': 'marked it resolved', 'active>closed': 'closed it', 'resolved>closed': 'approved the fix and closed it',
+  'resolved>active': 'rejected the fix, active again', 'closed>active': 'reopened it', 'closed>resolved': 'changed status to Resolved'
+};
 export function normStatus(s) { return s === 'resolved' || s === 'closed' ? s : 'active'; }
 export function fmtDate(d) {
   if (!d) return '';
   const x = new Date(d.length === 10 ? d + 'T00:00:00' : d);
-  return isNaN(x) ? d : x.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  return isNaN(x) ? d : dmy(x);
+}
+/** Typed date (day first: 2/5/2026, 02.05.26, 02052026) or yyyy-mm-dd -> yyyy-mm-dd, '' when empty, null when not a date. */
+export function parseDate(v) {
+  v = String(v || '').trim();
+  if (!v) return '';
+  let y, m, d, x = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(v);
+  if (x) [, y, m, d] = x;
+  else if ((x = /^(\d{1,2})[\s/.-]+(\d{1,2})[\s/.-]+(\d{4}|\d{2})$/.exec(v) || /^(\d{2})(\d{2})(\d{4})$/.exec(v))) [, d, m, y] = x;
+  else return null;
+  y = Number(y) < 100 ? 2000 + Number(y) : Number(y); m = Number(m); d = Number(d);
+  const t = new Date(y, m - 1, d);
+  if (y < 2000 || t.getFullYear() !== y || t.getMonth() !== m - 1 || t.getDate() !== d) return null;
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export function isOverdue(c) { return c.status === 'active' && c.deadline && c.deadline < today(); }
@@ -455,7 +490,7 @@ export function issueRows(list) {
   const rows = [['No.', 'Title', 'Status', 'Responsible', 'Deadline', 'Created', 'Created by', 'Description', 'Location', 'IFC class', 'ElementId', 'GlobalId', 'Storey', 'Model', 'Comments']];
   for (const c of list) {
     const t = c.target || {};
-    rows.push([c.no, c.title, STATUS_LABEL[c.status], c.assignee || '', c.deadline || '', fmtTime(c.created), c.createdBy, c.text || '',
+    rows.push([c.no, c.title, STATUS_LABEL[c.status], c.assignee || '', fmtDate(c.deadline), fmtTime(c.created), c.createdBy, c.text || '',
       targetLabel(t), t.ifcType || '', t.tag || '', [t.guid, t.guid2].filter(Boolean).join(' / '), t.storey || '', t.model || '',
       c.replies.map((r) => `${r.createdBy} (${fmtTime(r.created)}): ${r.text}`).join('\n')]);
   }
@@ -506,6 +541,18 @@ export function injectCommentCss() {
   .mcc-f { display:grid; grid-template-columns:92px 1fr; gap:5px 8px; align-items:center; margin:8px 0; }
   .mcc-f label { color:#64748b; font-size:11px; }
   .mcc-f select, .mcc-f input { font:inherit; font-size:12px; border:1px solid #cbd5e1; border-radius:5px; padding:3px 5px; min-width:0; width:100%; box-sizing:border-box; background:#fff; }
+  .mcc-f .who { display:flex; align-items:center; gap:6px; min-width:0; }
+  .mcc-flow { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0; padding:6px 8px; border:1px solid #bfdbfe; border-radius:6px; background:#eff6ff; }
+  .mcc-flow .tx { flex:1 1 130px; min-width:0; overflow-wrap:anywhere; }
+  .mcc-none, .mcc-flow .none, .mcc-item .none { color:#b45309; }
+  .mcc-item .ppl b { color:#0f172a; }
+  #mccOv td .mcc-av { display:inline-grid; vertical-align:middle; margin-right:3px; }
+  .mcc-date { position:relative; display:block; min-width:0; }
+  .mcc-date input[type=text] { padding-right:32px !important; }
+  .mcc-date .cal { position:absolute; right:0; bottom:0; width:28px !important; height:100%; padding:0 !important; border:0 !important; opacity:0; pointer-events:none; }
+  .mcc-date button { position:absolute; right:1px; top:1px; bottom:1px; width:28px; border:0; background:none; cursor:pointer; padding:0; font-size:13px; }
+  .mcc-f input.bad { border-color:#dc2626 !important; box-shadow:0 0 0 1px #dc2626; }
+  .mcc-f input.late { border-color:#dc2626 !important; color:#dc2626 !important; }
   .mcc-desc { white-space:pre-wrap; word-break:break-word; background:#f8fafc; border-radius:6px; padding:6px 8px; margin:4px 0 8px; min-height:18px; }
   .mcc-h { font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:.04em; margin:10px 0 4px; display:flex; align-items:center; gap:6px; }
   .mcc-act { display:flex; gap:8px; padding:5px 0; border-bottom:1px solid #f1f5f9; }
@@ -562,6 +609,38 @@ function avatar(name) {
   const ini = n.split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
   return `<span class="mcc-av" style="background:${COLORS[Math.abs(h) % COLORS.length]}" title="${esc(n)}">${esc(ini)}</span>`;
 }
+/** Date box that always reads dd/mm/yyyy (the browser's own date box follows the Windows language). The button opens the calendar. */
+function dateHtml(attr, iso, late) {
+  return `<span class="mcc-date"><input type="text" ${attr} inputmode="numeric" autocomplete="off" placeholder="dd/mm/yyyy" value="${esc(fmtDate(iso))}"${late ? ' class="late" title="Overdue"' : ''} />
+    <input type="date" class="cal" tabindex="-1" aria-hidden="true" value="${esc(iso || '')}" /><button type="button" title="Calendar" aria-label="Open the calendar">📅</button></span>`;
+}
+function bindDate(root) {
+  root.querySelectorAll('.mcc-date').forEach((w) => {
+    const [tx, cal] = w.querySelectorAll('input');
+    w.querySelector('button').onclick = () => {
+      cal.value = parseDate(tx.value) || '';
+      try { cal.showPicker(); } catch (_) { tx.focus(); }
+    };
+    cal.addEventListener('change', (e) => { e.stopPropagation(); tx.value = fmtDate(cal.value); tx.dispatchEvent(new Event('change', { bubbles: true })); });
+    tx.addEventListener('change', () => {
+      const v = parseDate(tx.value);
+      tx.classList.toggle('bad', v === null);
+      if (v) tx.value = fmtDate(v);
+    });
+  });
+}
+
+/**
+ * Who has to act now, and the buttons for it (as in Dalux): the responsible person fixes the issue and marks it resolved,
+ * then the person who created it approves (closed) or rejects it with a reason (active again).
+ */
+function flowHtml(c, me) {
+  const who = (n) => `<b>${esc(n)}</b>${n === me ? ' (you)' : ''}`;
+  const btn = (to, label, pri, tip) => `<button type="button" class="mcc-link${pri ? ' pri' : ''}" data-flow="${to}" title="${tip}">${label}</button>`;
+  if (c.status === 'closed') return `<span class="tx">Closed, nothing to do</span>${btn('reopen', 'Reopen', false, 'Make the issue active again')}`;
+  if (c.status === 'resolved') return `<span class="tx">Waiting for ${who(c.createdBy)} to approve the fix</span>${btn('approve', '✓ Approve', true, 'The fix is good: close the issue')}${btn('reject', '✗ Reject', false, 'Not fixed yet: send it back with a reason')}`;
+  return `<span class="tx">${c.assignee ? `Waiting for ${who(c.assignee)} to fix it` : '<span class="none">No responsible person yet</span>'}</span>${btn('resolve', '✓ Mark resolved', true, 'It is fixed: ask the person who created the issue to approve')}`;
+}
 export function statusPill(s) { return `<span class="mcc-st ${s}">${STATUS_LABEL[s]}</span>`; }
 
 /** Bar with folder state + buttons. Bind with bindBar(). */
@@ -600,7 +679,8 @@ export function itemHtml(c, sel) {
   const late = isOverdue(c);
   return `<div class="mcc-item${sel ? ' sel' : ''}" data-id="${esc(c.id)}">
     <div class="top"><span class="mcc-no">#${esc(c.no)}</span><span class="ttl">${esc(c.title)}</span>${statusPill(c.status)}</div>
-    <div class="sub">${c.assignee ? '👤 ' + esc(c.assignee) + ' · ' : ''}${c.deadline ? `<span class="${late ? 'mcc-late' : ''}">📅 ${esc(fmtDate(c.deadline))}</span> · ` : ''}${c.replies.length ? `💬 ${c.replies.length} · ` : ''}${esc(targetLabel(c.target))}</div>
+    <div class="sub ppl" title="Created by ${esc(c.createdBy)}, responsible: ${esc(c.assignee || 'nobody yet')}">By ${esc(c.createdBy)} → ${c.assignee ? `<b>${esc(c.assignee)}</b>` : '<span class="none">not assigned</span>'}</div>
+    <div class="sub">${c.deadline ? `<span class="${late ? 'mcc-late' : ''}">📅 ${esc(fmtDate(c.deadline))}</span> · ` : ''}${c.replies.length ? `💬 ${c.replies.length} · ` : ''}${esc(targetLabel(c.target))}</div>
   </div>`;
 }
 
@@ -652,12 +732,13 @@ export function createIssueUi(ctx) {
             ${t.guid ? `<div style="color:#64748b;font-family:monospace;font-size:11px">${esc(t.guid)}${t.guid2 ? '<br>' + esc(t.guid2) : ''}</div>` : ''}
             ${t.model ? `<div style="color:#64748b">${esc(t.model)}</div>` : ''}
             <div class="mcc-row"><button class="mcc-link pri" data-do="view">👁 Show in 3D</button>${ctx.onJump ? '<button class="mcc-link" data-do="jump">Jump to Revit ➜</button>' : ''}</div></div>`}
+      <div class="mcc-flow">${flowHtml(c, cm.user())}</div>
       <div class="mcc-f">
+        <label>Created by</label><div class="who">${avatar(c.createdBy)}<span><b>${esc(c.createdBy)}</b> · ${fmtTime(c.created)}</span></div>
+        <label>Responsible</label><input data-fld="assignee" list="mccPeople" placeholder="Who has to fix it" value="${esc(c.assignee || '')}" />
         <label>Status</label><select data-fld="status">${STATUSES.map((s) => `<option value="${s}"${s === c.status ? ' selected' : ''}>${STATUS_LABEL[s]}</option>`).join('')}</select>
-        <label>Responsible</label><input data-fld="assignee" list="mccPeople" placeholder="Name" value="${esc(c.assignee || '')}" />
-        <label>Deadline</label><input data-fld="deadline" type="date" value="${esc(c.deadline || '')}"${late ? ' style="border-color:#dc2626;color:#dc2626"' : ''} />
+        <label>Deadline</label>${dateHtml('data-fld="deadline"', c.deadline, late)}
         <label>Notify</label><input data-fld="notify" list="mccPeople" placeholder="Names, separated by commas" value="${esc((c.notify || []).join(', '))}" />
-        <label>Created</label><div>${esc(c.createdBy)} · ${fmtTime(c.created)}</div>
       </div>
       <div class="mcc-h">Description <span class="mcc-link" data-do="editdesc" style="text-transform:none;font-weight:400">Edit</span></div>
       <div class="mcc-desc">${esc(c.text || '')}</div>
@@ -679,13 +760,39 @@ export function createIssueUi(ctx) {
     });
     const img = box.querySelector('.mcc-shot');
     if (img) img.onclick = () => { const z = document.createElement('div'); z.className = 'mcc-zoom'; z.innerHTML = `<img src="${c.shot}">`; z.onclick = () => z.remove(); document.body.appendChild(z); };
+    bindDate(box);
+    // The panel is not drawn again while a field has the focus, so what depends on the change is updated here.
+    const repaint = () => {
+      const cur = cm.threads().find((x) => x.id === id);
+      if (!cur || !box.isConnected) return;
+      box.querySelector('.mcc-flow').innerHTML = flowHtml(cur, cm.user());
+      box.querySelector('.mcc-d-head .mcc-st').outerHTML = statusPill(cur.status);
+      box.querySelector('[data-fld=status]').value = cur.status;
+      box.querySelector('[data-fld=deadline]').classList.toggle('late', !!isOverdue(cur));
+    };
+    box.querySelector('.mcc-flow').addEventListener('click', async (e) => {
+      const k = e.target.closest('[data-flow]')?.dataset.flow;
+      if (!k) return;
+      let why = '';
+      if (k === 'reject') {
+        why = prompt('Why is it not fixed? The responsible person sees this in Activity.', '');
+        if (why == null) return;
+        why = why.trim();
+        if (!why) { ctx.toast?.('Give a reason to reject the fix.', 'warn'); return; }
+      }
+      const done = await cm.update(id, { status: { resolve: 'resolved', approve: 'closed', reject: 'active', reopen: 'active' }[k] });
+      if (done && why) await cm.add({ text: `Rejected: ${why}`, parent: id });
+      repaint();
+    });
     box.querySelectorAll('[data-fld]').forEach((el) => el.addEventListener('change', async () => {
       const k = el.dataset.fld;
       let v = el.value.trim();
       if (k === 'notify') v = v.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+      if (k === 'deadline') { v = parseDate(v); if (v === null) { ctx.toast?.('Type the deadline as day/month/year, for example 02/05/2026.', 'warn'); return; } }
       if (k === 'title' && !v) { el.value = c.title; return; }
       if (JSON.stringify(v) === JSON.stringify(k === 'notify' ? (c.notify || []) : (c[k] || ''))) return;
       await cm.update(id, { [k]: v });
+      repaint();
       if (k === 'status' || k === 'notify') { const cur = cm.threads().find((x) => x.id === id); if (cur && (cur.notify || []).length && k === 'status') ctx.toast?.(`Status changed. Notify ${cur.notify.join(', ')}: click ✉ E-mail to send them a note.`, 'info', 5000); }
     }));
     box.querySelector('.mcc-d-title')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
@@ -712,7 +819,7 @@ export function createIssueUi(ctx) {
   }
   function mailIssue(c) {
     const t = c.target || {};
-    const body = [`Issue #${c.no}: ${c.title}`, `Status: ${STATUS_LABEL[c.status]}`, c.assignee ? `Responsible: ${c.assignee}` : '', c.deadline ? `Deadline: ${fmtDate(c.deadline)}` : '',
+    const body = [`Issue #${c.no}: ${c.title}`, `Status: ${STATUS_LABEL[c.status]}`, `Created by: ${c.createdBy}`, c.assignee ? `Responsible: ${c.assignee}` : '', c.deadline ? `Deadline: ${fmtDate(c.deadline)}` : '',
       `Location: ${targetLabel(t)}${t.storey ? ' · ' + t.storey : ''}`, t.guid ? `GlobalId: ${t.guid}` : '', '', c.text || '', '',
       `Open Model Compare > Comments > #${c.no} to see it in 3D.`].filter((x, i, a) => x !== '' || a[i - 1] !== '').join('\n');
     location.href = `mailto:?subject=${encodeURIComponent(`[Model Compare] #${c.no} ${c.title}`)}&body=${encodeURIComponent(body)}`;
@@ -722,7 +829,6 @@ export function createIssueUi(ctx) {
   async function openNew(preset = {}) {
     const nc = ctx.newContext();
     if (!nc) return;
-    if (!cm.ensureUser()) { ctx.toast?.('A name is needed to create an issue.', 'warn'); return; }
     fillPeople(cm);
     let shot = '';
     try { shot = ctx.snapshot() || ''; } catch (_) { shot = ''; }
@@ -732,8 +838,9 @@ export function createIssueUi(ctx) {
       <div class="bd">
         <div class="mcc-f" style="grid-template-columns:100px 1fr">
           <label>Title *</label><input type="text" data-n="title" value="${esc(preset.title || '')}" placeholder="Short title" />
-          <label>Responsible</label><input type="text" data-n="assignee" list="mccPeople" placeholder="Name" />
-          <label>Deadline</label><input type="date" data-n="deadline" />
+          <label>Created by *</label><input type="text" data-n="by" list="mccPeople" maxlength="60" value="${esc(cm.user())}" placeholder="Your name (remembered)" />
+          <label>Responsible</label><input type="text" data-n="assignee" list="mccPeople" placeholder="Who has to fix it" />
+          <label>Deadline</label>${dateHtml('data-n="deadline"', '')}
           <label>Notify</label><input type="text" data-n="notify" list="mccPeople" placeholder="Names, separated by commas" />
         </div>
         <div style="color:#64748b;font-size:11px;margin:6px 0 3px">Description</div>
@@ -745,16 +852,19 @@ export function createIssueUi(ctx) {
     d.showModal();
     const q = (n) => d.querySelector(`[data-n="${n}"]`);
     q('title').focus();
+    bindDate(d);
     return new Promise((resolve) => {
       const close = (r) => { d.close(); d.remove(); resolve(r); };
       d.querySelector('[data-x=no]').onclick = () => close(null);
       d.addEventListener('cancel', () => close(null));
       d.querySelector('[data-x=ok]').onclick = async () => {
-        const title = q('title').value.trim();
-        if (!title) { q('title').focus(); q('title').style.borderColor = '#dc2626'; return; }
+        const title = q('title').value.trim(), by = q('by').value.trim(), deadline = parseDate(q('deadline').value);
+        const bad = [['title', !title], ['by', !by], ['deadline', deadline === null]].filter(([n, no]) => { q(n).classList.toggle('bad', no); return no; });
+        if (bad.length) { q(bad[0][0]).focus(); return; }
+        if (by !== cm.user()) cm.setUser(by);
         const r = await cm.add({
           title, text: q('text').value, target: nc.target, view: nc.view,
-          assignee: q('assignee').value.trim(), deadline: q('deadline').value, notify: q('notify').value.split(/[,;]/).map((x) => x.trim()).filter(Boolean),
+          assignee: q('assignee').value.trim(), deadline, notify: q('notify').value.split(/[,;]/).map((x) => x.trim()).filter(Boolean),
           shot: shot && q('useShot')?.checked ? shot : ''
         });
         close(r);
@@ -765,7 +875,7 @@ export function createIssueUi(ctx) {
 
   // ---------------- full-screen table -----------------
   let ov = null;
-  const COLS = [['no', 'No.'], ['title', 'Title'], ['created', 'Created'], ['deadline', 'Deadline'], ['status', 'Status'], ['assignee', 'Responsible'], ['createdBy', 'Created by'], ['where', 'Location']];
+  const COLS = [['no', 'No.'], ['title', 'Title'], ['created', 'Created'], ['deadline', 'Deadline'], ['status', 'Status'], ['createdBy', 'Created by'], ['assignee', 'Responsible'], ['where', 'Location']];
   function sortVal(c, k) {
     if (k === 'no') return c.num;
     if (k === 'where') return targetLabel(c.target).toLowerCase();
@@ -798,7 +908,7 @@ export function createIssueUi(ctx) {
       ${list.map((c) => `<tr data-id="${esc(c.id)}" class="${c.id === ui.sel ? 'sel' : ''}"><td class="mcc-no">#${esc(c.no)}</td>
         <td class="t"><div>${esc(c.title)}</div>${c.replies.length ? `<small>💬 ${c.replies.length}</small>` : ''}</td>
         <td>${esc(fmtDate(c.created))}</td><td class="${isOverdue(c) ? 'mcc-late' : ''}">${esc(fmtDate(c.deadline))}</td><td>${statusPill(c.status)}</td>
-        <td>${c.assignee ? avatar(c.assignee) + ' ' + esc(c.assignee) : '<span style="color:#94a3b8">-</span>'}</td><td>${esc(c.createdBy)}</td><td class="t"><div>${esc(targetLabel(c.target))}</div></td></tr>`).join('')}
+        <td>${avatar(c.createdBy)} ${esc(c.createdBy)}</td><td>${c.assignee ? avatar(c.assignee) + ' ' + esc(c.assignee) : '<span class="mcc-none">Not assigned</span>'}</td><td class="t"><div>${esc(targetLabel(c.target))}</div></td></tr>`).join('')}
       </tbody></table>` : `<div class="empty">${all.length ? 'No issue matches the filters.' : 'No issues yet. Select an element (or a clash) and click + New issue.'}</div>`;
     ov.querySelectorAll('th[data-k]').forEach((th) => th.onclick = () => { ui.sort = { k: th.dataset.k, dir: ui.sort.k === th.dataset.k ? -ui.sort.dir : (th.dataset.k === 'no' ? -1 : 1) }; renderTable(); });
     ov.querySelectorAll('tbody tr').forEach((tr) => tr.onclick = () => { ui.sel = tr.dataset.id; ui.tab = 'shot'; renderTable(); });

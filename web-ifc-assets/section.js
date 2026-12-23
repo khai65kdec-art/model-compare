@@ -6,6 +6,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { axisOnScreen, dragAlong, turnByDrag } from './drag-axis.js';
 
 export function createSection(ctx0) {
   let ctx = ctx0;
@@ -635,7 +636,7 @@ export function createSection(ctx0) {
     boxUi.move.addEventListener('pointerdown', dragMove);
     boxUi.rot = document.createElement('button');
     boxUi.rot.className = 'boxTool';
-    boxUi.rot.title = 'Drag left / right to turn the box';
+    boxUi.rot.title = 'Drag around the box to turn it';
     boxUi.rot.textContent = '↻';
     boxUi.rot.addEventListener('pointerdown', dragRotate);
     $('center').append(boxUi.move, boxUi.rot);
@@ -654,12 +655,11 @@ export function createSection(ctx0) {
       const s = toScreen(p);
       const b = boxUi.faces[i];
       if (!s || s[0] < -20 || s[1] < -20 || s[0] > w + 20 || s[1] > h + 20) { b.style.display = 'none'; return; }
-      const s2 = toScreen(p.clone().addScaledVector(d, Math.max(0.5, half[ax] * 0.2)));
-      const ang = s2 ? Math.atan2(s2[1] - s[1], s2[0] - s[0]) : 0;
+      const dir = axisOnScreen(camera, p, d, w, h);
       b.style.display = 'grid';
       b.style.left = `${s[0]}px`;
       b.style.top = `${s[1]}px`;
-      b.firstChild.style.transform = `rotate(${ang}rad)`;
+      b.firstChild.style.transform = `rotate(${Math.atan2(dir.y, dir.x)}rad)`;
     });
     // move / rotate tools above the top-left corner
     const corner = c.clone().add(new THREE.Vector3(-half.x, half.y, -half.z).applyQuaternion(q));
@@ -687,17 +687,10 @@ export function createSection(ctx0) {
     const { c, half, q } = boxFrame();
     const d = faceDir(ax, sg, q);
     const p = c.clone().addScaledVector(d, half[ax]);
-    const rect = renderer.domElement.getBoundingClientRect();
-    const toPx = (v) => { v3.copy(v).project(camera); return new THREE.Vector2((v3.x + 1) / 2 * rect.width, (1 - v3.y) / 2 * rect.height); };
-    const L = Math.max(1, camera.position.distanceTo(p) * 0.1);
-    const dir = toPx(p.clone().addScaledVector(d, L)).sub(toPx(p));
-    const pxPerUnit = dir.length() / L;
-    dir.normalize();
-    const wpp = worldPerPx(p);
+    const axis = axisOnScreen(camera, p, d, renderer.domElement.clientWidth, renderer.domElement.clientHeight);
     const c0 = c.clone(), h0 = half[ax];
     trackDrag(e, (dx, dy) => {
-      let t = pxPerUnit > 8 ? (dx * dir.x + dy * dir.y) / pxPerUnit : -dy * wpp;
-      t = Math.max(t, 0.05 - 2 * h0); // keep at least 5 cm
+      const t = Math.max(dragAlong(axis, dx, dy), 0.05 - 2 * h0); // keep at least 5 cm
       const hNew = h0 + t / 2;
       const cNew = c0.clone().addScaledVector(d, t / 2);
       const hv = half.clone(); hv[ax] = hNew;
@@ -718,8 +711,11 @@ export function createSection(ctx0) {
   }
   function dragRotate(e) {
     const r0 = clip.boxRot || 0;
-    trackDrag(e, (dx) => {
-      let r = r0 - dx * 0.01;
+    const { c, half, q } = boxFrame();
+    const knob = c.clone().add(new THREE.Vector3(-half.x, half.y, -half.z).applyQuaternion(q));
+    const turned = turnByDrag(camera, c, knob, renderer.domElement.clientWidth, renderer.domElement.clientHeight);
+    trackDrag(e, (dx, dy) => {
+      let r = r0 + turned(dx, dy);
       const step = Math.PI / 2;
       const snap = Math.round(r / step) * step;
       if (Math.abs(r - snap) < 0.035) r = snap; // snap to 0 / 90 / 180 deg
@@ -753,22 +749,14 @@ export function createSection(ctx0) {
     renderList();
     const start = p.handle.position.clone();
     const n = p.plane.normal.clone();
-    const rect = renderer.domElement.getBoundingClientRect();
-    const toPx = (v) => { v3.copy(v).project(camera); return new THREE.Vector2((v3.x + 1) / 2 * rect.width, (1 - v3.y) / 2 * rect.height); };
-    const L = Math.max(1, camera.position.distanceTo(start) * 0.1);
-    const s0 = toPx(start), s1 = toPx(start.clone().addScaledVector(n, L));
-    const dir = s1.sub(s0);
-    const pxPerUnit = dir.length() / L;
-    dir.normalize();
-    const worldPerPx = 2 * camera.position.distanceTo(start) * Math.tan(camera.fov * Math.PI / 360) / rect.height;
+    const axis = axisOnScreen(camera, start, n, renderer.domElement.clientWidth, renderer.domElement.clientHeight);
     const x0 = e.clientX, y0 = e.clientY;
     let moved = false;
     const move = (ev) => {
       const dx = ev.clientX - x0, dy = ev.clientY - y0;
       if (!moved && Math.hypot(dx, dy) < 4) return;
       moved = true;
-      const t = pxPerUnit > 8 ? (dx * dir.x + dy * dir.y) / pxPerUnit : -dy * worldPerPx;
-      p.handle.position.copy(start).addScaledVector(n, t);
+      p.handle.position.copy(start).addScaledVector(n, dragAlong(axis, dx, dy));
       planeFromHandle(p);
       ctx.updateClipping();
       renderList(true);

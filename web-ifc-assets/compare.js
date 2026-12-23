@@ -31,6 +31,31 @@ function indexByGuid(elements) {
   return { map, duplicates };
 }
 
+/**
+ * Snapshot elements left without a partner by GUID. The add-in adds the link name to a GUID that occurs in two models of
+ * one snapshot (a model copied from another), so the same element can carry a longer GUID in one snapshot than in the
+ * other. The same model + Revit UniqueId, once on each side, is the same element.
+ */
+function pairByUid(elsA, elsB, mapA, mapB) {
+  const ofB = new Map(), usedA = new Set();
+  const left = (els, map, other) => {
+    const m = new Map();
+    for (const [guid, i] of map) {
+      const uid = els[i].uid;
+      if (!uid || other.has(guid)) continue;
+      const k = `${String(els[i]._src?.link || '').split(' : ')[0].trim().toLowerCase()}|${uid}`;
+      m.set(k, m.has(k) ? -1 : i);
+    }
+    return m;
+  };
+  const la = left(elsA, mapA, mapB);
+  if (la.size) for (const [k, b] of left(elsB, mapB, mapA)) {
+    const a = la.get(k) ?? -1;
+    if (a >= 0 && b >= 0) { ofB.set(b, a); usedA.add(a); }
+  }
+  return { ofB, usedA };
+}
+
 const collator = new Intl.Collator('en', { numeric: true }); // one collator: many times faster than localeCompare per pair
 const byText = (a, b) => (a === b ? 0 : collator.compare(a, b));
 
@@ -71,8 +96,9 @@ export function compareModels(elsA, elsB, opts = {}) {
     });
   };
 
+  const again = pairByUid(elsA, elsB, ia.map, ib.map);
   for (const [guid, b] of ib.map) {
-    const a = ia.map.has(guid) ? ia.map.get(guid) : -1;
+    const a = ia.map.has(guid) ? ia.map.get(guid) : again.ofB.get(b) ?? -1;
     if (a < 0) {
       push(guid, 'added', -1, b);
       continue;
@@ -116,7 +142,7 @@ export function compareModels(elsA, elsB, opts = {}) {
     push(guid, status, a, b, { deltaMm, changedKeys, geomReasons: reasons });
   }
   for (const [guid, a] of ia.map) {
-    if (!ib.map.has(guid)) push(guid, 'deleted', a, -1);
+    if (!ib.map.has(guid) && !again.usedA.has(a)) push(guid, 'deleted', a, -1);
   }
 
   items.sort((x, y) =>

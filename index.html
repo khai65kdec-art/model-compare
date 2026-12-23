@@ -30,9 +30,6 @@
 
     /* header */
     /* shell: identical header geometry on every page (also injected by layout.js) */
-    header { height: 92px; align-content: flex-start; overflow: hidden; }
-    header::before { content: ""; width: 0; height: 44px; }
-    @media (max-width: 1300px) { header { overflow-y: auto; } }
     @media (min-width: 1751px) { #brandSub { display: block; white-space: nowrap; } }
     #brandSub::after { /* longest subtitle reserves the width */ content: "Compare 2 IFC versions \00b7  jump Section Box to Revit"; display: block; height: 0; overflow: hidden; visibility: hidden; }
     @media (max-width: 1750px) { header .brand small, header .brand b { display: none !important; } header .brand { padding-right: 4px; } }
@@ -168,7 +165,7 @@
     .secRow.on { border-color: var(--accent); background: var(--accent-soft); }
     .secRow .secName { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
     .secRow input[type=number] { padding: 2px 4px; font-size: 12px; }
-    #viewSel { border: 1px solid var(--line); border-radius: 7px; padding: 3px 4px; max-width: 150px; background: #fff; }
+    #viewSel, #detailLevel { border: 1px solid var(--line); border-radius: 7px; padding: 3px 4px; max-width: 150px; background: #fff; }
     #rubber { position: absolute; display: none; border: 1px solid #2563eb; background: rgba(37,99,235,.08); pointer-events: none; }
     /* left tabs + filters */
     #tabChanges { display: flex; flex-direction: column; min-height: 0; flex: 1; }
@@ -281,33 +278,40 @@
       <div><div class="fname" id="nameB">Choose new IFC</div><div class="fmeta" id="metaB">Drag & drop or click to browse</div></div>
       <input type="file" id="fileB" accept=".ifc,.gz,.json" hidden />
     </label>
-    <div class="field cmpOnly" title="Moves / size changes below this are treated as unchanged">
-      <span>Tolerance</span>
-      <select id="tolerance">
-        <option value="1">1 mm</option>
-        <option value="5" selected>5 mm</option>
-        <option value="10">10 mm</option>
-        <option value="25">25 mm</option>
-        <option value="50">50 mm</option>
-      </select>
-    </div>
-    <button class="btn primary" id="btnCompare">Compare</button>
+    <span class="split">
+      <button class="btn primary" id="btnCompare">Compare</button>
+      <span class="mm cmpOnly"><button class="btn primary mmBtn" id="mmCompare" title="Compare options (tolerance)" aria-label="Compare options">▾</button><div class="mmPop" data-keep>
+        <label class="mmRow" title="Moves / size changes below this are treated as unchanged"><span>Tolerance</span>
+          <select id="tolerance">
+            <option value="1">1 mm</option>
+            <option value="5" selected>5 mm</option>
+            <option value="10">10 mm</option>
+            <option value="25">25 mm</option>
+            <option value="50">50 mm</option>
+          </select>
+        </label>
+      </div></span>
+    </span>
     <button class="btn" id="btnSnap" title="Revit snapshots: compare versions of a (cloud) model without exporting IFC">Snapshots</button>
-    <button class="btn" id="btnSettings" title="Ignored parameters, Section Box padding">⚙ Settings</button>
-
     <div class="spacer"></div>
-
-    <button class="btn" id="btnToggleLeft" title="Show/hide list">☰</button>
-    <button class="btn" id="btnToggleRight" title="Show/hide details panel">▤</button>
-    <button class="btn" id="btnLayout" title="Panel layout: one on each side, both on one side (stacked or tabs), swap sides">⊞ Layout</button>
-    <button class="btn" id="btnFocus" title="Hide both panels, viewport fills the window (key H)">⛶ Focus</button>
-    <div class="modeSw" id="themeSw" title="Colour theme"><button data-theme="light" title="Light" aria-label="Light theme">☀</button><button data-theme="dark" title="Dark" aria-label="Dark theme">☾</button><button data-theme="system" title="System: follow the device setting" aria-label="System theme">Auto</button></div>
-    <button class="btn green" id="btnExport" title="Export Excel report (.xlsx)">Export Excel</button>
-    <button class="btn green" id="btnPdf" title="PDF report: summary + one page per change location with 3D pictures">PDF report</button>
-    <button class="btn" id="btnColorize" title="Colour changed elements in Revit view Model_Compare_SectionBox">Colorize Revit</button>
-    <button class="btn" id="btnClearColors" title="Clear colours in Revit">Clear colours</button>
     <button class="btn revit" id="btnJump" title="Open a Section Box around the selected element(s) in Revit (key J)">Jump to Revit ➜</button>
-    <span class="pill" id="bridgePill" title="Revit connection"><span class="dot" id="bridgeDot"></span><span id="bridgeText">Revit: checking...</span></span>
+    <span class="mm"><button class="btn mmBtn" id="mmRevit"><span class="dot" id="bridgeDot"></span> Revit ▾</button><div class="mmPop">
+      <span class="pill" id="bridgePill" title="Revit connection"><span id="bridgeText">Revit: checking...</span></span>
+      <button class="btn" id="btnColorize" title="Colour changed elements in Revit view Model_Compare_SectionBox">Colorize Revit</button>
+      <button class="btn" id="btnClearColors" title="Clear colours in Revit">Clear colours</button>
+    </div></span>
+    <span class="mm"><button class="btn mmBtn" id="mmExport">Export ▾</button><div class="mmPop">
+      <button class="btn" id="btnExport" title="Export Excel report (.xlsx)">Excel report (.xlsx)</button>
+      <button class="btn" id="btnPdf" title="PDF report: summary + one page per change location with 3D pictures">PDF report</button>
+    </div></span>
+    <span class="mm"><button class="btn mmBtn" id="mmMore" title="Settings, panels, theme" aria-label="More">⋯</button><div class="mmPop">
+      <button class="btn" id="btnSettings" title="Ignored parameters, Section Box padding">⚙ Settings</button>
+      <button class="btn" id="btnLayout" title="Panel layout: one on each side, both on one side (stacked or tabs), swap sides">⊞ Panel layout...</button>
+      <button class="btn" id="btnFocus" title="Hide both panels, viewport fills the window (key H)">⛶ Focus (H)</button>
+      <button class="btn" id="btnToggleLeft" title="Show/hide list">☰ Show / hide list</button>
+      <button class="btn" id="btnToggleRight" title="Show/hide details panel">▤ Show / hide details</button>
+      <div class="modeSw" id="themeSw" title="Colour theme"><button data-theme="light" title="Light" aria-label="Light theme">☀</button><button data-theme="dark" title="Dark" aria-label="Dark theme">☾</button><button data-theme="system" title="System: follow the device setting" aria-label="System theme">Auto</button></div>
+    </div></span>
   </header>
   <script>(function(){try{if(localStorage.getItem("sgv.mode")==="view"){document.body.classList.add("view-mode");var b=document.querySelectorAll("#modeSw button[data-mode]");for(var i=0;i<b.length;i++)b[i].classList.toggle("on",b[i].dataset.mode==="view");}}catch(e){}})();</script>
 
@@ -322,7 +326,7 @@
         </div>
         <div class="section row-flex" style="gap:6px">
           <select id="cmtFilter" class="full"><option value="active">Active</option><option value="resolved">Resolved</option><option value="closed">Closed</option><option value="all">All</option></select>
-          <select id="cmtWho" class="full"><option value="">Anyone</option><option value="me">Mine</option><option value="late">Overdue</option></select>
+          <select id="cmtWho" class="full"><option value="">Anyone</option><option value="me">I am responsible</option><option value="by">Created by me</option><option value="late">Overdue</option></select>
         </div>
         <div class="section" style="padding-top:0"><input type="search" id="cmtSearch" style="width:100%" placeholder="Search issues..." /></div>
         <div id="cmtList" class="mcc-list"></div>
@@ -344,20 +348,25 @@
       <div id="tabChanges">
       <div class="section cmpOnly">
         <div class="stats">
-          <button class="stat" data-status="added"><span><span class="dot" style="background:var(--added)"></span>Added</span><b id="cnt-added">0</b></button>
-          <button class="stat" data-status="deleted"><span><span class="dot" style="background:var(--deleted)"></span>Deleted</span><b id="cnt-deleted">0</b></button>
-          <button class="stat" data-status="mod_geom"><span><span class="dot" style="background:var(--mod_geom)"></span>Geometry changed</span><b id="cnt-mod_geom">0</b></button>
-          <button class="stat" data-status="mod_param"><span><span class="dot" style="background:var(--mod_param)"></span>Parameters changed</span><b id="cnt-mod_param">0</b></button>
-          <button class="stat off" data-status="unchanged" style="grid-column: span 2"><span><span class="dot" style="background:var(--unchanged)"></span>Unchanged (hidden in list)</span><b id="cnt-unchanged">0</b></button>
+          <button class="stat" data-status="added" title="Added (click to show / hide)"><span><span class="dot" style="background:var(--added)"></span>Added</span><b id="cnt-added">0</b></button>
+          <button class="stat" data-status="deleted" title="Deleted (click to show / hide)"><span><span class="dot" style="background:var(--deleted)"></span>Deleted</span><b id="cnt-deleted">0</b></button>
+          <button class="stat" data-status="mod_geom" title="Geometry changed (click to show / hide)"><span><span class="dot" style="background:var(--mod_geom)"></span>Geometry</span><b id="cnt-mod_geom">0</b></button>
+          <button class="stat" data-status="mod_param" title="Parameters changed (click to show / hide)"><span><span class="dot" style="background:var(--mod_param)"></span>Params</span><b id="cnt-mod_param">0</b></button>
+          <button class="stat off" data-status="unchanged" title="Unchanged (hidden in list until clicked)"><span><span class="dot" style="background:var(--unchanged)"></span></span><b id="cnt-unchanged">0</b></button>
         </div>
       </div>
       <div class="section" style="display:grid; gap:6px">
-        <input type="search" id="search" placeholder="Search name, GUID, ElementId, class, storey..." />
+        <div class="row-flex">
+          <input type="search" id="search" placeholder="Search name, ID..." title="Search name, GUID, ElementId, class, storey" />
+          <span class="mm"><button class="btn small mmBtn" id="mmFilter" title="Show / hide by model, discipline, category, type and level">Filter ▾</button><div class="mmPop mmTree" data-keep>
+            <div id="visTree" class="vt" hidden></div>
+            <div class="mmEmpty">Load a model to filter it.</div>
+          </div></span>
+        </div>
         <div class="row-flex" style="display:none">
           <select class="full" id="filterStorey"><option value="">All storeys</option></select>
           <select class="full" id="filterClass"><option value="">All IFC classes</option></select>
         </div>
-        <div id="visTree" class="vt" hidden></div>
         <div class="row-flex">
           <select class="full" id="groupBy">
             <option value="">No grouping</option>
@@ -386,25 +395,32 @@
       <div id="discLegend" aria-label="Colour legend"></div>
       <div class="hud" id="hudTop">
         <div>
-          <button class="btn" data-cam="iso">3D</button>
-          <button class="btn" data-cam="top">Top</button>
-          <button class="btn" data-cam="front">Front</button>
-          <button class="btn" data-cam="right">Right</button>
-          <button class="btn" id="btnFitAll">Fit all</button>
-          <button class="btn" id="btnFitSel" title="Zoom to selection (key F)">Fit selection</button>
+          <span class="mm"><button class="btn mmBtn" id="mmCam" title="Camera: 3D, top, front, right, fit selection">3D view ▾</button><div class="mmPop">
+            <button class="btn" data-cam="iso">3D</button>
+            <button class="btn" data-cam="top">Top</button>
+            <button class="btn" data-cam="front">Front</button>
+            <button class="btn" data-cam="right">Right</button>
+            <button class="btn" id="btnFitSel" title="Zoom to selection (key F)">Fit selection</button>
+          </div></span>
+          <button class="btn" id="btnFitAll" title="Fit all">Fit</button>
           <button class="btn" id="btnMeasure" title="Measure distance between 2 points">📏 Measure</button>
-        </div>
-        <div>
-          <label class="cmpOnly" title="Show old position (A) of geometry-changed elements"><input type="checkbox" id="ghost" checked /> Old position</label>
-          <label class="cmpOnly" title="Opacity of unchanged elements">Unchanged <input type="range" id="opacity" min="0" max="100" value="25" /></label>
-          <button class="btn" id="btnCut" title="Cut: click a face of the model to cut there">✂ Cut</button>
-          <select id="colorMode" title="Colours in 3D: the model's own colours, or by discipline (like Dalux)"><option value="original">🎨 Original</option><option value="discipline">🎨 Discipline</option></select>
+          <select id="detailLevel" title="Detail level of the 3D view. Medium and Coarse are lighter, simplified shapes made from Fine, not Revit's own Coarse / Medium. Compare and Clash results do not change."><option value="coarse">Detail: Coarse</option><option value="medium">Detail: Medium</option><option value="fine" selected>Detail: Fine</option></select>
+          <span class="mm" data-mark="btnCut btnSection"><button class="btn mmBtn" id="mmCut">✂ Cut ▾</button><div class="mmPop">
+            <button class="btn" id="btnCut" title="Cut: click a face of the model to cut there">✂ Cut by face</button>
+            <button class="btn" id="btnSection" title="List of cuts, Section Box, ignored categories">☰ Cuts and Section Box</button>
+          </div></span>
+          <span class="mm"><button class="btn mmBtn" id="mmDisplay">Display ▾</button><div class="mmPop" data-keep>
+            <label class="cmpOnly" title="Show old position (A) of geometry-changed elements"><input type="checkbox" id="ghost" checked /> Old position</label>
+            <label class="cmpOnly" title="Opacity of unchanged elements">Unchanged <input type="range" id="opacity" min="0" max="100" value="25" /></label>
+            <select id="colorMode" title="Colours in 3D: the model's own colours, or by discipline (like Dalux)"><option value="original">🎨 Original</option><option value="discipline">🎨 Discipline</option></select>
+          </div></span>
+          <span class="mm"><button class="btn mmBtn" id="mmViews">Views ▾</button><div class="mmPop" data-keep>
+            <select id="viewSel" title="Saved views (camera, cuts, filters)"><option value="">Views...</option></select>
+            <button class="btn" id="btnViewSave" title="Save the current view">💾 Save this view</button>
+            <button class="btn" id="btnViewDel" title="Delete the chosen view">🗑 Delete chosen view</button>
+          </div></span>
           <button class="btn" id="btnUndo" title="Undo (Ctrl+Z)" disabled>↶</button>
           <button class="btn" id="btnRedo" title="Redo (Ctrl+Y)" disabled>↷</button>
-          <button class="btn" id="btnSection" title="List of cuts, Section Box, ignored categories">☰ Cuts</button>
-          <select id="viewSel" title="Saved views (camera, cuts, filters)"><option value="">Views...</option></select>
-          <button class="btn" id="btnViewSave" title="Save the current view">💾</button>
-          <button class="btn" id="btnViewDel" title="Delete the chosen view">🗑</button>
         </div>
       </div>
       <div class="hud" id="hudSection">
@@ -486,6 +502,10 @@
 <dialog id="settings">
   <div class="dh">Settings</div>
   <div class="db">
+    <div class="row-flex">
+      <div style="flex:1"><b>Project</b><br /><small>Models with their newest snapshot, people, and who did what and when.</small></div>
+      <button class="btn" id="setProject" type="button">Open...</button>
+    </div>
     <div>
       <b>Parameters ignored when comparing</b><br />
       <small>One pattern per line (regular expression, case-insensitive), matched against parameter names in the form <span class="mono">Pset.Name</span>. Examples: <span class="mono">^\[Type\]</span> ignores all Type parameters, <span class="mono">\.Mark$</span>, <span class="mono">Phase</span>.</small>

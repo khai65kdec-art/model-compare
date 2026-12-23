@@ -35,7 +35,7 @@ const addText = (p, kind, text) => { files[p] = { kind, type: 'text/javascript',
 
 // ES modules (imports are resolved at runtime by the loader)
 const MODULES = [
-  'compare.js', 'bridge.js', 'layout.js', 'shell.js', 'projects.js', 'vistree.js', 'discipline-colors.js', 'history.js', 'snapshot.js', 'lod.js', 'lattice.js', 'snapcache.js', 'vendor/meshopt_simplifier.js', 'xlsx.js', 'section.js', 'filters.js', 'clash-engine.js', 'comments.js',
+  'compare.js', 'bridge.js', 'layout.js', 'shell.js', 'projects.js', 'project-page.js', 'vistree.js', 'discipline-colors.js', 'history.js', 'snapshot.js', 'lod.js', 'detail-level.js', 'menus.js', 'lattice.js', 'snapcache.js', 'vendor/meshopt_simplifier.js', 'xlsx.js', 'section.js', 'drag-axis.js', 'filters.js', 'clash-engine.js', 'comments.js',
   'three/three.module.js', 'three/three.core.js',
   'three/addons/controls/OrbitControls.js', 'three/addons/controls/TransformControls.js',
   'three/addons/lines/LineMaterial.js', 'three/addons/lines/LineSegments2.js', 'three/addons/lines/LineSegmentsGeometry.js',

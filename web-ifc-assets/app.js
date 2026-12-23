@@ -13,7 +13,10 @@ import { createLocations } from './locations.js';
 import { initLayout } from './layout.js';
 import { initShell, isClashOpen } from './shell.js';
 import { createHistory } from './history.js';
+import { DETAIL_LEVELS, levelMesh } from './detail-level.js';
+import { initMenus } from './menus.js';
 import { createSnapshotManager } from './projects.js';
+import { createProjectWindow } from './project-page.js';
 import { loadRaw, saveRaw, loadFit, saveFit, cacheInfo, clearCache } from './snapcache.js';
 import { LOD_VERSION } from './lod.js';
 import { SNAPSHOT_RE, readSnapshotFile, snapshotToParsed, fmtTaken, alignLinks, geometryReady, mergeSnapshots, borrowShapes, dropRepeatedModels } from './snapshot.js';
@@ -56,6 +59,7 @@ const state = {
   rightTab: 'detail',
   mode: localStorage.getItem('sgv.mode') === 'view' ? 'view' : 'compare',
   stashA: null,          // compare file A kept aside while in View mode
+  detailLevel: DETAIL_LEVELS.includes(localStorage.getItem('mc.detaillevel')) ? localStorage.getItem('mc.detaillevel') : 'fine',
   colorMode: localStorage.getItem('sgv.colormode') === 'discipline' ? 'discipline' : 'original' // 3D colours: model's own / by discipline
 };
 const isView = () => state.mode === 'view';
@@ -285,11 +289,13 @@ function buildBatch(parsed) {
   // the simplified buffers and the simplifier's working copies were copied into the batch: do not keep a second copy
   // (the original mesh, mv / mi, stays for full detail on selection)
   for (const el of parsed.elements) { const g = el.lodGroup; if (g) { g.out = null; g.pos = null; g.idx = null; } }
-  batch.setColorAt(0, ifcColor(1)); // creates the colour texture
+  if (parsed.elements.length) batch.setColorAt(0, ifcColor(1)); // creates the colour texture
   parsed.byInstance = [];
   parsed.elements.forEach((el, i) => { parsed.byInstance[el.instanceId] = i; });
   parsed.lodCount = lod;
   parsed.detail = new Map(); // lodGroup -> full-detail geometry id
+  parsed.shownLevel = 'fine';
+  parsed.levelIds = null; // detail level -> Map(Fine geometry id -> lighter geometry id)
   parsed.detailOn = new Set(); // element indices drawn in full detail now
   return batch;
 }
@@ -301,10 +307,121 @@ function geomOf(parsed, el) {
 const ZERO3 = [0, 0, 0];
 const offOf = (el) => el.off || ZERO3;
 
+// Detail level (Coarse / Medium / Fine): the same instances with lighter shapes, kept in the same batch. Nothing is loaded
+// again, and selection, colours, cuts and hidden elements stay as they are. The lighter shapes are made once per level.
+function baseGeomId(parsed, el) {
+  return parsed.levelIds?.[state.detailLevel]?.get(el.geometryId) ?? el.geometryId;
+}
+const levelReady = (parsed) => state.detailLevel === 'fine' || !!parsed.levelIds?.[state.detailLevel];
+async function makeLevel(parsed, level, stillWanted) {
+  await geometryReady;
+  const batch = parsed.batch;
+  const made = [];
+  const seen = new Set();
+  let nVert = 0, nIdx = 0, t0 = performance.now();
+  for (const el of parsed.elements) {
+    if (seen.has(el.geometryId)) continue;
+    seen.add(el.geometryId);
+    if (performance.now() - t0 > 60) {
+      await new Promise((r) => setTimeout(r, 0));
+      if (!stillWanted() || parsed.batch !== batch) return false;
+      t0 = performance.now();
+    }
+    // read the arrays again after every pause: full-detail shapes can be added or moved meanwhile
+    const r = batch.getGeometryRangeAt(el.geometryId), at = batch.geometry.attributes;
+    if (!r || r.indexCount <= 36) continue;
+    const a = r.vertexStart * 3, b = (r.vertexStart + r.vertexCount) * 3;
+    const indices = batch.geometry.index.array.slice(r.indexStart, r.indexStart + r.indexCount);
+    for (let i = 0; i < indices.length; i++) indices[i] -= r.vertexStart;
+    const m = levelMesh({ positions: at.position.array.slice(a, b), colors: at.color.array.slice(a, b), indices }, level, el.lodGroup);
+    if (!m) continue;
+    made.push([el.geometryId, m]);
+    nVert += m.positions.length / 3;
+    nIdx += m.indices.length;
+  }
+  if (!stillWanted() || parsed.batch !== batch) return false;
+  const ids = new Map();
+  if (made.length) {
+    new ArrayBuffer((batch.geometry.attributes.position.count + nVert) * 18 + (batch.geometry.index.count + nIdx) * 4); // fails here, before the drawn model is touched, when memory is short
+    // grown by exactly what is added, so the room kept for full-detail shapes stays free
+    batch.setGeometrySize(batch.geometry.attributes.position.count + nVert, batch.geometry.index.count + nIdx);
+    for (const [fineId, m] of made) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3, true));
+      g.setAttribute('color', new THREE.BufferAttribute(m.colors, 3, true));
+      g.setIndex(new THREE.BufferAttribute(m.indices, 1));
+      ids.set(fineId, batch.addGeometry(g));
+    }
+  }
+  (parsed.levelIds ||= {})[level] = ids;
+  return true;
+}
+const openModels = () => [...new Set([state.sides.A.parsed, state.sides.B.parsed])].filter((p) => p?.batch);
+/** Draws every element of the open models at the chosen level. */
+function showLevel() {
+  for (const p of openModels()) {
+    if (p.shownLevel === state.detailLevel || !levelReady(p)) continue;
+    for (const el of p.elements) p.batch.setGeometryIdAt(el.instanceId, baseGeomId(p, el));
+    p.detailOn.clear();
+    p.shownLevel = state.detailLevel;
+    if (p.edges || edgesFor === p) buildEdges(p); // also when they were still being built from the previous shapes
+  }
+}
+let levelJob = 0;
+let levelBusy = false;
+/** Makes the lighter shapes of the chosen level where they are missing. False when another choice came in between. */
+async function prepareLevel() {
+  const job = ++levelJob;
+  for (const p of openModels()) {
+    if (!levelReady(p) && !(await makeLevel(p, state.detailLevel, () => job === levelJob))) return false;
+  }
+  if (job !== levelJob) return false;
+  showLevel();
+  return true;
+}
+function rememberLevel(level) {
+  state.detailLevel = DETAIL_LEVELS.includes(level) ? level : 'fine';
+  try { localStorage.setItem('mc.detaillevel', state.detailLevel); } catch (_) { /* ignore */ }
+  $('detailLevel').value = state.detailLevel;
+  if (state.measuring) $('measureInfo').textContent = measureStart();
+}
+async function setDetailLevel(level) {
+  rememberLevel(level);
+  const wait = openModels().some((p) => !levelReady(p));
+  if (!wait) {
+    levelJob++;
+    showLevel();
+    applyVisuals();
+    if (levelBusy) { levelBusy = false; busy(false); } // it replaced a choice that was still being prepared
+    return;
+  }
+  levelBusy = true;
+  busy(true, 'Preparing the detail level...');
+  await new Promise((r) => setTimeout(r, 20));
+  try {
+    if (!(await prepareLevel())) return; // the newer choice finishes the work
+    applyVisuals();
+  } catch (err) { levelFailed(err); applyVisuals(); }
+  levelBusy = false;
+  busy(false);
+}
+function levelFailed(err) {
+  console.error(err);
+  rememberLevel('fine');
+  showLevel();
+  toast('This detail level could not be prepared (not enough memory). The model is shown at Fine.', 'warn', 8000);
+}
+/** For a model that was just read: draw it at the chosen level from the start. */
+async function levelForNewModel() {
+  try { await prepareLevel(); } catch (err) { levelFailed(err); }
+}
+
 // Full detail for what the user is looking at: selected elements, and everything visible once few are left
 // (isolate, filters, section box hiding the rest). The rest of a heavy model stays simplified.
 const DETAIL_VISIBLE_MAX = 3000;
 function updateDetail() {
+  if (state.detailLevel !== 'fine') return; // the user asked for lighter shapes, also for few or selected elements
   // parsed model -> element indices to draw in full detail (in View mode A and B are the same model)
   const want = new Map();
   for (const k of ['A', 'B']) {
@@ -547,6 +664,7 @@ function applyVisuals() {
 const EDGE_ANGLE = 35;
 const EDGE_MAX_VERTS = 12e6;
 let edgeJob = 0;
+let edgesFor = null; // the model whose edges are being built now
 function disposeEdges(parsed) {
   const e = parsed?.edges;
   if (!e) return;
@@ -558,6 +676,7 @@ function disposeEdges(parsed) {
 }
 async function buildEdges(parsed) {
   const job = ++edgeJob;
+  edgesFor = parsed;
   disposeEdges(parsed);
   const batch = parsed.batch;
   const srcPos = batch.geometry.attributes.position.array;
@@ -597,6 +716,7 @@ async function buildEdges(parsed) {
     total += a.length / 3;
   }
   if (job !== edgeJob || !parsed.batch) return;
+  edgesFor = null;
   const P = new Float32Array(total * 3);
   const I = new Float32Array(total);
   let o = 0;
@@ -917,6 +1037,7 @@ renderer.domElement.addEventListener('wheel', (e) => {
 }, { capture: true, passive: true });
 
 // ---------------- measure -----------------
+const measureStart = () => 'Measure: click the 1st point on the model' + (state.detailLevel === 'fine' ? '' : ' (simplified shapes: set Detail to Fine for exact sizes)');
 let measurePts = [];
 function addMeasurePoint(p) {
   measurePts.push(p.clone());
@@ -947,7 +1068,7 @@ function setMeasuring(on) {
   state.measuring = on;
   $('btnMeasure').classList.toggle('on', on);
   $('measureInfo').style.display = on ? 'block' : 'none';
-  $('measureInfo').textContent = 'Measure: click the 1st point on the model';
+  $('measureInfo').textContent = measureStart();
   if (!on) {
     for (const c of [...measureGroup.children]) { measureGroup.remove(c); c.geometry.dispose(); c.material.dispose(); }
     measurePts = [];
@@ -1098,7 +1219,7 @@ function parseInWorker(side, file, origin) {
     };
     worker.onerror = (err) => {
       worker.terminate();
-      reject(new Error(err.message || 'Web worker error'));
+      reject(new Error(err.message || 'a file of the web app could not be loaded. It was moved or updated: click Reload in Revit (Model Compare), then refresh this page.'));
     };
     worker.postMessage({ side, file, origin });
   });
@@ -1178,6 +1299,7 @@ async function ensureParsed() {
   // a side read for another partner may have left out other links: read it again when that changed
   if (A.snapRaw && B.snapRaw && A.snapRaw !== B.snapRaw && !isView()) {
     const al = alignLinks(A.snapRaw, B.snapRaw);
+    if (!al.common) throw Object.assign(new Error(`These two snapshots have no model in common, so there is nothing to compare.\nA (old): ${al.namesA.join(', ')}\nB (new): ${al.namesB.join(', ')}\nChoose two snapshots that were taken with the same models ticked.`), { plain: true });
     if (A.parsed && A.parsed.skipSig !== skipSig(al.skipA)) { disposeBatch(A.parsed); A.parsed = null; }
     if (B.parsed && B.parsed.skipSig !== skipSig(al.skipB)) { disposeBatch(B.parsed); B.parsed = null; }
   }
@@ -1220,6 +1342,7 @@ async function runCompare() {
   try {
     if (needParse) busy(true, 'Reading IFC files (large files can take 1-2 minutes)...');
     await ensureParsed();
+    await levelForNewModel();
     busy(true, 'Comparing...');
     await new Promise((r) => setTimeout(r, 20));
     recompare(true);
@@ -1228,7 +1351,7 @@ async function runCompare() {
     const boxedNote = takeBoxedNote();
     toast(`Compare done: ${fmtNum(c.added)} added, ${fmtNum(c.deleted)} deleted, ${fmtNum(c.mod_geom)} geometry changed, ${fmtNum(c.mod_param)} parameters changed.` +
       (bothSnapshotsOrIfc() ? '' : '\nOne side is a snapshot and the other an IFC file: geometry changes are not compared.') +
-      (state.linkNote ? `\nLinked models in only one of the two snapshots were left out: ${state.linkNote.join(', ')}.` : '') +
+      (state.linkNote ? `\nNot compared, because only one of the two snapshots contains it: ${state.linkNote.join(', ')}.` : '') +
       (state.noise.length ? `\n${state.noise.length === 1 ? 'One parameter' : `${state.noise.length} parameters`} changed on many elements at once: click "Noise" above the list to see ${state.noise.length === 1 ? 'it' : 'them'}.` : '') + boxedNote, 'success', bothSnapshotsOrIfc() && !state.linkNote && !boxedNote && !state.noise.length ? 6000 : 12000);
   } catch (err) {
     console.error(err);
@@ -1237,7 +1360,7 @@ async function runCompare() {
     if (/memory|allocation|Array buffer/i.test(msg)) {
       toast('The browser ran out of memory reading the file. Close other tabs, use 64-bit Chrome/Edge, or export only the part of the IFC you need.', 'error', 12000);
     } else {
-      toast('IFC read error: ' + msg, 'error', 12000);
+      toast(err?.plain ? msg : (bothSnapshotsOrIfc() && state.sides.A.snapRaw ? 'Compare error: ' : 'IFC read error: ') + msg, 'error', err?.plain ? 20000 : 12000);
     }
   }
 }
@@ -1263,6 +1386,8 @@ async function openView() {
       noteBoxed(r);
       setSideMeta('B', `${fmtNum(r.stats.elements)} elements · ${r.schema || 'IFC'} · ${B.coordinateBase || ''}`);
     }
+    if (!isView()) { busy(false); return; }
+    await levelForNewModel();
     if (!isView()) { busy(false); return; }
     state.sides.A.parsed = B.parsed;
     state.sides.A.file = B.file;
@@ -1310,7 +1435,8 @@ function clearResults() {
   redraw();
 }
 
-function setMode(mode, init) {
+/** @param quiet the caller loads another model right after: do not open or compare the ones that are here */
+function setMode(mode, init, quiet) {
   if (!init && mode === state.mode) return;
   state.mode = mode;
   try { localStorage.setItem('sgv.mode', mode); } catch (_) { /* ignore */ }
@@ -1338,12 +1464,13 @@ function setMode(mode, init) {
   if (mode === 'view') {
     if (A.parsed && A.parsed !== B.parsed) { state.stashA = { file: A.file, parsed: A.parsed, coordinateBase: A.coordinateBase, snapRaw: A.snapRaw }; }
     clearResults();
-    if (B.file) openView();
+    if (B.file && !quiet) openView();
   } else {
     if (A.parsed === B.parsed) { A.parsed = null; A.file = null; A.snapRaw = null; }
     if (state.stashA) { Object.assign(A, state.stashA); state.stashA = null; }
     $('nameA').textContent = A.file ? A.file.name : 'Choose old IFC';
     clearResults();
+    if (quiet) return;
     if (A.parsed && B.parsed) {
       if (A.parsed.origin.join() === B.parsed.origin.join()) recompare(false);
       else runCompare();
@@ -2030,8 +2157,24 @@ function jumpSection(list) {
   return sceneBoxToSection(sel.expandByScalar(padMetres()), 0);
 }
 
-async function jumpToRevit() {
-  if (!state.selected.size) {
+/** The way the web looks at the model (IFC axes), so Revit shows it from the same side. */
+function viewDirection() {
+  camera.updateMatrixWorld(); // the camera may have been moved since the last frame (issue view)
+  const e = camera.matrixWorld.elements, v = (x, y, z) => ({ x, y: -z, z: y });
+  return { forward: v(-e[8], -e[9], -e[10]), up: v(e[4], e[5], e[6]) };
+}
+/** Jump of an issue without an element, or whose element is not in this model: the Section Box of the issue. */
+function jumpToIssue(c) {
+  if (!state.items.length) { toast('Open the model of this issue first, so its place in Revit can be found.', 'warn', 6000); return; }
+  if (!c.view?.box) { toast('This issue has no element in the open model and no Section Box to jump to.', 'warn', 6000); return; }
+  const b = webBoxBounds(), p = sceneToMm(b.min), q = sceneToMm(b.max);
+  const bboxMm = { minX: Math.min(p.x, q.x), minY: Math.min(p.y, q.y), minZ: Math.min(p.z, q.z), maxX: Math.max(p.x, q.x), maxY: Math.max(p.y, q.y), maxZ: Math.max(p.z, q.z) };
+  jumpToRevit({ items: [{ name: c.target?.name || 'Issue', foreign: true, status: null, bboxMm }], section: sceneBoxToSection(clip.box, clip.boxRot) });
+}
+
+async function jumpToRevit(place = null) {
+  if (!place?.items) place = null; // also used as a click handler
+  if (!place && !state.selected.size) {
     toast('Select an element before jumping.', 'warn');
     return;
   }
@@ -2039,13 +2182,14 @@ async function jumpToRevit() {
     toast('Revit is running the old add-in. Close Revit, run Install-ModelCompare.bat, then reopen Revit.', 'warn', 9000);
     return;
   }
-  const list = [...state.selected].slice(0, MAX_JUMP_ITEMS).map((i) => state.items[i]);
-  const allDeleted = list.every((x) => x.status === 'deleted');
+  const list = place ? [] : [...state.selected].slice(0, MAX_JUMP_ITEMS).map((i) => state.items[i]);
+  const allDeleted = list.length > 0 && list.every((x) => x.status === 'deleted');
   const payload = {
-    items: list.map(itemPayload),
+    items: place ? place.items : list.map(itemPayload),
     anchors: state.anchors,
     padMm: Number(state.settings.padMm) || 0,
-    section: jumpSection(list),
+    section: place ? place.section : jumpSection(list),
+    view: viewDirection(),
     colorize: !!state.settings.colorOnJump,
     coordinateBase: (allDeleted ? state.sides.A.coordinateBase : state.sides.B.coordinateBase) || null,
     sourceFile: state.sides.B.file?.name || ''
@@ -2474,6 +2618,11 @@ function applyView(v) {
   }
   $('boxOn').checked = clip.boxOn;
   updateClipping();
+  // end the after-swing of a mouse drag; it would turn the restored view a few degrees further
+  const swing = controls.enableDamping;
+  controls.enableDamping = false;
+  controls.update();
+  controls.enableDamping = swing;
   camera.position.copy(section.sceneFromMm(v.camera));
   controls.target.copy(section.sceneFromMm(v.target));
   controls.update();
@@ -2513,8 +2662,13 @@ function cmtBadge(guid) {
 }
 function commentText(guid) { return threadsText(comments.forGuid(guid)); }
 function modelName() { return (isView() ? state.sides.B.file?.name : state.sides.B.file?.name || state.sides.A.file?.name) || ''; }
+/** Project and model of the open snapshot, so the Project window knows where an issue belongs (nothing for an IFC). */
+function projectOfOpen() {
+  const m = (state.sides.B.snapRaw || state.sides.A.snapRaw)?.model;
+  return m?.projectKey ? { project: m.projectKey, modelKey: String(m.modelKey || '').replace(/^team:/, '') } : {};
+}
 function targetOf(it) {
-  return { kind: 'element', mode: state.mode, guid: it.guid, name: it.name, ifcType: it.ifcType, tag: it.tag || '', storey: it.storey, model: modelName() };
+  return { kind: 'element', mode: state.mode, guid: it.guid, name: it.name, ifcType: it.ifcType, tag: it.tag || '', storey: it.storey, model: modelName(), ...projectOfOpen() };
 }
 /** Picture of the 3D view for an issue (JPEG, at most 960 px wide). */
 function snapshotForIssue() {
@@ -2530,9 +2684,9 @@ function snapshotForIssue() {
 function issueContext() {
   if (!state.items.length) { toast('Open a model first.', 'warn'); return null; }
   const sel = state.primary >= 0 ? state.items[state.primary] : null;
-  return { target: sel ? targetOf(sel) : { kind: 'view', mode: state.mode, model: modelName() }, view: captureView() };
+  return { target: sel ? targetOf(sel) : { kind: 'view', mode: state.mode, model: modelName(), ...projectOfOpen() }, view: captureView() };
 }
-function goToComment(c) {
+function goToComment(c, quiet = false) {
   const t = c.target || {};
   const i = t.guid != null ? itemOfGuid(t.guid) : undefined;
   if (c.view && state.items.length) applyView(c.view);
@@ -2542,7 +2696,7 @@ function goToComment(c) {
     if (state.rightTab !== 'detail') document.querySelector('#right .tabs [data-tab="detail"]')?.click();
     return true;
   }
-  if (t.guid) toast(`"${t.name || t.guid}" is not in the model that is open now.`, 'warn', 5000);
+  if (t.guid && !quiet) toast(`"${t.name || t.guid}" is not in the model that is open now.`, 'warn', 5000);
   return false;
 }
 function commentsCardHtml(it) {
@@ -2572,7 +2726,7 @@ function renderCommentsPanel() {
   const f = $('cmtFilter').value, who = $('cmtWho').value;
   const list = issues.filtered(all, {
     st: f === 'all' ? ['active', 'resolved', 'closed'] : [f],
-    who: who === 'me' ? comments.user() || '\u0000' : '', by: '', due: who === 'late' ? 'late' : '', q: $('cmtSearch').value
+    who: who === 'me' ? comments.user() || '\u0000' : '', by: who === 'by' ? comments.user() || '\u0000' : '', due: who === 'late' ? 'late' : '', q: $('cmtSearch').value
   });
   const cur = state.primary >= 0 ? state.items[state.primary]?.guid : null;
   $('cmtList').innerHTML = list.length ? list.map((c) => itemHtml(c, c.id === state.cmtOpen || (cur && c.target?.guid === cur))).join('')
@@ -2638,16 +2792,18 @@ function onCommentsChange() {
 }
 const comments = createComments({ toast, onChange: () => onCommentsChange() });
 hooks.markers = updateCommentMarkers;
+function jumpFromIssue(c) { if (goToComment(c, true)) jumpToRevit(); else jumpToIssue(c); }
 const issues = createIssueUi({
   cm: comments, toast,
   newContext: issueContext,
   snapshot: snapshotForIssue,
   onView: (c) => goToComment(c),
-  onJump: (c) => { if (goToComment(c)) jumpToRevit(); },
+  onJump: jumpFromIssue,
   onCreated: (r) => { state.cmtOpen = r.id; state.cmtTab = 'shot'; renderInspector(); }
 });
 window.__mcComments = comments; // for diagnostics / tests
 window.__mcIssues = issues;
+window.__mcIssueTest = { capture: captureView, jump: jumpFromIssue }; // for tests
 $('cmtFilter').addEventListener('change', renderCommentsPanel);
 $('cmtWho').addEventListener('change', renderCommentsPanel);
 $('cmtSearch').addEventListener('input', renderCommentsPanel);
@@ -2682,6 +2838,7 @@ const snapMgr = createSnapshotManager({
   bridge: BRIDGE,
   bridgeHeaders,
   isView,
+  setMode: (m) => setMode(m, false, true),
   chooseFile,
   chooseTeam,
   onTeamNew: (n, label) => {
@@ -2694,9 +2851,11 @@ const snapMgr = createSnapshotManager({
 });
 $('btnSnap').addEventListener('click', () => snapMgr.open());
 window.__mcSnap = snapMgr; // for tests
+const projectWindow = createProjectWindow({ snaps: snapMgr, comments, openIssue: (id) => issues.openTable(id), buildXlsx });
+$('setProject').addEventListener('click', () => { $('settings').close(); projectWindow.open(); });
 document.querySelectorAll('#modeSw button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 $('tolerance').addEventListener('change', () => recompare(false));
-$('btnJump').addEventListener('click', jumpToRevit);
+$('btnJump').addEventListener('click', () => jumpToRevit());
 $('btnColorize').addEventListener('click', colorizeInRevit);
 $('btnClearColors').addEventListener('click', clearColorsInRevit);
 $('btnExport').addEventListener('click', exportExcel);
@@ -2728,6 +2887,8 @@ $('btnFitSel').addEventListener('click', () => { if (state.selected.size) fitBox
 $('btnMeasure').addEventListener('click', () => setMeasuring(!state.measuring));
 $('ghost').addEventListener('change', (e) => { state.ghost = e.target.checked; applyVisuals(); });
 let opacityTimer = null;
+$('detailLevel').value = state.detailLevel;
+$('detailLevel').addEventListener('change', (e) => { setDetailLevel(e.target.value); hooks.undoSchedule?.(); });
 $('colorMode').value = state.colorMode;
 $('colorMode').addEventListener('change', (e) => { setColorMode(e.target.value); hooks.undoSchedule?.(); });
 $('opacity').addEventListener('input', (e) => {
@@ -2879,19 +3040,20 @@ const showFromRevit = {
 };
 
 function itemsForRevitSelection(list) {
-  const byUid = new Map();
+  // UniqueId + link first: a model linked twice (or copied) has the same GUIDs and UniqueIds in every copy
+  const exact = new Map(), byUid = new Map();
+  if (list.some((e) => e.uniqueId)) {
+    state.items.forEach((it, i) => {
+      const el = it.ib >= 0 ? state.sides.B.parsed?.elements[it.ib] : state.sides.A.parsed?.elements[it.ia];
+      if (!el?.uid) return;
+      if (!byUid.has(el.uid)) byUid.set(el.uid, i);
+      const k = `${el.uid}|${el.lk || ''}`;
+      if (!el.tf && !exact.has(k)) exact.set(k, i); // tf = element of another Revit file (Team view)
+    });
+  }
   const find = (e) => {
-    if (e.globalId) { const i = itemOfGuid(e.globalId); if (i !== undefined) return i; }
-    if (e.uniqueId) {
-      if (!byUid.size) {
-        state.items.forEach((it, i) => {
-          const el = it.ib >= 0 ? state.sides.B.parsed?.elements[it.ib] : state.sides.A.parsed?.elements[it.ia];
-          if (el?.uid) byUid.set(el.uid, i);
-        });
-      }
-      return byUid.get(e.uniqueId);
-    }
-    return undefined;
+    const i = e.uniqueId ? exact.get(`${e.uniqueId}|${e.linkUid || ''}`) : undefined;
+    return i ?? (e.globalId ? itemOfGuid(e.globalId) : undefined) ?? (e.uniqueId ? byUid.get(e.uniqueId) : undefined);
   };
   const found = [], missing = [];
   for (const e of list) {
@@ -2901,10 +3063,43 @@ function itemsForRevitSelection(list) {
   return { found, missing };
 }
 
-// ---- Show in Web: cut the model like Revit does --------------------------------------------------------------
-// Revit has a Section Box on the 3D view: use that box. Otherwise build a box around the picked elements
-// (10% margin, at least 1 m) so an element inside a building is not hidden behind walls and floors.
+// ---- Show in Web: box the picked elements --------------------------------------------------------------------
+// Revit's Section Box is used only when it was made for the picked elements. It often still sits around something else,
+// or around a whole floor; then the web makes its own box around the picked elements (10% margin, at least 1 m) and
+// offers Revit's box with a button.
 let revitBoxSeq = 0;
+/** Bounds of the picked elements along the axes of a box turned by rot about centre c. */
+function boundsInBoxAxes(found, c, rot) {
+  const out = new THREE.Box3();
+  if (!rot) { const tmp = new THREE.Box3(); for (const i of found) out.union(bboxMmToScene(state.items[i].bboxMm, tmp)); return out; }
+  // turned: the straight bounding box of a slanted wall is far too big, so measure the shape itself
+  const m = new THREE.Matrix4().makeTranslation(c.x, c.y, c.z)
+    .multiply(new THREE.Matrix4().makeRotationY(-rot)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+  for (const i of found) {
+    const it = state.items[i], parsed = state.sides[it.ib >= 0 ? 'B' : 'A'].parsed;
+    const g = extractGeometry(parsed, parsed.elements[it.ib >= 0 ? it.ib : it.ia]);
+    g.applyMatrix4(m);
+    g.computeBoundingBox();
+    if (g.boundingBox) out.union(g.boundingBox);
+    g.dispose();
+  }
+  return out;
+}
+/**
+ * Was this Section Box made for these elements? In every direction they must lie inside it with little room to spare,
+ * or run through it on both sides (a cut through a long wall). A box that is much larger, or that only touches them,
+ * belongs to something else.
+ */
+function boxIsFor(box, rot, found) {
+  const b = boundsInBoxAxes(found, box.getCenter(new THREE.Vector3()), rot), tol = 0.05;
+  if (b.isEmpty()) return false;
+  return ['x', 'y', 'z'].every((a) => {
+    const lo = b.min[a] - box.min[a], hi = box.max[a] - b.max[a];
+    if (lo <= tol && hi <= tol) return true;
+    const room = Math.max(2, 1.5 * padMetres(), 0.5 * (b.max[a] - b.min[a]));
+    return lo >= -tol && hi >= -tol && lo <= room && hi <= room;
+  });
+}
 function boxAroundItems(found) {
   const box = new THREE.Box3(), tmp = new THREE.Box3();
   for (const i of found) box.union(bboxMmToScene(state.items[i].bboxMm, tmp));
@@ -2924,10 +3119,17 @@ function setWebBox(box, rot) {
   showWholeModelButton(true);
   hooks.undoSchedule?.();
 }
-async function applyRevitBox(sel, found) {
+async function applyRevitBox(sel, found, label, warn) {
   const mySeq = ++revitBoxSeq;
   let how = 'selection';
-  let box = null, rot = 0;
+  let box = null, rot = 0, other = null, failed = '';
+  // Revit can take seconds to convert its box (first time on a big model, or busy): do not leave the old box meanwhile
+  let early = null;
+  const wait = sel.box ? setTimeout(() => {
+    if (mySeq !== revitBoxSeq) return;
+    const b = boxAroundItems(found);
+    if (b) { setWebBox(b, 0); early = b.clone(); } else dropRevitBox();
+  }, 400) : 0;
   if (sel.box) {
     try {
       const r = await bridgeFetch('/to-ifc', {
@@ -2943,24 +3145,62 @@ async function applyRevitBox(sel, found) {
         rot = (r.section.axisXDeg || 0) * Math.PI / 180;
         how = 'revit';
       } else {
-        toast("Revit's Section Box could not be matched to this model (coordinates differ).\nShowing a box around the selected elements instead.", 'warn', 7000);
+        failed = "Revit's Section Box could not be matched to this model (coordinates differ).\nShowing a box around the selected elements instead.";
       }
     } catch (_) { /* bridge went away: fall through to the box around the elements */ }
   }
+  clearTimeout(wait);
   if (mySeq !== revitBoxSeq) return;
+  if (early && !(clip.boxOn && clip.box.equals(early))) return; // the user already changed the box
+  if (box && !boxIsFor(box, rot, found)) { other = { box, rot }; box = null; rot = 0; how = 'selection'; }
   if (!box) box = boxAroundItems(found);
-  if (!box) return;
-  setWebBox(box, rot);
-  if (how === 'revit') toast("Section Box copied from Revit. Click \"Show whole model\" to remove it.", 'success', 5000);
-  else if (!sel.box) toast('Box around the selected elements. Click "Show whole model" to remove it.', 'info', 5000);
+  if (!box) { dropRevitBox(); return; }
+  if (!early || how === 'revit') setWebBox(box, rot);
+  otherRevitBox = other;
+  revitBoxBtn.style.display = other ? 'block' : 'none';
+  // one message: a second toast would replace the first
+  toast(label + (how === 'revit' ? '\nSection Box copied from Revit.' : failed ? `\n${failed}` : '\nBox around the selected elements.')
+    + (found.some((i) => state.fx.hide[i]) ? '\nHidden by a filter or the visibility tree, so it is not drawn.' : '')
+    + (clip.user.some((u) => u.enabled && hiddenByPlane(u.plane, box, rot)) ? '\nA section cut hides it: switch the cut off to see it.' : ''),
+  warn || failed ? 'warn' : 'success', failed ? 7000 : 5000);
+}
+/** Does this cut plane remove the whole box? */
+function hiddenByPlane(plane, box, rot) {
+  const c = box.getCenter(new THREE.Vector3()), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3();
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+    if (plane.distanceToPoint(v.set(x, y, z).sub(c).applyAxisAngle(up, rot).add(c)) > 0) return false;
+  }
+  return true;
+}
+let otherRevitBox = null;
+const revitBoxBtn = document.createElement('button');
+revitBoxBtn.className = 'btn small';
+revitBoxBtn.textContent = "Use Revit's Section Box";
+revitBoxBtn.title = 'Show the Section Box of the open Revit view instead of the box around the selected elements';
+revitBoxBtn.style.display = 'none';
+revitBoxBtn.addEventListener('click', () => {
+  if (otherRevitBox) setWebBox(otherRevitBox.box, otherRevitBox.rot);
+  revitBoxBtn.style.display = 'none';
+});
+/** The box of an earlier Show in Web says nothing about the element picked now. */
+function dropRevitBox() {
+  if (wholeBtn.style.display === 'none') return;
+  clip.boxOn = false;
+  $('boxOn').checked = false;
+  updateClipping();
+  showWholeModelButton(false);
+  hooks.undoSchedule?.();
 }
 const wholeBtn = document.createElement('button');
 wholeBtn.className = 'btn small primary';
 wholeBtn.textContent = 'Show whole model';
 wholeBtn.title = 'Remove the Section Box that came from Revit (the selection stays highlighted)';
-wholeBtn.style.cssText = 'position:absolute;bottom:40px;left:50%;transform:translateX(-50%);z-index:20;display:none';
-$('viewport').appendChild(wholeBtn);
-function showWholeModelButton(on) { wholeBtn.style.display = on ? 'block' : 'none'; }
+wholeBtn.style.display = 'none';
+const boxBtns = document.createElement('div');
+boxBtns.style.cssText = 'position:absolute;bottom:40px;left:50%;transform:translateX(-50%);z-index:20;display:flex;gap:8px;white-space:nowrap';
+boxBtns.append(wholeBtn, revitBoxBtn);
+$('viewport').appendChild(boxBtns);
+function showWholeModelButton(on) { wholeBtn.style.display = on ? 'block' : 'none'; if (!on) revitBoxBtn.style.display = 'none'; }
 wholeBtn.addEventListener('click', () => {
   clip.boxOn = false;
   $('boxOn').checked = false;
@@ -2976,12 +3216,14 @@ function applyRevitSelection(sel) {
   if (found.length) {
     selectItems(found, found[0], { focus: true, scrollList: true });
     if (state.rightTab !== 'detail') document.querySelector('#right .tabs [data-tab="detail"]')?.click();
-    applyRevitBox(sel, found);
     const label = found.length === 1 ? `"${state.items[found[0]].name || state.items[found[0]].guid}"` : `${found.length} elements`;
-    toast(`From Revit: ${label}` + (missing.length ? `\n${missing.length} more not found in this model (new since the file was made?).` : ''), missing.length ? 'warn' : 'success', 5000);
+    applyRevitBox(sel, found, `From Revit: ${label}` + (missing.length ? `\n${missing.length} more not found in this model (new since the file was made?).` : ''), missing.length > 0);
     try { window.focus(); } catch (_) { /* browsers may refuse */ }
   } else {
     const first = sel.items[0];
+    revitBoxSeq++; // a box still being converted belongs to the selection before
+    dropRevitBox();
+    selectItems([], -1);
     toast(`From Revit: ${first?.name || 'the selected element'} was not found in the loaded model${sel.items.length > 1 ? ` (${sel.items.length} elements)` : ''}.\nIt may be newer than the IFC/snapshot, or in another model.`, 'warn', 8000);
   }
   return true;
@@ -3034,6 +3276,7 @@ function captureUndo() {
     opacity: state.opacity,
     ghost: state.ghost,
     colorMode: state.colorMode,
+    detailLevel: state.detailLevel,
     fx: filters.undoState(),
     vis: vis.undoState(),
     sel: [...state.selected].sort((a, b) => a - b),
@@ -3048,6 +3291,7 @@ function applyUndo(s) {
   state.ghost = s.ghost;
   $('ghost').checked = !!s.ghost;
   if (s.colorMode && s.colorMode !== state.colorMode) setColorMode(s.colorMode, true);
+  if (s.detailLevel && s.detailLevel !== state.detailLevel) setDetailLevel(s.detailLevel);
   updateCounts();
   vis.undoApply(s.vis);
   filters.undoApply(s.fx);
@@ -3129,3 +3373,18 @@ if (location.protocol === 'file:') {
 }
 pollBridge();
 setInterval(pollBridge, 5000);
+
+initMenus();
+// the Filter button shows that something is hidden, and the Revit button says why it is not connected
+{
+  const tree = $('visTree');
+  const mark = () => {
+    const info = tree.querySelector('.vtInfo')?.textContent || '';
+    const on = !tree.hidden && / shown$/.test(info) && info !== 'All shown';
+    $('mmFilter').classList.toggle('filtered', on);
+    $('mmFilter').textContent = on ? 'Filter • ▾' : 'Filter ▾';
+  };
+  new MutationObserver(mark).observe(tree, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  const say = () => { $('mmRevit').title = $('bridgeText').textContent; };
+  new MutationObserver(say).observe($('bridgeText'), { childList: true, characterData: true, subtree: true });
+}

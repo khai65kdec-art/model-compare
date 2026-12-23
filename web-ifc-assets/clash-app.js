@@ -8,6 +8,8 @@ import { BRIDGE, bridgeHeaders, askBridgeCode } from './bridge.js';
 import { initLayout } from './layout.js';
 import { buildXlsx } from './xlsx.js';
 import { createComments, createIssueUi, injectCommentCss, barHtml, bindBar, itemHtml, threadsText, issueRows } from './comments.js';
+import { initMenus } from './menus.js';
+import { axisOnScreen, dragAlong } from './drag-axis.js';
 
 const DISCS = ['ARC', 'CST', 'MEP', 'Other'];
 const STATUSES = ['New', 'Active', 'Approved', 'Resolved'];
@@ -193,21 +195,27 @@ function buildBatch(parsed) {
 }
 
 /** Who the element is, so the engine sees when two files hold the same one (a snapshot also holds the linked models). */
-const clashId = (e) => ({ id: e.guid && !e.guid.startsWith('NO_GUID') ? e.guid : e.uid || '', own: !e.props?.['Linked model'] });
+const clashId = (e) => ({ id: e.guid && !e.guid.startsWith('NO_GUID') ? e.guid : e.uid || '', src: e.props?.['Linked model'] || '', bb: e.bboxMm });
 
 /** Geometry for the clash worker (one copy, made before the batch frees the per element arrays). */
 function clashGeometry(parsed, disc, name) {
   let nv = 0, ni = 0;
-  for (const e of parsed.elements) if (!e.exact) { nv += e.positions.length; ni += e.indices.length; }
+  for (const e of parsed.elements) if (!e.exact && !e.like) { nv += e.positions.length; ni += e.indices.length; }
   const pos = new Float32Array(nv), idx = new Uint32Array(ni);
   let ov = 0, oi = 0;
   const meshes = new Map(); // one { mv, mi } per different mesh, shared by all elements that use it
   const els = parsed.elements.map((e) => {
+    if (e.like) { // the worker already has this shape (borrowed from another file, see shareShapes)
+      const like = e.like;
+      e.like = null;
+      return { ifcType: e.ifcType, idxStart: 0, idxCount: 0, like, ...clashId(e) };
+    }
     if (e.exact) {
       const { mv, mi, off } = e.exact;
       let m = meshes.get(mv);
       if (!m || m.mi !== mi) meshes.set(mv, m = { mv, mi });
       e.exact = null;
+      e.compact = true;
       return { ifcType: e.ifcType, idxStart: 0, idxCount: mi.length, mesh: m, off, ...clashId(e) };
     }
     pos.set(e.positions, ov);
@@ -217,6 +225,67 @@ function clashGeometry(parsed, disc, name) {
     return { ifcType: e.ifcType, idxStart: s, idxCount: e.indices.length, ...clashId(e) };
   });
   return { name, disc, pos, idx, els };
+}
+
+/** The drawn shape of an element, copied back out of its model's batch. */
+function drawnShape(model, e) {
+  const g = model.batch.geometry, r = model.batch.getGeometryRangeAt(e.geometryId);
+  const cut = (name) => g.attributes[name].array.slice(r.vertexStart * 3, (r.vertexStart + r.vertexCount) * 3);
+  const indices = new Uint32Array(r.indexCount);
+  for (let i = 0; i < r.indexCount; i++) indices[i] = g.index.array[r.indexStart + i] - r.vertexStart;
+  return { positions: cut('position'), normals: cut('normal'), colors: cut('color'), indices };
+}
+
+/** Drawn as its bounding box because the snapshot was taken without 3D shapes. Without any shape in Revit it is a single point, that is not a box. */
+const isBoxOnly = (m, e) => m.parsed.schema === 'Revit snapshot' && !e.hasMesh && e.bboxMm.some((v, i) => i > 2 && Math.abs(v - e.bboxMm[i - 3]) > 1e-3);
+
+/**
+ * A snapshot without 3D shapes takes them from another loaded snapshot that holds the same elements at the same place (the
+ * same linked model scanned with 3D shapes), so it is drawn and tested with real shapes, whichever was added first.
+ * @returns number of elements that got a shape
+ */
+function shareShapes() {
+  let total = 0;
+  for (const m of state.models) {
+    const need = m.parsed.elements.filter((e) => isBoxOnly(m, e));
+    if (!need.length) continue;
+    const want = new Map(need.map((e) => [clashId(e).id, null]));
+    for (const d of state.models) if (d !== m) d.parsed.elements.forEach((e, k) => {
+      const id = clashId(e).id;
+      if (!e.hasMesh || !id || !want.has(id)) return;
+      if (!want.get(id)) want.set(id, []);
+      want.get(id).push({ d, e, k });
+    });
+    let n = 0;
+    const from = new Map();
+    for (const e of need) {
+      const hit = want.get(clashId(e).id)?.find((x) => x.e.bboxMm.every((v, i) => Math.abs(v - e.bboxMm[i]) <= 5));
+      if (hit) { from.set(e, hit); n++; }
+    }
+    if (!n) continue;
+    for (const e of m.parsed.elements) {
+      const hit = from.get(e);
+      Object.assign(e, hit ? drawnShape(hit.d, hit.e) : drawnShape(m, e));
+      if (hit) { e.hasMesh = true; if (hit.e.compact) { e.like = { id: hit.d.id, e: hit.k }; e.compact = true; } }
+      else if (e.compact) e.like = { id: m.id, e: m.parsed.elements.indexOf(e) };
+    }
+    const geo = clashGeometry(m.parsed, m.disc, m.name);
+    clashWorker.postMessage({ type: 'add', id: m.id, model: geo }, [geo.pos.buffer, geo.idx.buffer]); // same id: replaces it
+    scene.remove(m.batch);
+    m.batch.dispose();
+    m.batch.material.dispose();
+    m.batch = buildBatch(m.parsed);
+    scene.add(m.batch);
+    total += n;
+  }
+  return total;
+}
+
+/** "ARC_B: 20,603, ARC_A: 5,944" for the tooltip: two snapshots of one Revit file can hold different linked models. */
+function contents(parsed) {
+  const n = new Map();
+  for (const e of parsed.elements) { const k = (e.props?.['Linked model'] || 'open model').split(' : ')[0]; n.set(k, (n.get(k) || 0) + 1); }
+  return n.size > 1 || !n.has('open model') ? '\nContains: ' + [...n].map(([k, v]) => `${k} (${fmt(v)})`).join(', ') : '';
 }
 
 function sceneBounds() {
@@ -376,12 +445,15 @@ async function useOpenModel(o, disc) {
     }
     const id = state.nextId++;
     const model = { id, file: o.file, srcKey: o.key, name: o.name, disc, parsed, batch: null, coordinateBase: o.coordinateBase || null };
-    const boxes = boxOnly(parsed); // before the geometry moves to the worker and the batch
     const geo = clashGeometry(parsed, disc, o.name);
     clashWorker.postMessage({ type: 'add', id, model: geo }, [geo.pos.buffer, geo.idx.buffer]);
     model.batch = buildBatch(parsed);
     scene.add(model.batch);
     state.models.push(model);
+    model.contents = contents(parsed);
+    const shared = shareShapes();
+    const boxes = parsed.elements.filter((e) => isBoxOnly(model, e)).length;
+    if (shared) toast(`${fmt(shared)} elements of a snapshot without 3D shapes are now shown with the shapes of the other snapshot.`, 'info', 7000);
     const kinds = new Set(state.models.map((m) => (m.coordinateBase === 'Revit internal coordinates' ? 'snap' : 'ifc')));
     if (boxes) toast(`${o.name}: ${boxes === parsed.elements.length ? 'this snapshot was' : `${fmt(boxes)} elements were`} taken without 3D shapes. Clashes there are calculated from bounding boxes, so many of them will not be real. Take a snapshot with 3D shapes ticked for a reliable result.`, 'warn', 12000);
     if (kinds.size > 1) toast('A Revit snapshot and IFC files are mixed. Their coordinates differ, so they may not line up. Use IFC files for all disciplines, or snapshots for all.', 'warn', 12000);
@@ -396,28 +468,22 @@ async function useOpenModel(o, disc) {
   fitBox(sceneBounds(), false);
 }
 
-/** Elements of a snapshot drawn as their bounding box because the snapshot was taken without 3D shapes. */
-function boxOnly(parsed) {
-  if (parsed.schema !== 'Revit snapshot') return 0;
-  // an element that has no shape in Revit is a single point here (snapshot.js), a box is not
-  return parsed.elements.filter((e) => !e.hasMesh && e.positions?.some((v, i) => i > 2 && Math.abs(v - e.positions[i % 3]) > 1e-6)).length;
-}
-
 let openMenuEl = null;
 function closeOpenMenu() { if (openMenuEl) { openMenuEl.remove(); openMenuEl = null; } }
 function showOpenMenu(btn, disc) {
   closeOpenMenu();
-  const list = openModels();
+  const list = shell ? openModels() : [];
   const m = document.createElement('div');
   m.className = 'mc-openmenu';
-  m.innerHTML = list.length
+  m.innerHTML = `<button data-add="${disc}"><span>Add IFC file(s)...</span></button>` + (list.length
     ? `<div class="t">Models open in Compare / View</div>` + list.map((o, i) => `<button data-i="${i}" title="${esc(o.name)}"><b>${esc(o.label)}</b><span>${esc(o.name)}</span></button>`).join('')
-    : '<div class="t">No model is open in Compare / View.</div>';
+    : '<div class="t">No model is open in Compare / View.</div>');
   document.body.appendChild(m);
   const r = btn.getBoundingClientRect();
   m.style.top = Math.round(r.bottom + 4) + 'px';
   m.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - 330, r.left))) + 'px';
   m.querySelectorAll('button[data-i]').forEach((b) => b.addEventListener('click', () => { closeOpenMenu(); useOpenModel(list[Number(b.dataset.i)], disc); }));
+  m.querySelector('[data-add]').addEventListener('click', () => { closeOpenMenu(); addDisc = disc; $('files').click(); });
   openMenuEl = m;
 }
 document.addEventListener('click', (e) => { if (openMenuEl && !openMenuEl.contains(e.target) && !e.target.closest('[data-use]')) closeOpenMenu(); });
@@ -452,16 +518,15 @@ function renderModels() {
     const ms = state.models.filter((m) => m.disc === d);
     if (d === 'Other' && !ms.length) return '';
     return `<div class="slot" data-slot="${d}">
-      <div class="hd"><b style="background:${DISC_INFO[d].col}">${d}</b><span>${DISC_INFO[d].label}</span>
-        ${shell ? `<button class="btn small" data-use="${d}" title="Use a model that is already open in Compare / View (no second read)"${openModels().length ? '' : ' disabled'}>⇣ Open</button>` : ''}<button class="btn small" data-add="${d}" title="Add IFC file(s) of ${DISC_INFO[d].label}">+ Add IFC</button></div>
-      ${ms.length ? ms.map((m) => `
+      <b style="background:${DISC_INFO[d].col}" title="${DISC_INFO[d].label}">${d}</b>
+      <div class="ms">${ms.length ? ms.map((m) => `
         <div class="m" data-id="${m.id}">
-          <div class="n" title="${esc(m.name)}">${esc(m.name)}<small>${fmt(m.parsed.elements.length)} elements · ${esc(m.parsed.schema || 'IFC')}</small></div>
+          <div class="n" title="${esc(m.name)} · ${fmt(m.parsed.elements.length)} elements · ${esc(m.parsed.schema || 'IFC')}${esc(m.contents || '')}">${esc(m.name)}</div>
           <button data-rm="${m.id}" title="Remove this file">✕</button>
-        </div>`).join('') : '<div class="none">No file. Click + Add IFC or drop the file here.</div>'}
+        </div>`).join('') : `<div class="none">${DISC_INFO[d].label}: no file (drop one here)</div>`}</div>
+      <button class="btn small" data-use="${d}" title="Add a model of ${DISC_INFO[d].label}: one already open in Compare / View, or IFC files" aria-label="Add a model of ${DISC_INFO[d].label}">＋</button>
     </div>`;
   }).join('');
-  $('models').querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => { addDisc = b.dataset.add; $('files').click(); }));
   $('models').querySelectorAll('[data-use]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); showOpenMenu(b, b.dataset.use); }));
   $('models').querySelectorAll('button[data-rm]').forEach((b) => b.addEventListener('click', () => removeModel(Number(b.dataset.rm))));
   $('models').querySelectorAll('.slot').forEach((el) => {
@@ -543,6 +608,11 @@ async function runTests() {
     }
   }
   updateDb(clashes, usable);
+  // the same model in two files: say so, or the user looks for clashes that are not there
+  const twice = new Map();
+  for (const r of results) for (const x of r.repeated) twice.set(x.name + '|' + x.dropped, x);
+  const disc = (id) => state.models.find((m) => m.id === id)?.disc;
+  const repeated = [...twice.values()].map((x) => `${x.name} is in the ${disc(x.kept)} and the ${disc(x.dropped)} file: counted once, as ${disc(x.kept)}.`);
   $('tests').open = false; // more room for the clash list; click the title to open again
   state.clashes = clashes;
   state.ran = true;
@@ -550,7 +620,7 @@ async function runTests() {
   const nNew = clashes.filter((c) => c.status === 'New').length;
   const nRes = state.resolved.length;
   toast(`${fmt(clashes.length)} clashes in ${fmt(state.groups.filter((g) => !g.resolved).length)} groups (${fmt(nNew)} new${nRes ? `, ${fmt(nRes)} resolved since last run` : ''}) · ${((performance.now() - t0) / 1000).toFixed(1)} s` +
-    (skipped.length ? `\nSkipped (no file for a discipline): ${skipped.join(', ')}` : ''), 'success', 9000);
+    (skipped.length ? `\nSkipped (no file for a discipline): ${skipped.join(', ')}` : '') + (repeated.length ? '\n' + repeated.slice(0, 4).join('\n') : ''), 'success', repeated.length ? 14000 : 9000);
   if (state.view.length) selectGroup(0);
 }
 
@@ -818,11 +888,11 @@ function placeBoxUi() {
     const sc = toScreen(p);
     const b = boxUi.faces[i];
     if (!sc || sc[0] < -20 || sc[1] < -20 || sc[0] > w + 20 || sc[1] > h + 20) { b.style.display = 'none'; return; }
-    const s2 = toScreen(p.clone().addScaledVector(d, Math.max(0.5, half[ax] * 0.2)));
+    const dir = axisOnScreen(camera, p, d, w, h);
     b.style.display = 'grid';
     b.style.left = `${sc[0]}px`;
     b.style.top = `${sc[1]}px`;
-    b.firstChild.style.transform = `rotate(${s2 ? Math.atan2(s2[1] - sc[1], s2[0] - sc[0]) : 0}rad)`;
+    b.firstChild.style.transform = `rotate(${Math.atan2(dir.y, dir.x)}rad)`;
   });
   const sc = toScreen(c.clone().add(new THREE.Vector3(-half.x, half.y, -half.z))) || toScreen(c);
   if (!sc) { boxUi.move.style.display = boxUi.reset.style.display = 'none'; return; }
@@ -848,16 +918,10 @@ function dragFace(e, i) {
   const half = secBox.cur.getSize(new THREE.Vector3()).multiplyScalar(0.5);
   const d = new THREE.Vector3(); d[ax] = sg;
   const p = c0.clone().addScaledVector(d, half[ax]);
-  const rect = renderer.domElement.getBoundingClientRect();
-  const toPx = (v) => { pv.copy(v).project(camera); return new THREE.Vector2((pv.x + 1) / 2 * rect.width, (1 - pv.y) / 2 * rect.height); };
-  const L = Math.max(1, camera.position.distanceTo(p) * 0.1);
-  const dir = toPx(p.clone().addScaledVector(d, L)).sub(toPx(p));
-  const pxPerUnit = dir.length() / L;
-  dir.normalize();
-  const wpp = worldPerPx(p), h0 = half[ax];
+  const axis = axisOnScreen(camera, p, d, renderer.domElement.clientWidth, renderer.domElement.clientHeight);
+  const h0 = half[ax];
   trackBoxDrag(e, (dx, dy) => {
-    let t = pxPerUnit > 8 ? (dx * dir.x + dy * dir.y) / pxPerUnit : -dy * wpp;
-    t = Math.max(t, 0.05 - 2 * h0); // keep at least 5 cm
+    const t = Math.max(dragAlong(axis, dx, dy), 0.05 - 2 * h0); // keep at least 5 cm
     const cNew = c0.clone().addScaledVector(d, t / 2);
     const hv = half.clone(); hv[ax] = h0 + t / 2;
     secBox.cur.set(cNew.clone().sub(hv), cNew.clone().add(hv));
@@ -1053,7 +1117,7 @@ function clashTarget(g) {
   let name, model;
   if (g.resolved) { const i = g.resolvedRec.rec.info; name = `${i.a.name} × ${i.b.name}`; model = `${i.a.model} × ${i.b.model}`; }
   else { const c = g.clashes[0]; name = `${elOf(c.a).name} × ${elOf(c.b).name}`; model = `${modelOf(c.a).name} × ${modelOf(c.b).name}`; }
-  return { kind: 'clash', mode: 'clash', clashKeys: groupKeys(g), guid, guid2, name, group: g.id, testName: g.testName, storey: g.storey, grid: g.grid || '', model };
+  return { kind: 'clash', mode: 'clash', clashKeys: groupKeys(g), clashKey: currentGroup() === g ? currentClash()?.key : undefined, guid, guid2, name, group: g.id, testName: g.testName, storey: g.storey, grid: g.grid || '', model };
 }
 function commentsCardHtml(g, rec0) {
   const list = groupComments(g);
@@ -1080,22 +1144,59 @@ function bindCommentsCard(g, recs) {
   if ($('dOldShare')) $('dOldShare').onclick = async () => { const r = await issues.openNew({ title: recs()[0].comment.split('\n')[0].slice(0, 80), text: recs()[0].comment }); if (r) clearOld(); };
   if ($('dOldDel')) $('dOldDel').onclick = () => { if (confirm('Delete this old note?')) clearOld(); };
 }
-function applyCommentView(c) {
+/** The clash of a group that an issue is about. Older issues do not say which: the one nearest to the middle of their view. */
+function clashOfIssue(g, c) {
+  const i = g.clashes.findIndex((x) => x.key === c.target?.clashKey);
+  if (i >= 0 || !c.view || g.clashes.length < 2) return Math.max(0, i);
+  const b = c.view.box, mid = b ? b.min.map((v, k) => (v + b.max[k]) / 2) : c.view.target;
+  const far = (x) => Math.hypot(...x.pointMm.map((v, k) => v - mid[k]));
+  return g.clashes.reduce((best, x, k) => (far(x) < far(g.clashes[best]) ? k : best), 0);
+}
+/** Jump of an issue whose clash is not in the list any more (solved, filtered out, tests not run yet): its elements and its own view. */
+function jumpToIssue(c) {
+  if (!state.models.length) { toast('Add the models of this issue first, so its place in Revit can be found.', 'warn', 6000); return; }
+  const v = c.view, items = [];
+  for (const guid of [c.target?.guid, c.target?.guid2]) {
+    const e = guid && state.models.map((m) => m.parsed.elements.find((x) => x.guid === guid)).find(Boolean);
+    if (e) items.push(payload(e));
+  }
+  if (v?.box) {
+    const a = sceneFromMm(v.box.min), b = sceneFromMm(v.box.max);
+    secBox.cur = new THREE.Box3(a.clone().min(b), a.clone().max(b));
+    secBox.orig = secBox.cur.clone();
+    $('optBox').checked = true;
+    setSectionBox(secBox.cur);
+    const { min, max } = v.box;
+    if (!items.length) items.push({ name: c.target?.name || 'Issue', foreign: true, status: null, bboxMm: { minX: min[0], minY: min[1], minZ: min[2], maxX: max[0], maxY: max[1], maxZ: max[2] } });
+  }
+  if (!items.length) { toast('The elements of this issue are not in the loaded models.', 'warn', 6000); return; }
+  if (v) lookAsIssue(v);
+  focusRevit(items, v?.box ? secBox.cur : null, state.models[0]);
+}
+/** Ends the after-swing of a mouse drag; it would turn the restored view a few degrees further. */
+function stopSwing(c) { const d = c.enableDamping; c.enableDamping = false; c.update(); c.enableDamping = d; }
+function lookAsIssue(v) {
+  stopSwing(controls);
+  camera.position.copy(sceneFromMm(v.camera));
+  controls.target.copy(sceneFromMm(v.target));
+  controls.update();
+  redraw();
+}
+function applyCommentView(c, quiet = false) {
   const keys = new Set(c.target?.clashKeys || []);
   const k = state.view.findIndex((g) => groupKeys(g).some((x) => keys.has(x)));
-  if (k < 0) { toast('This clash is not in the current list (run the tests or check the filters).', 'warn', 5000); return false; }
+  if (k < 0) { if (!quiet) toast('This clash is not in the current list (run the tests or check the filters).', 'warn', 5000); return false; }
   state.cmtOpen = c.id;
-  if (k !== state.sel.g) selectGroup(k, 0, {});
+  const one = clashOfIssue(state.view[k], c);
+  if (k !== state.sel.g || one !== state.sel.c) selectGroup(k, one, {});
   if (!c.view) return true;
-  if (c.view.box && $('optBox').checked) {
+  if (c.view.box) {
+    $('optBox').checked = true;
     const a = sceneFromMm(c.view.box.min), b = sceneFromMm(c.view.box.max);
     secBox.cur = new THREE.Box3(a.clone().min(b), a.clone().max(b));
     setSectionBox(secBox.cur);
   }
-  camera.position.copy(sceneFromMm(c.view.camera));
-  controls.target.copy(sceneFromMm(c.view.target));
-  controls.update();
-  redraw();
+  lookAsIssue(c.view);
   return true;
 }
 function onCommentsChange() {
@@ -1104,15 +1205,17 @@ function onCommentsChange() {
   const a = document.activeElement;
   if (!(a && a.closest?.('#cmtCard') && a.matches('input,textarea,select'))) renderDetails();
 }
+function jumpFromIssue(c) { if (applyCommentView(c, true) && currentClash()) jumpToRevit(); else jumpToIssue(c); }
 const issues = createIssueUi({
   cm: comments, toast,
   newContext: () => { const g = currentGroup(); if (!g) { toast('Select a clash group first.', 'warn'); return null; } return { target: clashTarget(g), view: captureView() }; },
   snapshot: () => snapshot(960, Math.round(960 * renderer.domElement.height / renderer.domElement.width)),
   onView: (c) => applyCommentView(c),
-  onJump: (c) => { if (applyCommentView(c)) jumpToRevit(); },
+  onJump: jumpFromIssue,
   onCreated: (r) => { state.cmtOpen = r.id; state.cmtTab = 'shot'; renderDetails(); }
 });
 window.__mcIssues = issues;
+window.__mcIssueTest = { capture: captureView, jump: jumpFromIssue }; // for tests
 $('btnIssues').addEventListener('click', () => issues.openTable());
 function updateIssueCount() {
   const n = comments.threads().filter((c) => c.status === 'active').length;
@@ -1161,22 +1264,36 @@ function boxToSection(box) {
     axisXDeg: 0
   };
 }
+/** The way this page looks at the clash (IFC axes), so Revit shows it from the same side. */
+function viewDirection() {
+  camera.updateMatrixWorld(); // the camera may have been moved since the last frame (issue view)
+  const e = camera.matrixWorld.elements, v = (x, y, z) => ({ x, y: -z, z: y });
+  return { forward: v(-e[8], -e[9], -e[10]), up: v(e[4], e[5], e[6]) };
+}
 async function jumpToRevit() {
-  const c = currentClash();
-  if (!c) { toast('Select a clash first.', 'warn'); return; }
-  const ma = modelOf(c.a);
+  const c = currentClash(), g = currentGroup();
+  const box = $('optBox').checked ? secBox.cur : null;
+  if (c) return focusRevit([payload(elOf(c.a)), payload(elOf(c.b))], box, modelOf(c.a), c.key);
+  // a resolved clash: its elements, as far as they still exist
+  const r = g?.resolved ? resolvedPair(g) : null, left = r ? [r.a, r.b].filter(Boolean) : [];
+  if (left.length) return focusRevit(left.map((x) => payload(elOf(x))), box, modelOf(left[0]));
+  toast(g ? 'The elements of this resolved clash are not in the loaded models.' : 'Select a clash first.', 'warn');
+}
+/** Sends elements to Revit with the section box and the direction of this page. */
+async function focusRevit(items, box, from, key = null) {
   $('btnJump').disabled = true;
   try {
     const r = await bridgeFetch('/focus', {
-      items: [payload(elOf(c.a)), payload(elOf(c.b))],
+      items,
       anchors: state.anchors,
       padMm: 500,
-      section: $('optBox').checked && secBox.cur ? boxToSection(secBox.cur) : null,
+      section: box ? boxToSection(box) : null,
+      view: viewDirection(),
       colorize: false,
-      coordinateBase: ma.coordinateBase || null,
-      sourceFile: ma.name
+      coordinateBase: from.coordinateBase || null,
+      sourceFile: from.name
     });
-    state.lastJump = { key: c.key, result: r };
+    state.lastJump = { key, result: r };
     renderDetails();
     toast('Revit: ' + r.message, r.ok ? 'success' : 'warn', r.ok ? 4000 : 7000);
   } catch (_) {
@@ -1417,3 +1534,6 @@ renderModels();
 pollBridge();
 setInterval(pollBridge, 5000);
 window.__mcClash = state; // diagnostics in the browser console
+window.__mcClashView = { camera, controls, secBox, redraw }; // for tests
+
+initMenus();
