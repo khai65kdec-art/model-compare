@@ -108,6 +108,15 @@ for (const [p, f] of Object.entries(files)) {
 }
 const json = JSON.stringify(payload).replace(/</g, '\\u003c');
 
+// License texts of the bundled libraries, readable in the built file
+const LICENSES = [
+  ['three.js', 'three/LICENSE'], ['web-ifc', 'web-ifc-LICENSE.md'], ['Libraries inside web-ifc', 'web-ifc-THIRD-PARTY.txt'],
+  ['meshoptimizer', 'vendor/meshoptimizer-LICENSE.md'], ['jsPDF', 'vendor/jspdf-LICENSE.txt'],
+  ['Libraries inside jsPDF', 'vendor/jspdf-THIRD-PARTY.txt'], ['jsPDF-AutoTable', 'vendor/jspdf-autotable-LICENSE.txt'],
+];
+const licenses = [['Model Compare', fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8')], ...LICENSES.map(([n, f]) => [n, readText(f)])]
+  .map(([n, t]) => `##### ${n} #####\n\n${t.trim()}\n`).join('\n\n').replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
+
 const loader = String.raw`
 (async () => {
   const say = (t) => {
@@ -207,6 +216,9 @@ const html = `<!DOCTYPE html>
 </head>
 <body>
 
+<script id="mcLicenses" type="text/plain">
+${licenses}
+</script>
 <script id="mcData" type="application/json">${json}</script>
 <script>${loader}</script>
 </body>

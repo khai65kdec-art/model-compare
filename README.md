@@ -127,7 +127,9 @@ The web app is plain ES modules with no build step and works offline. Everything
 Found a bug or want a feature? [Open an issue](../../issues/new/choose) (the template asks for the tool version, Revit version and a screenshot). Pull requests are welcome for the web app. The add-in source is not public, but add-in bugs can be reported as issues too.
 
 ## License
-Web app: **MIT**, see [LICENSE](LICENSE). Bundled libraries keep their own licenses, see [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md). Revit add-in (release downloads only): **EULA**, see `EULA.txt` in the release.
+Web app: **MIT**, see [LICENSE](LICENSE). Copyright (c) 2026 Khai Nguyen Sy. Bundled libraries keep their own licenses, all listed in [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md). Revit add-in (release downloads only): **EULA**, see `EULA.txt` in the release.
+
+Autodesk and Revit are trademarks of Autodesk, Inc. Model Compare is not made or endorsed by Autodesk.
 
 ## Support / Ủng hộ
 Model Compare is free. If it saves you time, you can support its development by a bank transfer:

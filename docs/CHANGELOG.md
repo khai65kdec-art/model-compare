@@ -2,6 +2,9 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
+## [Unreleased]
+- Complete list of third-party licenses, also for the libraries inside web-ifc and jsPDF. The single file `ModelCompare.html` now holds all license texts.
+
 ## [1.4.0] - clash on snapshots, connection code, faster first Jump, Noise, new icons (add-in 2.13.0)
 Updating from 1.3.5 needs Revit closed once, because the part that Revit keeps open changed (new Reload icon). The add-in says so and installs after you close Revit.
 
