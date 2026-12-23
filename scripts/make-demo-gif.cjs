@@ -31,6 +31,7 @@ const DUCT = [
 const CLASH = [
   { rect: [430, 190, 400, 430], label: 'Duct', at: [820, 640], to: [676, 466] },
   { label: 'Beam', at: [480, 190], to: [596, 356] },
+  { rect: [2, 629, 322, 40], label: 'The clash you clicked', at: [560, 655] },
 ];
 const steps = [];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
@@ -77,13 +78,11 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   const change = (text) => page.getByText(text).filter({ visible: true }).first();
   await change('Duct:Return Air').click();
   await page.waitForTimeout(2500);
-  await step('3. Click a change to see what moved', 'The duct is 550 mm lower than before.', 5, DUCT);
-  const compare = { ...steps[2], title: 'Compare: old and new position of a change', sub: 'The list on the left, the exact offset on the right.', spots: [
+  const compare = await step('3. Click a change to see what moved', 'The duct is 550 mm lower than before.', 5, [
     { rect: [2, 633, 322, 46], label: 'The change you clicked', at: [560, 665] },
     ...DUCT,
     { rect: [936, 322, 314, 36], label: 'How far it moved', at: [1080, 440] },
-  ] };
-
+  ]);
   await page.click('#modeSw a[href*="clash"]');
   await page.waitForFunction(() => document.getElementById('clashFrame')?.style.visibility === 'visible');
   const clash = page.frames().find((f) => f !== page.mainFrame());
@@ -99,14 +98,14 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   await clash.click('#btnRun');
   await clash.waitForFunction(() => window.__mcClash.clashes?.length > 0, null, { timeout: 60000 });
   await page.waitForTimeout(3000);
-  await step('4. Clash: architecture, structure and MEP against each other', 'Similar clashes are put together in groups.', 3.5, [
-    { rect: [2, 556, 322, 136], label: '10 clashes in 8 groups', at: [620, 624] },
+  await step('4. Clash: architecture, structure and MEP against each other', '10 clashes, put together in 8 groups.', 3.5, [
+    { rect: [2, 556, 322, 136], label: 'List of clash groups', at: [620, 624] },
   ]);
   await clash.locator('#left').getByText(/^G007/).first().click();
   await page.waitForTimeout(2000);
   const clashStep = await step('5. Click a clash to see it in its own Section Box', 'Red and green are the two elements that clash.', 5, CLASH);
   await step('6. Jump to Revit opens the same place in Revit', 'This button needs the Revit add-in; everything else works without it.', 4, [
-    { rect: await box(clash.locator('#btnJump')), label: 'Opens Revit here', at: [1010, 160] },
+    { rect: await box(clash.locator('#btnJump')), label: 'Opens this clash in Revit', at: [1010, 160] },
   ], [740, 0, 540]);
 
   await clash.getByText('Compare', { exact: true }).filter({ visible: true }).first().click();
@@ -115,11 +114,13 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   await page.waitForTimeout(2000);
   const image = path.join(tmp, 'locations.png');
   await page.screenshot({ path: image });
-  await writeStill(browser, compare, path.join(IMG, 'compare.png'));
+  await writeStill(browser, { ...compare, title: 'Compare: old and new position of a change', sub: 'The list on the left, the exact offset on the right.' }, path.join(IMG, 'compare.png'));
   await writeStill(browser, { ...clashStep, title: 'Clash: one group at a time', sub: 'Red and green are the two elements that clash.' }, path.join(IMG, 'clash.png'));
-  await writeStill(browser, { image, crop: [0, 92, 860], title: 'Locations: changes that are close together become one place', sub: 'Go through them one by one, in the web app or in Revit.', spots: [
-    { rect: [6, 220, 316, 68], label: 'One place', at: [470, 215] },
-    { rect: [98, 338, 98, 26], label: 'Opens this place in Revit', at: [520, 351] },
+  // the marked place is the one that the 3D view shows (the duct)
+  await writeStill(browser, { image, crop: [0, 92, 1000], title: 'Locations: changes grouped by place', sub: 'Each place has its own Section Box and Jump to Revit button.', spots: [
+    { rect: [6, 374, 316, 68], label: 'One place', at: [90, 540], to: [50, 450] },
+    { rect: [98, 415, 98, 26], label: 'Opens it in Revit', at: [270, 600], to: [160, 447] },
+    { rect: [440, 250, 460, 290], label: 'The same place in 3D', at: [700, 610] },
   ] }, path.join(IMG, 'locations.png'));
   await writeGif(browser, steps, path.join(IMG, 'demo.gif'));
   await browser.close();
