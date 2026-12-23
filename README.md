@@ -2,6 +2,8 @@
 
 **See what changed between two versions of a Revit model, then jump straight to it in Revit.** Compare two IFC files (or two Revit snapshots), click a changed element, and the add-in opens a 3D view with a Section Box around it. No more hunting.
 
+**Hướng dẫn cho người mới (PDF, tiếng Việt):** [tải về](https://github.com/khai65kdec-art/model-compare/raw/main/docs/ModelCompare_HuongDan.pdf) · **User guide (English):** [docs/GUIDE.md](docs/GUIDE.md)
+
 <!-- Demo slot, keep it 15 to 30 seconds and under 10 MB.
      docs/images/demo.gif              web app with the sample files: run  node scripts/make-demo-gif.cjs
      docs/images/demo-jump-revit.gif   screen recording with real Revit: Snapshot, change something, Snapshot, Compare,
@@ -115,7 +117,7 @@ flowchart LR
 The web app is plain ES modules with no build step and works offline. Everything except Jump, Colorize and Snapshots works without the add-in. The add-in answers only the Model Compare page on your own PC; a copy of the page opened from disk (`ModelCompare.html`) asks once for the connection code shown in **Bridge Status**.
 
 ## Documentation
-[docs/GUIDE.md](docs/GUIDE.md) (English) · [docs/HUONG_DAN.md](docs/HUONG_DAN.md) (Tiếng Việt) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
+[docs/GUIDE.md](docs/GUIDE.md) (English) · [docs/HUONG_DAN.md](docs/HUONG_DAN.md) (Tiếng Việt) · [PDF cho người mới](docs/ModelCompare_HuongDan.pdf) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
 
 ## Tests
 `for f in tests/*.test.mjs; do node --test $f; done`, see [tests/README.md](tests/README.md).
