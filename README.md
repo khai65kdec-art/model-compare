@@ -65,7 +65,7 @@ Your snapshots, settings and shared issue folders stay where they are. Old snaps
 ### Jump to Revit
 <img src="docs/images/demo-jump-revit.gif" alt="Snapshot in Revit, compare in the web app, Jump to Revit opens a 3D view with a Section Box around the change" width="960">
 
-Recorded in real Revit with an earlier version of the screens (toolbar and icons have changed since).
+Revit 2026 with a sample model: a column was moved by 2 m between two snapshots.
 
 ## Limitations
 **Size and speed**
