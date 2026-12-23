@@ -56,7 +56,7 @@ Your snapshots, settings and shared issue folders stay where they are. Old snaps
 - **Compare**: file A `Substation_MEP.ifc`, file B `Substation_MEP_rev2.ifc`. You get 3 geometry changes (a transformer, a light fitting, a duct).
 - **Clash**: open the **Clash** tab, add `Substation_ARC.ifc`, `Substation_CST.ifc`, `Substation_MEP.ifc` with **+ Add IFC** in their own discipline boxes and press **Run clash tests**. You get 10 clashes in 8 groups.
 
-<img src="docs/images/compare.png" alt="Compare: a moved transformer, old position in blue, new position in red, with its details" width="960">
+<img src="docs/images/compare.png" alt="Compare: a moved transformer, old position in red, new position in blue, with its details" width="960">
 
 <img src="docs/images/locations.png" alt="Locations: changes grouped by place, each with Section Box and Jump to Revit" width="960">
 

@@ -83,7 +83,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   const change = (text) => page.getByText(text).filter({ visible: true }).first();
   await change('Duct:Return Air').click();
   await page.waitForTimeout(2500);
-  await caption('3. Click a change: old position in blue, new position in red');
+  await caption('3. Click a change: old position in red, new position in blue');
   await shot(2);
   await orbit(10);
   await change('Power Transformer').click();
