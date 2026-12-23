@@ -6,9 +6,10 @@
 
 <!-- Demo slot, keep it 15 to 30 seconds and under 10 MB.
      docs/images/demo.gif              web app with the sample files: run  node scripts/make-demo-gif.cjs
-     docs/images/demo-jump-revit.gif   screen recording with real Revit: Snapshot, change something, Snapshot, Compare,
-                                       Jump to Revit. Record 1920x1080 with a sample model only (no project or company names),
-                                       then: ffmpeg -i rec.mp4 -vf "fps=8,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" out.gif -->
+     docs/images/demo-jump-revit.gif   screenshots of real Revit and the web app: Snapshot, change something, Snapshot,
+                                       Compare, Jump to Revit. Use a sample model only (no project or company names),
+                                       crop to 1280x720, then writeGif() in scripts/demo-frames.cjs.
+     Style: dim everything except the point of the step, and give each red frame an arrow and a short label. -->
 <img src="docs/images/demo.gif" alt="Web app with the sample files: compare two versions, click a change to see the old and new position, then run a clash check" width="960">
 
 - **Jump to Revit** (the main feature): one click on a change opens a 3D view in Revit with the Section Box already around the element, found by its GUID / UniqueId.
@@ -58,7 +59,7 @@ Your snapshots, settings and shared issue folders stay where they are. Old snaps
 - **Compare**: file A `Substation_MEP.ifc`, file B `Substation_MEP_rev2.ifc`. You get 3 geometry changes (a transformer, a light fitting, a duct).
 - **Clash**: open the **Clash** tab, add `Substation_ARC.ifc`, `Substation_CST.ifc`, `Substation_MEP.ifc` with **+ Add IFC** in their own discipline boxes and press **Run clash tests**. You get 10 clashes in 8 groups.
 
-<img src="docs/images/compare.png" alt="Compare: a moved transformer, old position in red, new position in blue, with its details" width="960">
+<img src="docs/images/compare.png" alt="Compare: a duct that moved down, old position in red, new position in blue, with the exact offset" width="960">
 
 <img src="docs/images/locations.png" alt="Locations: changes grouped by place, each with Section Box and Jump to Revit" width="960">
 

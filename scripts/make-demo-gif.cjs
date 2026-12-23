@@ -4,7 +4,7 @@
 //   node scripts/make-demo-gif.cjs
 // Set CHROME=<path> to use a Chrome that is already installed.
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
-const { execFileSync } = require('child_process');
+const { writeGif, writeStill } = require('./demo-frames.cjs');
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
 
 const ROOT = path.join(__dirname, '..');
@@ -23,7 +23,16 @@ const server = http.createServer((req, res) => {
   res.end(fs.readFileSync(file));
 });
 
-const frames = [];
+// where the elements are in the 3D view (px), checked by eye: look at the GIF again after a change to the layout or the camera
+const DUCT = [
+  { rect: [440, 250, 470, 290], label: 'Old position', at: [760, 235], to: [652, 389] },
+  { label: 'New position', at: [520, 520], to: [640, 420] },
+];
+const CLASH = [
+  { rect: [430, 190, 400, 430], label: 'Duct', at: [820, 640], to: [676, 466] },
+  { label: 'Beam', at: [480, 190], to: [596, 356] },
+];
+const steps = [];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
 
 (async () => {
@@ -34,62 +43,46 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, colorScheme: 'light' });
 
-  const caption = (text) => page.evaluate((t) => {
-    let d = document.getElementById('demoCaption');
-    if (!d) {
-      d = document.createElement('div');
-      d.id = 'demoCaption';
-      d.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;'
-        + 'background:#14213d;color:#fff;font:600 21px system-ui,sans-serif;padding:11px 22px;border-radius:10px;white-space:nowrap;box-shadow:0 6px 24px #0005';
-      document.body.appendChild(d);
-    }
-    d.textContent = t;
-    d.style.display = t ? '' : 'none';
-  }, text);
-  const shot = async (seconds) => {
-    const file = path.join(tmp, `f${String(frames.length).padStart(3, '0')}.png`);
-    await page.screenshot({ path: file });
-    frames.push({ file, seconds });
-  };
-  const still = async (name) => { await caption(''); await page.screenshot({ path: path.join(IMG, name) }); };
-  // turn the 3D view a little, one frame per step
-  const orbit = async (steps) => {
-    const x = 640, y = 400;
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    for (let i = 1; i <= steps; i++) {
-      await page.mouse.move(x + i * 14, y);
-      await page.waitForTimeout(120);
-      await shot(0.18);
-    }
-    await page.mouse.up();
+  const box = async (locator) => { const b = await locator.boundingBox(); return [b.x, b.y, b.width, b.height]; };
+  const step = async (title, sub, seconds, spots, crop) => {
+    const image = path.join(tmp, `s${steps.length}.png`);
+    await page.screenshot({ path: image });
+    steps.push({ image, title, sub, seconds, spots, crop });
+    return steps[steps.length - 1];
   };
 
+  // no messages over the pictures (runs in the Clash frame too)
+  await page.addInitScript(() => addEventListener('DOMContentLoaded', () => {
+    const style = document.createElement('style');
+    style.textContent = '#toast { display: none !important }';
+    document.head.append(style);
+  }));
   await page.goto(`http://localhost:${PORT}/app`);
   await page.waitForFunction(() => window.__mcState);
-  await caption('1. Load the old and the new version (IFC or Revit snapshot)');
-  await shot(2);
   await page.setInputFiles('#fileA', SAMPLE('MEP'));
   await page.setInputFiles('#fileB', SAMPLE('MEP_rev2'));
   await page.waitForTimeout(500);
-  await caption('2. Press Compare');
-  await shot(2);
+  await step('1. Load the old and the new version, press Compare', 'Two IFC files, or two snapshots taken in Revit.', 4, [
+    { rect: await box(page.locator('#slotA')), label: 'Old version', at: [350, 180] },
+    { rect: await box(page.locator('#slotB')), label: 'New version', at: [550, 180] },
+    { rect: await box(page.locator('#btnCompare')), label: 'Press Compare', at: [790, 180], to: [818, 48] },
+  ], [235, 0, 680]);
   await page.click('#btnCompare');
   await page.waitForFunction(() => window.__mcState.items?.length, null, { timeout: 120000 });
   await page.waitForTimeout(3000);
-  await caption('Only what changed is listed: 3 of 32 elements');
-  await shot(3);
+  await step('2. Only what changed is in the list', 'The model has 32 elements, 3 of them changed.', 3.5, [
+    { rect: [2, 545, 322, 134], label: '3 changes', at: [470, 612] },
+  ], [0, 360, 640]);
 
   const change = (text) => page.getByText(text).filter({ visible: true }).first();
   await change('Duct:Return Air').click();
   await page.waitForTimeout(2500);
-  await caption('3. Click a change: old position in red, new position in blue');
-  await shot(2);
-  await orbit(10);
-  await change('Power Transformer').click();
-  await page.waitForTimeout(2500);
-  await shot(2);
-  await still('compare.png');
+  await step('3. Click a change to see what moved', 'The duct is 550 mm lower than before.', 5, DUCT);
+  const compare = { ...steps[2], title: 'Compare: old and new position of a change', sub: 'The list on the left, the exact offset on the right.', spots: [
+    { rect: [2, 633, 322, 46], label: 'The change you clicked', at: [560, 665] },
+    ...DUCT,
+    { rect: [936, 322, 314, 36], label: 'How far it moved', at: [1080, 440] },
+  ] };
 
   await page.click('#modeSw a[href*="clash"]');
   await page.waitForFunction(() => document.getElementById('clashFrame')?.style.visibility === 'visible');
@@ -105,34 +98,31 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   await page.waitForTimeout(1500);
   await clash.click('#btnRun');
   await clash.waitForFunction(() => window.__mcClash.clashes?.length > 0, null, { timeout: 60000 });
-  await page.waitForTimeout(800);
-  await caption('4. Clash check: architecture x structure x MEP');
-  await shot(3);
-  await page.waitForTimeout(4000); // let the result toast go
+  await page.waitForTimeout(3000);
+  await step('4. Clash: architecture, structure and MEP against each other', 'Similar clashes are put together in groups.', 3.5, [
+    { rect: [2, 556, 322, 136], label: '10 clashes in 8 groups', at: [620, 624] },
+  ]);
   await clash.locator('#left').getByText(/^G007/).first().click();
   await page.waitForTimeout(2000);
-  await caption('5. Each clash opens in its own Section Box');
-  await shot(2.5);
-  await still('clash.png');
-  await caption('With the Revit add-in, "Jump to Revit" takes you to the same element');
-  await shot(3);
+  const clashStep = await step('5. Click a clash to see it in its own Section Box', 'Red and green are the two elements that clash.', 5, CLASH);
+  await step('6. Jump to Revit opens the same place in Revit', 'This button needs the Revit add-in; everything else works without it.', 4, [
+    { rect: await box(clash.locator('#btnJump')), label: 'Opens Revit here', at: [1010, 160] },
+  ], [740, 0, 540]);
 
   await clash.getByText('Compare', { exact: true }).filter({ visible: true }).first().click();
   await page.waitForTimeout(1500);
   await page.getByText('Locations', { exact: true }).filter({ visible: true }).first().click();
   await page.waitForTimeout(2000);
-  await still('locations.png');
-
+  const image = path.join(tmp, 'locations.png');
+  await page.screenshot({ path: image });
+  await writeStill(browser, compare, path.join(IMG, 'compare.png'));
+  await writeStill(browser, { ...clashStep, title: 'Clash: one group at a time', sub: 'Red and green are the two elements that clash.' }, path.join(IMG, 'clash.png'));
+  await writeStill(browser, { image, crop: [0, 92, 860], title: 'Locations: changes that are close together become one place', sub: 'Go through them one by one, in the web app or in Revit.', spots: [
+    { rect: [6, 220, 316, 68], label: 'One place', at: [470, 215] },
+    { rect: [98, 338, 98, 26], label: 'Opens this place in Revit', at: [520, 351] },
+  ] }, path.join(IMG, 'locations.png'));
+  await writeGif(browser, steps, path.join(IMG, 'demo.gif'));
   await browser.close();
   server.close();
-
-  const list = path.join(tmp, 'list.txt');
-  const last = frames[frames.length - 1];
-  fs.writeFileSync(list, frames.map((f) => `file '${f.file}'\nduration ${f.seconds}`).join('\n') + `\nfile '${last.file}'\n`);
-  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-vf',
-    'scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle',
-    '-fps_mode', 'vfr', '-loop', '0', path.join(IMG, 'demo.gif')]);
-  fs.rmSync(tmp, { recursive: true, force: true });
-  console.log(`demo.gif: ${frames.length} frames, ${frames.reduce((s, f) => s + f.seconds, 0).toFixed(1)} s, `
-    + `${(fs.statSync(path.join(IMG, 'demo.gif')).size / 1e6).toFixed(1)} MB`);
+  if (process.env.KEEP) fs.cpSync(tmp, process.env.KEEP, { recursive: true }); fs.rmSync(tmp, { recursive: true, force: true });
 })().catch((e) => { console.error(e); process.exit(1); });
