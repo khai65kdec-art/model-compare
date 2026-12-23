@@ -2,25 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
-## [1.5.0] - compact screen, detail level (add-in 2.13.0)
-The changes are in the web app; the add-in works as in 1.4.0. Updating from 1.4.0: Revit can stay open. Refresh the page in the browser afterwards.
-
-**Compact screen**
-- The header is one row. Excel and PDF are under **Export**, Colorize Revit, Clear colours and the connection status under **Revit**, Settings, panel layout, Focus, show / hide panels and the theme under **⋯**, Tolerance under the arrow next to **Compare**.
-- The list has its change counts as small chips, and the category / level tree opens from the **Filter** button, so many more rows are visible.
-- The 3D toolbar is one row: **3D view**, Fit, Measure, Detail, **Cut**, **Display**, **Views**, undo and redo. Older guides that name a button by its old place still name the same button, now inside one of these menus.
-- Clash shows one line per discipline; **＋** adds a model that is already open or IFC files.
-
-**Detail level**
-- **Detail: Coarse / Medium / Fine** above the 3D view, in View and Compare, for snapshots (old ones too) and IFC files. Fine is the model as before. Medium and Coarse draw lighter shapes made in the browser from the Fine ones: round pipes get fewer sides, dense wire fences become flat panels at Coarse. No element is dropped or replaced by a box. These are not Revit's own Coarse / Medium shapes (no single-line pipes).
-- Only the picture changes: Compare, Clash and Jump to Revit give the same results at every level. Selection, cuts, colours and hidden elements stay, undo works, and the choice is remembered. Measure reminds you to use Fine for exact sizes.
-- At Medium and Coarse the selected or isolated elements stay at that level; at Fine they are shown in full detail as before.
-
-**Fixes**
-- Snapshots window: small text and the A / B / Open marks are readable in light and dark.
-- The "What to include" card and the empty list no longer mention a snapshot after Sync, which was removed in 2.12.2.
-
-**Licenses**
+## [Unreleased]
 - Complete list of third-party licenses, also for the libraries inside web-ifc and jsPDF. The single file `ModelCompare.html` now holds all license texts.
 
 ## [1.4.0] - clash on snapshots, connection code, faster first Jump, Noise, new icons (add-in 2.13.0)

@@ -13,8 +13,6 @@ import { createLocations } from './locations.js';
 import { initLayout } from './layout.js';
 import { initShell, isClashOpen } from './shell.js';
 import { createHistory } from './history.js';
-import { DETAIL_LEVELS, levelMesh } from './detail-level.js';
-import { initMenus } from './menus.js';
 import { createSnapshotManager } from './projects.js';
 import { loadRaw, saveRaw, loadFit, saveFit, cacheInfo, clearCache } from './snapcache.js';
 import { LOD_VERSION } from './lod.js';
@@ -58,7 +56,6 @@ const state = {
   rightTab: 'detail',
   mode: localStorage.getItem('sgv.mode') === 'view' ? 'view' : 'compare',
   stashA: null,          // compare file A kept aside while in View mode
-  detailLevel: DETAIL_LEVELS.includes(localStorage.getItem('mc.detaillevel')) ? localStorage.getItem('mc.detaillevel') : 'fine',
   colorMode: localStorage.getItem('sgv.colormode') === 'discipline' ? 'discipline' : 'original' // 3D colours: model's own / by discipline
 };
 const isView = () => state.mode === 'view';
@@ -293,8 +290,6 @@ function buildBatch(parsed) {
   parsed.elements.forEach((el, i) => { parsed.byInstance[el.instanceId] = i; });
   parsed.lodCount = lod;
   parsed.detail = new Map(); // lodGroup -> full-detail geometry id
-  parsed.shownLevel = 'fine';
-  parsed.levelIds = null; // detail level -> Map(Fine geometry id -> lighter geometry id)
   parsed.detailOn = new Set(); // element indices drawn in full detail now
   return batch;
 }
@@ -306,121 +301,10 @@ function geomOf(parsed, el) {
 const ZERO3 = [0, 0, 0];
 const offOf = (el) => el.off || ZERO3;
 
-// Detail level (Coarse / Medium / Fine): the same instances with lighter shapes, kept in the same batch. Nothing is loaded
-// again, and selection, colours, cuts and hidden elements stay as they are. The lighter shapes are made once per level.
-function baseGeomId(parsed, el) {
-  return parsed.levelIds?.[state.detailLevel]?.get(el.geometryId) ?? el.geometryId;
-}
-const levelReady = (parsed) => state.detailLevel === 'fine' || !!parsed.levelIds?.[state.detailLevel];
-async function makeLevel(parsed, level, stillWanted) {
-  await geometryReady;
-  const batch = parsed.batch;
-  const made = [];
-  const seen = new Set();
-  let nVert = 0, nIdx = 0, t0 = performance.now();
-  for (const el of parsed.elements) {
-    if (seen.has(el.geometryId)) continue;
-    seen.add(el.geometryId);
-    if (performance.now() - t0 > 60) {
-      await new Promise((r) => setTimeout(r, 0));
-      if (!stillWanted() || parsed.batch !== batch) return false;
-      t0 = performance.now();
-    }
-    // read the arrays again after every pause: full-detail shapes can be added or moved meanwhile
-    const r = batch.getGeometryRangeAt(el.geometryId), at = batch.geometry.attributes;
-    if (!r || r.indexCount <= 36) continue;
-    const a = r.vertexStart * 3, b = (r.vertexStart + r.vertexCount) * 3;
-    const indices = batch.geometry.index.array.slice(r.indexStart, r.indexStart + r.indexCount);
-    for (let i = 0; i < indices.length; i++) indices[i] -= r.vertexStart;
-    const m = levelMesh({ positions: at.position.array.slice(a, b), colors: at.color.array.slice(a, b), indices }, level, el.lodGroup);
-    if (!m) continue;
-    made.push([el.geometryId, m]);
-    nVert += m.positions.length / 3;
-    nIdx += m.indices.length;
-  }
-  if (!stillWanted() || parsed.batch !== batch) return false;
-  const ids = new Map();
-  if (made.length) {
-    new ArrayBuffer((batch.geometry.attributes.position.count + nVert) * 18 + (batch.geometry.index.count + nIdx) * 4); // fails here, before the drawn model is touched, when memory is short
-    // grown by exactly what is added, so the room kept for full-detail shapes stays free
-    batch.setGeometrySize(batch.geometry.attributes.position.count + nVert, batch.geometry.index.count + nIdx);
-    for (const [fineId, m] of made) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
-      g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3, true));
-      g.setAttribute('color', new THREE.BufferAttribute(m.colors, 3, true));
-      g.setIndex(new THREE.BufferAttribute(m.indices, 1));
-      ids.set(fineId, batch.addGeometry(g));
-    }
-  }
-  (parsed.levelIds ||= {})[level] = ids;
-  return true;
-}
-const openModels = () => [...new Set([state.sides.A.parsed, state.sides.B.parsed])].filter((p) => p?.batch);
-/** Draws every element of the open models at the chosen level. */
-function showLevel() {
-  for (const p of openModels()) {
-    if (p.shownLevel === state.detailLevel || !levelReady(p)) continue;
-    for (const el of p.elements) p.batch.setGeometryIdAt(el.instanceId, baseGeomId(p, el));
-    p.detailOn.clear();
-    p.shownLevel = state.detailLevel;
-    if (p.edges || edgesFor === p) buildEdges(p); // also when they were still being built from the previous shapes
-  }
-}
-let levelJob = 0;
-let levelBusy = false;
-/** Makes the lighter shapes of the chosen level where they are missing. False when another choice came in between. */
-async function prepareLevel() {
-  const job = ++levelJob;
-  for (const p of openModels()) {
-    if (!levelReady(p) && !(await makeLevel(p, state.detailLevel, () => job === levelJob))) return false;
-  }
-  if (job !== levelJob) return false;
-  showLevel();
-  return true;
-}
-function rememberLevel(level) {
-  state.detailLevel = DETAIL_LEVELS.includes(level) ? level : 'fine';
-  try { localStorage.setItem('mc.detaillevel', state.detailLevel); } catch (_) { /* ignore */ }
-  $('detailLevel').value = state.detailLevel;
-  if (state.measuring) $('measureInfo').textContent = measureStart();
-}
-async function setDetailLevel(level) {
-  rememberLevel(level);
-  const wait = openModels().some((p) => !levelReady(p));
-  if (!wait) {
-    levelJob++;
-    showLevel();
-    applyVisuals();
-    if (levelBusy) { levelBusy = false; busy(false); } // it replaced a choice that was still being prepared
-    return;
-  }
-  levelBusy = true;
-  busy(true, 'Preparing the detail level...');
-  await new Promise((r) => setTimeout(r, 20));
-  try {
-    if (!(await prepareLevel())) return; // the newer choice finishes the work
-    applyVisuals();
-  } catch (err) { levelFailed(err); applyVisuals(); }
-  levelBusy = false;
-  busy(false);
-}
-function levelFailed(err) {
-  console.error(err);
-  rememberLevel('fine');
-  showLevel();
-  toast('This detail level could not be prepared (not enough memory). The model is shown at Fine.', 'warn', 8000);
-}
-/** For a model that was just read: draw it at the chosen level from the start. */
-async function levelForNewModel() {
-  try { await prepareLevel(); } catch (err) { levelFailed(err); }
-}
-
 // Full detail for what the user is looking at: selected elements, and everything visible once few are left
 // (isolate, filters, section box hiding the rest). The rest of a heavy model stays simplified.
 const DETAIL_VISIBLE_MAX = 3000;
 function updateDetail() {
-  if (state.detailLevel !== 'fine') return; // the user asked for lighter shapes, also for few or selected elements
   // parsed model -> element indices to draw in full detail (in View mode A and B are the same model)
   const want = new Map();
   for (const k of ['A', 'B']) {
@@ -663,7 +547,6 @@ function applyVisuals() {
 const EDGE_ANGLE = 35;
 const EDGE_MAX_VERTS = 12e6;
 let edgeJob = 0;
-let edgesFor = null; // the model whose edges are being built now
 function disposeEdges(parsed) {
   const e = parsed?.edges;
   if (!e) return;
@@ -675,7 +558,6 @@ function disposeEdges(parsed) {
 }
 async function buildEdges(parsed) {
   const job = ++edgeJob;
-  edgesFor = parsed;
   disposeEdges(parsed);
   const batch = parsed.batch;
   const srcPos = batch.geometry.attributes.position.array;
@@ -715,7 +597,6 @@ async function buildEdges(parsed) {
     total += a.length / 3;
   }
   if (job !== edgeJob || !parsed.batch) return;
-  edgesFor = null;
   const P = new Float32Array(total * 3);
   const I = new Float32Array(total);
   let o = 0;
@@ -1036,7 +917,6 @@ renderer.domElement.addEventListener('wheel', (e) => {
 }, { capture: true, passive: true });
 
 // ---------------- measure -----------------
-const measureStart = () => 'Measure: click the 1st point on the model' + (state.detailLevel === 'fine' ? '' : ' (simplified shapes: set Detail to Fine for exact sizes)');
 let measurePts = [];
 function addMeasurePoint(p) {
   measurePts.push(p.clone());
@@ -1067,7 +947,7 @@ function setMeasuring(on) {
   state.measuring = on;
   $('btnMeasure').classList.toggle('on', on);
   $('measureInfo').style.display = on ? 'block' : 'none';
-  $('measureInfo').textContent = measureStart();
+  $('measureInfo').textContent = 'Measure: click the 1st point on the model';
   if (!on) {
     for (const c of [...measureGroup.children]) { measureGroup.remove(c); c.geometry.dispose(); c.material.dispose(); }
     measurePts = [];
@@ -1340,7 +1220,6 @@ async function runCompare() {
   try {
     if (needParse) busy(true, 'Reading IFC files (large files can take 1-2 minutes)...');
     await ensureParsed();
-    await levelForNewModel();
     busy(true, 'Comparing...');
     await new Promise((r) => setTimeout(r, 20));
     recompare(true);
@@ -1384,8 +1263,6 @@ async function openView() {
       noteBoxed(r);
       setSideMeta('B', `${fmtNum(r.stats.elements)} elements · ${r.schema || 'IFC'} · ${B.coordinateBase || ''}`);
     }
-    if (!isView()) { busy(false); return; }
-    await levelForNewModel();
     if (!isView()) { busy(false); return; }
     state.sides.A.parsed = B.parsed;
     state.sides.A.file = B.file;
@@ -2851,8 +2728,6 @@ $('btnFitSel').addEventListener('click', () => { if (state.selected.size) fitBox
 $('btnMeasure').addEventListener('click', () => setMeasuring(!state.measuring));
 $('ghost').addEventListener('change', (e) => { state.ghost = e.target.checked; applyVisuals(); });
 let opacityTimer = null;
-$('detailLevel').value = state.detailLevel;
-$('detailLevel').addEventListener('change', (e) => { setDetailLevel(e.target.value); hooks.undoSchedule?.(); });
 $('colorMode').value = state.colorMode;
 $('colorMode').addEventListener('change', (e) => { setColorMode(e.target.value); hooks.undoSchedule?.(); });
 $('opacity').addEventListener('input', (e) => {
@@ -3159,7 +3034,6 @@ function captureUndo() {
     opacity: state.opacity,
     ghost: state.ghost,
     colorMode: state.colorMode,
-    detailLevel: state.detailLevel,
     fx: filters.undoState(),
     vis: vis.undoState(),
     sel: [...state.selected].sort((a, b) => a - b),
@@ -3174,7 +3048,6 @@ function applyUndo(s) {
   state.ghost = s.ghost;
   $('ghost').checked = !!s.ghost;
   if (s.colorMode && s.colorMode !== state.colorMode) setColorMode(s.colorMode, true);
-  if (s.detailLevel && s.detailLevel !== state.detailLevel) setDetailLevel(s.detailLevel);
   updateCounts();
   vis.undoApply(s.vis);
   filters.undoApply(s.fx);
@@ -3256,18 +3129,3 @@ if (location.protocol === 'file:') {
 }
 pollBridge();
 setInterval(pollBridge, 5000);
-
-initMenus();
-// the Filter button shows that something is hidden, and the Revit button says why it is not connected
-{
-  const tree = $('visTree');
-  const mark = () => {
-    const info = tree.querySelector('.vtInfo')?.textContent || '';
-    const on = !tree.hidden && / shown$/.test(info) && info !== 'All shown';
-    $('mmFilter').classList.toggle('filtered', on);
-    $('mmFilter').textContent = on ? 'Filter • ▾' : 'Filter ▾';
-  };
-  new MutationObserver(mark).observe(tree, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
-  const say = () => { $('mmRevit').title = $('bridgeText').textContent; };
-  new MutationObserver(say).observe($('bridgeText'), { childList: true, characterData: true, subtree: true });
-}

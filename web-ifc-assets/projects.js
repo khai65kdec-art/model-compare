@@ -443,7 +443,7 @@ export function createSnapshotManager(o) {
         <span class="pn">${esc(l.title)}${n > 1 ? `<i>${n} placements</i>` : ''}${l.loaded ? '' : `<i>${esc(why(l))}</i>`}</span>
         <span class="pc2">${l.loaded ? fmtN(per(l)) + ' elements' : '—'}</span></label>`;
     }).join('');
-    box.innerHTML = `<div class="ph"><b>What to include</b><div class="s">Fewer models = faster snapshot. Your choice is remembered for this model, and also used by the Snapshot button in the Revit ribbon.</div></div>
+    box.innerHTML = `<div class="ph"><b>What to include</b><div class="s">Fewer models = faster snapshot. Your choice is remembered for this model, and also used by the Revit Snapshot button and the snapshot after Sync.</div></div>
       <div class="pl">
         <div class="pg">Open model (the file open in Revit, not a link)</div>
         <label class="pr" title="Elements of the model you have open in Revit. Untick to take the links only."><input type="checkbox" id="smPickHost" ${P.skipHost ? '' : 'checked'}><span class="pn">${esc(I.host)}</span><span class="pc2">${fmtN(I.hostCount)} elements</span></label>
@@ -547,7 +547,7 @@ export function createSnapshotManager(o) {
     endTake(!!(r && r.ok), r && r.ok ? r.message : 'Snapshot failed: ' + (r?.message || 'Revit is not connected.'));
   }
 
-  /** A snapshot started in Revit (ribbon button) or before a reload: show its progress too. */
+  /** A snapshot started in Revit (ribbon button, Sync) or before a reload: show its progress too. */
   async function attachRunning() {
     if (S.taking || S.source !== 'bridge') return;
     const p = await o.bridgeFetch('/snapshot/progress').catch(() => null);
@@ -875,7 +875,7 @@ export function createSnapshotManager(o) {
       </div>
       ${S.source === 'bridge' && S.offline ? '<div class="smNote">Revit is not connected. Open Revit with the Model Compare add-in, or click <b>Open folder...</b> and choose the snapshot folder (Documents\\Model Compare\\Snapshots, or your shared folder).</div>' : ''}
       ${S.loading ? '<div class="empty">Loading snapshots...</div>' : empty
-        ? `<div class="empty">No snapshots yet. ${S.source === 'bridge' && !S.offline ? 'Click <b>Take snapshot now</b>, or use the Snapshot button in the Revit ribbon. Nothing is saved automatically.' : ''}</div>`
+        ? `<div class="empty">No snapshots yet. ${S.source === 'bridge' && !S.offline ? 'Click <b>Take snapshot now</b>, or use the Snapshot button in the Revit ribbon. A snapshot is also saved after every Sync with Central.' : ''}</div>`
         : `<div class="smBody">
           <div class="col" id="smProj"><div class="colHd">Projects <span style="font-weight:400">${list.length}</span></div>${projHtml || '<div class="empty">Nothing matches the search.</div>'}</div>
           <div class="col" id="smModels"><div class="colHd">Models <span style="font-weight:400">${P ? P.models.length : ''}</span></div>${teamHtml}${modelHtml}</div>

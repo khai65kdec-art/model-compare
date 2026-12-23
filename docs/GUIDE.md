@@ -13,13 +13,6 @@
 4. Select an element in the list or in 3D and click **Jump to Revit** (key J). Revit opens view `Model_Compare_SectionBox`, sets the same Section Box as the web (the box shown on the web if it is on, otherwise the element plus the padding) and selects the element. Needs add-in 2.3.1 or newer.
    The first Jump in a session indexes the model (a few seconds). Linked models are only indexed if an element is not found in the host model.
 
-## Where the buttons are
-Buttons that are used less often are inside menus. A menu closes with Esc or a click outside.
-- **Top row:** Compare / View / Clash, the files A and B, **Compare** (the arrow **▾** next to it has the Tolerance), **Snapshots**, **Jump to Revit**.
-- **Revit ▾:** connection status, Colorize Revit, Clear colours. **Export ▾:** Excel report, PDF report. **⋯:** Settings, Panel layout, Focus (H), show / hide the panels, light / dark theme.
-- **List:** click a count chip to show or hide that kind of change. **Filter ▾** opens the tree of models, disciplines, categories, types and levels.
-- **Above the 3D view:** **3D view ▾** (3D, top, front, right, fit selection), Fit, Measure, **Detail**, **Cut ▾**, **Display ▾** (old position, unchanged elements, colours), **Views ▾**, undo / redo.
-
 ## Compare Revit versions with snapshots (no IFC export)
 
 A snapshot is a small file (`.mcsnap.json.gz`) that the add-in writes from the model open in Revit: every model element with its level, position box, volume / area and parameters.
@@ -30,7 +23,6 @@ A snapshot is a small file (`.mcsnap.json.gz`) that the add-in writes from the m
 
 Notes:
 - **Undo / redo** in the 3D view: Ctrl+Z, Ctrl+Y (or Ctrl+Shift+Z) or the ↶ ↷ buttons, up to 10 steps per model: cuts, Section Box, hide / isolate / ghost / colours, the Model tree, filters and the selection (not the camera).
-- **Detail** (next to Measure): Coarse, Medium or Fine. Lighter shapes make a heavy model turn more smoothly. Compare, Clash and Jump results do not change. Use Fine to measure. Medium and Coarse are simplified from Fine, not Revit's own levels.
 - The 3D view shows a simplified shape of each element (a coarse mesh from Revit). Elements with more than 4000 triangles, or when `includeMesh` is false, are drawn as boxes. Details are in Revit. Very large snapshots (hundreds of MB) open with a progress bar; when a model has more triangles than the graphics card draws smoothly (about 8 million), its meshes are simplified step by step with their shape kept, never replaced by boxes. Selected or isolated elements are shown in full detail, and Clash uses the full-detail shapes.
 - Linked Revit models that are loaded are included (set `"includeLinks": false` to leave them out). A link whose file version did not change since an earlier snapshot is taken over from that snapshot after a check of about 120 elements (`"reuseLinks": false` reads everything again); the open model is always read in full. Volume and area come from Revit's computed parameters, or from the element's solids when the category has none.
 - To compare against an older version of a cloud model: in Revit open Version history, open the older version (it opens detached), click **Snapshot**, then close it. Revit cannot do this step for you.
@@ -47,14 +39,14 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 
 ## View mode (one model, no compare)
 - Click **View** at the top left (next to **Compare**), then **Open IFC** (or drag & drop an .ifc file). The model is shown in its own colours.
-- **Filter ▾** in the left panel: a visibility tree like Dalux: Model (host and each link) > Discipline > Category > Type, plus Levels. Click the eye on any row to show or hide it; toggles stack, so you can show e.g. Pipes + Pipe Fittings + Ducts together. **Only** shows just that row, **All / None / Reset**, search, "Off: hidden" or "Off: ghost", and named **presets**. The choice is remembered per model. Helper categories (center lines, etc.) start hidden. The **Filters** tab works as in Compare mode.
+- Left, **Model** tab: a visibility tree like Dalux: Model (host and each link) > Discipline > Category > Type, plus Levels. Click the eye on any row to show or hide it; toggles stack, so you can show e.g. Pipes + Pipe Fittings + Ducts together. **Only** shows just that row, **All / None / Reset**, search, "Off: hidden" or "Off: ghost", and named **presets**. The choice is remembered per model. Helper categories (center lines, etc.) start hidden. The **Filters** tab works as in Compare mode.
 - Click an element in 3D or in the list: the right panel shows its ElementId, GlobalId, type, storey, size and all property sets.
 - **Jump to Revit** (or key J) opens it in Revit. Tick **Auto jump** (bottom left) and every click jumps to Revit straight away.
 - Cut, Section Box, storey plan cut, Hide / Isolate, Measure and saved views all work. Click **Compare** to go back.
 
 ## Clash check between disciplines (Clash page)
-- Click **Clash** at the top left of the app. Clash opens in the same window: models loaded in Compare / View stay loaded, and **＋ > Open model** on a discipline reuses them.
-- The left panel has one line per discipline: **ARC**, **CST** (structure / civil), **MEP**. Click **＋** on the right line, then **Add IFC** or **Open model** (or drop the file on that line). A line can hold several files (e.g. MEP split into electrical and plumbing). All files must be exported with the same Coordinate Base.
+- Click **Clash** at the top left of the app. Clash opens in the same window: models loaded in Compare / View stay loaded, and **Open model** on a discipline box reuses them.
+- The left panel has one box per discipline: **ARC**, **CST** (structure / civil), **MEP**. Click **+ Add IFC** in the right box (or drop the file on that box). A box can hold several files (e.g. MEP split into electrical and plumbing). All files must be exported with the same Coordinate Base.
 - Sample project to try: `examples/Substation/` (ARC, CST, MEP and MEP_rev2 with 4 clashes fixed).
 - **Clash tests**: ready-made tests, edit them freely (kept in the browser):
   - MEP × CST, Hard, tolerance 10 mm.
@@ -67,7 +59,7 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 - The list is grouped: one group = one element of the first discipline and everything it hits, sorted by storey and grid. Filter by status, type, test, storey or text.
 - Click a group: the 3D view cuts a Section Box around it, Item 1 red, Item 2 green (see-through). **Jump to Revit** (key J) selects both elements in Revit and uses the same Section Box. Drag the orange handles to push or pull a side, ✥ to move the box, and ⟲ or **Reset box** to go back to the original clash box.
 - Status New / Active / Approved / Resolved, an assignee (discipline) and a comment are kept between runs (in this browser). Run again after the models are updated: a clash found again becomes Active, a clash that is gone becomes **Resolved** automatically.
-- **Export ▾ > Excel report** and **PDF report** (one block per group with a 3D picture) use the clashes shown in the list.
+- **Export Excel** and **PDF report** (one block per group with a 3D picture) use the clashes shown in the list.
 - Keys: N / P next / previous group, F fit clash, J jump.
 
 ## Team issues (shared through OneDrive / SharePoint, Dalux-style)
@@ -85,12 +77,12 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 - **Click an element**: a green dot marks the point and a small menu opens with **Hide ▾**, **Isolate ▾** and **Cut ▾**.
   - Hide / Isolate: this element (or the selection), same type, same category or same storey.
   - Cut: **Add cut** (parallel to the clicked face), **Box cut** (Section Box around the element), **Ignore category** or **Ignore file** (those elements are never cut).
-- **Cut ▾ > Cut by face** on the toolbar: click any face to cut there. No limit on the number of cuts.
+- **✂ Cut** on the toolbar: click any face to cut there. No limit on the number of cuts.
 - The cut edges are outlined in yellow. A round **✂ button** sits on each cut: drag it to move the cut, click it for Flip side, Rotate, Select elements inside, Send cut to Revit, Turn off and Delete.
 - **Ctrl + mouse wheel** moves the active cut (add Shift for small steps).
 - **Remove cut** (bottom right) removes every cut, the Section Box and the ignore list.
-- **Cut ▾ > Cuts and Section Box** opens the list of cuts (type an exact position in mm, turn cuts on/off), the Section Box sliders, the ignore list, **Select inside** and **Send cut to Revit**. Revit boxes only rotate about the vertical axis, so tilted cuts are sent as the box that bounds them.
-- **Views ▾**: save and reopen camera + cuts + Section Box + filters (stored in this browser).
+- **☰ Cuts** opens the list of cuts (type an exact position in mm, turn cuts on/off), the Section Box sliders, the ignore list, **Select inside** and **Send cut to Revit**. Revit boxes only rotate about the vertical axis, so tilted cuts are sent as the box that bounds them.
+- **Views ▾ / 💾 / 🗑**: save and reopen camera + cuts + Section Box + filters (stored in this browser).
 
 ## Section Box handles
 - Every side of the Section Box has an orange round handle: drag it to push or pull that side. ✥ at the corner moves the whole box, ↻ turns it (snaps to 0° / 90°).
@@ -99,7 +91,7 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 ## Change locations and PDF report (Locations tab)
 - Changed elements that are close together (same storey, within 1 / 3 / 5 / 10 m) are grouped into locations L01, L02, ...
 - Click a location (or ◀ ▶) to put a Section Box around it and select its elements. **Jump to Revit** does the same in Revit.
-- **Export ▾ > PDF report**: a summary page plus one page per location with a 3D picture, a plan picture and the list of changed elements. The file goes to your Downloads folder.
+- **PDF report**: a summary page plus one page per location with a 3D picture, a plan picture and the list of changed elements. The file goes to your Downloads folder.
 
 ## Filters (left panel, Filters tab)
 - **Rule filters**: `parameter  operator  value` rules (=, ≠, contains, >, <, empty, ...), combined with AND / OR. Each filter can **Show only**, **Hide**, **Make transparent** or **Colour** the matching elements. Parameter names and values are suggested from the IFC files. Filters are saved in the browser and run top to bottom.
@@ -111,9 +103,9 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 - ↓/↑ or N/P: next/previous element. Tick **Auto jump** to make Revit follow.
 - Ctrl+Click: multi-select. Shift+Click in the list: select a range. **Shift+drag** in 3D: box select (add Ctrl to add to the selection).
 - F: zoom to selection. Esc: clear selection.
-- **Revit ▾ > Colorize Revit** colours changed elements in the SG view (green added, orange geometry, purple parameters). **Clear colours** removes them.
-- **Export ▾ > Excel report**: summary, list of changes (GUID, ElementId, offsets) and parameter details A/B.
-- **⋯ > Settings**: parameters ignored when comparing (one regex per line; the **Noise** button in the Changes list proposes them), Section Box padding, colour on every Jump.
+- **Colorize Revit** colours changed elements in the SG view (green added, orange geometry, purple parameters). **Clear colours** removes them.
+- **Export Excel**: summary, list of changes (GUID, ElementId, offsets) and parameter details A/B.
+- **⚙ Settings**: parameters ignored when comparing (one regex per line; the **Noise** button in the Changes list proposes them), Section Box padding, colour on every Jump.
 
 ## How elements are found in Revit
 1. By IFC GUID (IfcGUID parameter or the GUID Revit computes on export), in the open model and then in loaded links.
@@ -124,5 +116,5 @@ Each Jump result is shown in the Details panel. Add-in log: `%TEMP%\ModelCompare
 
 ## Folder layout
 - `index.html`, `web-ifc-assets/`: web app (works offline).
-- `ModelCompare.html` (in the release folder): the same web app in one file. Double-click to open in Chrome or Edge; it can be sent to anyone. Jump to Revit works when the add-in is installed and Revit is open: open **Revit ▾**, click the status line **Revit: enter code** once and type the connection code from **Add-Ins > Model Compare > Bridge Status**.
+- `ModelCompare.html` (in the release folder): the same web app in one file. Double-click to open in Chrome or Edge; it can be sent to anyone. Jump to Revit works when the add-in is installed and Revit is open: click **Revit: enter code** once and type the connection code from **Add-Ins > Model Compare > Bridge Status**.
 - `prebuilt/` (in the release zip): ready-built, closed-source Revit add-in. See the repository README.
