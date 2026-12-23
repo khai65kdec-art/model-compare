@@ -8,6 +8,7 @@ import { BRIDGE, bridgeHeaders, askBridgeCode } from './bridge.js';
 import { initLayout } from './layout.js';
 import { buildXlsx } from './xlsx.js';
 import { createComments, createIssueUi, injectCommentCss, barHtml, bindBar, itemHtml, threadsText, issueRows } from './comments.js';
+import { initMenus } from './menus.js';
 
 const DISCS = ['ARC', 'CST', 'MEP', 'Other'];
 const STATUSES = ['New', 'Active', 'Approved', 'Resolved'];
@@ -407,17 +408,18 @@ let openMenuEl = null;
 function closeOpenMenu() { if (openMenuEl) { openMenuEl.remove(); openMenuEl = null; } }
 function showOpenMenu(btn, disc) {
   closeOpenMenu();
-  const list = openModels();
+  const list = shell ? openModels() : [];
   const m = document.createElement('div');
   m.className = 'mc-openmenu';
-  m.innerHTML = list.length
+  m.innerHTML = `<button data-add="${disc}"><span>Add IFC file(s)...</span></button>` + (list.length
     ? `<div class="t">Models open in Compare / View</div>` + list.map((o, i) => `<button data-i="${i}" title="${esc(o.name)}"><b>${esc(o.label)}</b><span>${esc(o.name)}</span></button>`).join('')
-    : '<div class="t">No model is open in Compare / View.</div>';
+    : '<div class="t">No model is open in Compare / View.</div>');
   document.body.appendChild(m);
   const r = btn.getBoundingClientRect();
   m.style.top = Math.round(r.bottom + 4) + 'px';
   m.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - 330, r.left))) + 'px';
   m.querySelectorAll('button[data-i]').forEach((b) => b.addEventListener('click', () => { closeOpenMenu(); useOpenModel(list[Number(b.dataset.i)], disc); }));
+  m.querySelector('[data-add]').addEventListener('click', () => { closeOpenMenu(); addDisc = disc; $('files').click(); });
   openMenuEl = m;
 }
 document.addEventListener('click', (e) => { if (openMenuEl && !openMenuEl.contains(e.target) && !e.target.closest('[data-use]')) closeOpenMenu(); });
@@ -452,16 +454,15 @@ function renderModels() {
     const ms = state.models.filter((m) => m.disc === d);
     if (d === 'Other' && !ms.length) return '';
     return `<div class="slot" data-slot="${d}">
-      <div class="hd"><b style="background:${DISC_INFO[d].col}">${d}</b><span>${DISC_INFO[d].label}</span>
-        ${shell ? `<button class="btn small" data-use="${d}" title="Use a model that is already open in Compare / View (no second read)"${openModels().length ? '' : ' disabled'}>⇣ Open</button>` : ''}<button class="btn small" data-add="${d}" title="Add IFC file(s) of ${DISC_INFO[d].label}">+ Add IFC</button></div>
-      ${ms.length ? ms.map((m) => `
+      <b style="background:${DISC_INFO[d].col}" title="${DISC_INFO[d].label}">${d}</b>
+      <div class="ms">${ms.length ? ms.map((m) => `
         <div class="m" data-id="${m.id}">
-          <div class="n" title="${esc(m.name)}">${esc(m.name)}<small>${fmt(m.parsed.elements.length)} elements · ${esc(m.parsed.schema || 'IFC')}</small></div>
+          <div class="n" title="${esc(m.name)} · ${fmt(m.parsed.elements.length)} elements · ${esc(m.parsed.schema || 'IFC')}">${esc(m.name)}</div>
           <button data-rm="${m.id}" title="Remove this file">✕</button>
-        </div>`).join('') : '<div class="none">No file. Click + Add IFC or drop the file here.</div>'}
+        </div>`).join('') : `<div class="none">${DISC_INFO[d].label}: no file (drop one here)</div>`}</div>
+      <button class="btn small" data-use="${d}" title="Add a model of ${DISC_INFO[d].label}: one already open in Compare / View, or IFC files" aria-label="Add a model of ${DISC_INFO[d].label}">＋</button>
     </div>`;
   }).join('');
-  $('models').querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => { addDisc = b.dataset.add; $('files').click(); }));
   $('models').querySelectorAll('[data-use]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); showOpenMenu(b, b.dataset.use); }));
   $('models').querySelectorAll('button[data-rm]').forEach((b) => b.addEventListener('click', () => removeModel(Number(b.dataset.rm))));
   $('models').querySelectorAll('.slot').forEach((el) => {
@@ -1417,3 +1418,5 @@ renderModels();
 pollBridge();
 setInterval(pollBridge, 5000);
 window.__mcClash = state; // diagnostics in the browser console
+
+initMenus();

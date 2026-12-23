@@ -25,9 +25,6 @@
 
     /* header */
     /* shell: identical header geometry on every page (also injected by layout.js) */
-    header { height: 92px; align-content: flex-start; overflow: hidden; }
-    header::before { content: ""; width: 0; height: 44px; }
-    @media (max-width: 1300px) { header { overflow-y: auto; } }
     @media (min-width: 1751px) { #brandSub { display: block; white-space: nowrap; } }
     #brandSub::after { /* longest subtitle reserves the width */ content: "Compare 2 IFC versions \00b7  jump Section Box to Revit"; display: block; height: 0; overflow: hidden; visibility: hidden; }
     @media (max-width: 1750px) { header .brand small, header .brand b { display: none !important; } header .brand { padding-right: 4px; } }
@@ -74,23 +71,20 @@
     .section { padding: 8px 10px; border-bottom: 1px solid var(--line); }
     .section h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); display: flex; align-items: center; gap: 6px; }
     .section h4 .btn { margin-left: auto; text-transform: none; letter-spacing: 0; }
-    .slot { border: 1px dashed #b9c4d2; border-radius: 8px; padding: 5px 8px; margin-bottom: 6px; }
+    .slot { display: flex; gap: 8px; align-items: center; border: 1px dashed #b9c4d2; border-radius: 8px; padding: 3px 6px 3px 8px; margin-bottom: 4px; }
     .slot.drag { border-color: var(--accent); background: var(--accent-soft); }
-    .slot .hd { display: flex; align-items: center; gap: 6px; }
-    .slot .hd b { font-size: 12px; padding: 1px 7px; border-radius: 5px; color: #fff; }
-    .slot .hd span { color: var(--muted); font-size: 11px; }
-    .slot .hd .btn { margin-left: auto; }
-    .slot .hd .btn + .btn { margin-left: 4px; }
+    .slot > b { flex: none; min-width: 40px; text-align: center; font-size: 12px; padding: 1px 6px; border-radius: 5px; color: #fff; }
+    .slot .ms { flex: 1; min-width: 0; }
+    .slot > .btn { flex: none; }
     .mc-openmenu { position: fixed; z-index: 90; width: 320px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.25); padding: 4px; }
     .mc-openmenu .t { padding: 6px 8px; font-size: 11px; color: var(--muted); }
     .mc-openmenu button { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 6px; padding: 6px 8px; color: inherit; font: inherit; cursor: pointer; }
     .mc-openmenu button:hover { background: var(--hover, var(--accent-soft)); }
     .mc-openmenu button b { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
     .mc-openmenu button span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .slot .none { color: var(--muted); font-size: 11px; padding: 2px 0; }
-    #models .m { display: grid; grid-template-columns: 1fr 22px; gap: 6px; align-items: center; padding: 3px 0; }
+    .slot .none { color: var(--muted); font-size: 11px; }
+    #models .m { display: grid; grid-template-columns: minmax(0,1fr) 22px; gap: 6px; align-items: center; padding: 1px 0; }
     #models .m .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-    #models .m small { display: block; color: var(--muted); font-weight: 400; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #models .m select { padding: 2px; border: 1px solid var(--line); border-radius: 5px; }
     #models .m button { border: 0; background: transparent; color: var(--muted); }
     #drop { border: 1px dashed #b9c4d2; border-radius: 8px; padding: 8px; text-align: center; color: var(--muted); cursor: pointer; font-size: 12px; }
@@ -168,15 +162,21 @@
     </div>
     <div class="modeSw" id="modeSw"><a href="/app" data-mode="compare" style="border-left:0">Compare</a><a href="/app" data-mode="view" style="border-left:0">View</a><a class="on" href="#" style="border-left:1px solid var(--line)">Clash</a></div>
     <button class="btn primary" id="btnRun" title="Run the ticked clash tests">Run clash tests</button>
-    <div class="spacer"></div>
-    <button class="btn" id="btnLayout" title="Panel layout: one on each side, both on one side (stacked or tabs), swap sides">⊞ Layout</button>
-    <button class="btn" id="btnFocus" title="Hide both panels, viewport fills the window (key H)">⛶ Focus</button>
-    <div class="modeSw" id="themeSw" title="Colour theme"><button data-theme="light" title="Light" aria-label="Light theme">☀</button><button data-theme="dark" title="Dark" aria-label="Dark theme">☾</button><button data-theme="system" title="System: follow the device setting" aria-label="System theme">Auto</button></div>
     <button class="btn" id="btnIssues" title="All team issues in a table, with filters">☰ Issues <span id="issueCount"></span></button>
-    <button class="btn green" id="btnExcel" title="Excel report of the clashes shown in the list">Export Excel</button>
-    <button class="btn green" id="btnPdf" title="PDF report: one block per clash group with a 3D picture">PDF report</button>
+    <div class="spacer"></div>
     <button class="btn revit" id="btnJump" title="Section Box around the selected clash in Revit and select both elements (key J)">Jump to Revit ➜</button>
-    <span class="pill" title="Revit connection"><span class="dot" id="bridgeDot"></span><span id="bridgeText">Revit: checking...</span></span>
+    <span class="mm"><button class="btn mmBtn" id="mmRevit"><span class="dot" id="bridgeDot"></span> Revit ▾</button><div class="mmPop">
+      <span class="pill" title="Revit connection"><span id="bridgeText">Revit: checking...</span></span>
+    </div></span>
+    <span class="mm"><button class="btn mmBtn" id="mmExport">Export ▾</button><div class="mmPop">
+      <button class="btn" id="btnExcel" title="Excel report of the clashes shown in the list">Excel report (.xlsx)</button>
+      <button class="btn" id="btnPdf" title="PDF report: one block per clash group with a 3D picture">PDF report</button>
+    </div></span>
+    <span class="mm"><button class="btn mmBtn" id="mmMore" title="Panels, theme" aria-label="More">⋯</button><div class="mmPop">
+      <button class="btn" id="btnLayout" title="Panel layout: one on each side, both on one side (stacked or tabs), swap sides">⊞ Panel layout...</button>
+      <button class="btn" id="btnFocus" title="Hide both panels, viewport fills the window (key H)">⛶ Focus (H)</button>
+      <div class="modeSw" id="themeSw" title="Colour theme"><button data-theme="light" title="Light" aria-label="Light theme">☀</button><button data-theme="dark" title="Dark" aria-label="Dark theme">☾</button><button data-theme="system" title="System: follow the device setting" aria-label="System theme">Auto</button></div>
+    </div></span>
   </header>
   <main id="main">
     <aside id="left">

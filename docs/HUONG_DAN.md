@@ -25,8 +25,16 @@ Chọn cấu kiện trong Revit, bấm **Show in Web**. View 3D đang bật Sect
 1. Xuất IFC từ Revit cho bản cũ và bản mới, **cùng một thiết lập xuất** (cùng Coordinate Base). Nên tick *Store the IFC GUID in an element parameter after export*.
 2. Trong Revit: tab **Add-Ins > Model Compare > Model Compare** (mở http://localhost:48591/app).
    Không có Revit thì chạy **Start-WebApp.bat** (http://localhost:48592/app), chỉ xem được, không Jump được.
-3. Chọn file A (cũ) và B (mới), bấm **So sánh**. File khoảng 350 MB mất khoảng 30–60 giây mỗi file.
+3. Chọn file A (cũ) và B (mới), bấm **Compare**. File khoảng 350 MB mất khoảng 30–60 giây mỗi file.
 4. Chọn cấu kiện trong danh sách hoặc click trên 3D, rồi bấm **Jump to Revit** (phím J). Revit mở view `Model_Compare_SectionBox`, đặt Section Box giống hệt trên web (box đang hiện trên web nếu đang bật, nếu không thì quanh cấu kiện cộng khoảng đệm) và chọn sẵn cấu kiện. Cần add-in 2.3.1 trở lên.
+
+## Các nút nằm ở đâu
+Nút ít dùng nằm trong menu. Bấm Esc hoặc bấm ra ngoài để đóng menu.
+- **Hàng trên cùng:** Compare / View / Clash, file A và B, **Compare** (mũi tên **▾** bên cạnh có Tolerance), **Snapshots**, **Jump to Revit**.
+- **Revit ▾:** trạng thái kết nối, Colorize Revit, Clear colours. **Export ▾:** Excel report, PDF report. **⋯:** Settings, Panel layout, Focus (H), ẩn/hiện panel, nền sáng/tối.
+- **Danh sách:** bấm ô số đếm để ẩn/hiện loại thay đổi đó. **Filter ▾** mở cây model, bộ môn, category, type và tầng.
+- **Trên khung 3D:** **3D view ▾**, Fit, Measure, **Detail**, **Cut ▾**, **Display ▾** (vị trí cũ, cấu kiện không đổi, màu), **Views ▾**, undo / redo.
+- **Detail** (Coarse / Medium / Fine): chọn mức nhẹ hơn để xoay model nặng cho mượt. Kết quả Compare, Clash và Jump không đổi. Khi đo hãy để Fine. Medium và Coarse là hình giản lược từ Fine, không phải mức Coarse / Medium của Revit.
 
 ## So sánh phiên bản Revit bằng snapshot (không cần xuất IFC)
 
@@ -35,19 +43,19 @@ Snapshot là một file nhỏ (`.mcsnap.json.gz`) do add-in ghi từ model đang
 1. Trong Revit bấm **Model Compare > Snapshot** (có thể gõ ghi chú). Add-in không tự chụp: chỉ chụp khi bạn bấm. Từ add-in 2.8.0 file nằm ở `Documents\Model Compare\Snapshots\<dự án>\<model>`. Muốn đổi thư mục (ví dụ thư mục OneDrive dùng chung) sửa `%APPDATA%\ModelCompare\settings.json`.
 2. Trên web bấm **Snapshots**: chọn dự án (cột trái), model (cột giữa), rồi bấm **A** cho bản cũ và **B** cho bản mới, hoặc bấm **Latest vs previous**, rồi bấm **Compare**. A và B luôn là hai phiên bản của cùng một model. Trong hộp thoại có tìm kiếm, sắp xếp, đổi tên, ghi chú và xoá (chuyển vào `_deleted`). Bấm **Take snapshot now**: snapshot chạy nền, Revit vẫn dùng được; hộp thoại hiện %, đang đọc model/link nào, thời gian còn lại (ước tính) và nút **Cancel**. Trước khi chụp có bảng **What to include**: dòng đầu là model đang mở (bỏ tick nếu chỉ muốn lấy link), bỏ tick các link không cần (link chưa tải trong Revit, hoặc không có quyền truy cập, thì không chọn được), tắt **3D shapes** để chụp nhanh hơn (chỉ hộp). Lựa chọn được nhớ theo từng model và dùng cho cả nút Snapshot trong Revit. Add-in không tự chụp: chỉ chụp khi bạn bấm. Cũng có thể kéo thả file snapshot vào ô A / B.
 Trong 3D có **Undo / Redo**: Ctrl+Z, Ctrl+Y (hoặc Ctrl+Shift+Z), hoặc 2 nút ↶ ↷, nhớ tối đa 10 bước mỗi model (mặt cắt, Section Box, hide/isolate/màu, cây Model, bộ lọc, chọn đối tượng; không gồm camera).
-3. Tab **Model** có cây hiển thị giống Dalux: Model (file chính, từng link) > Bộ môn > Category > Type, và Levels. Bấm con mắt để bật/tắt, bật nhiều mục cùng lúc được (ví dụ Pipes + Ducts), **Only** để chỉ hiện mục đó, lưu preset theo tên; lựa chọn được nhớ theo từng model.
+3. **Filter ▾** ở panel trái có cây hiển thị giống Dalux: Model (file chính, từng link) > Bộ môn > Category > Type, và Levels. Bấm con mắt để bật/tắt, bật nhiều mục cùng lúc được (ví dụ Pipes + Ducts), **Only** để chỉ hiện mục đó, lưu preset theo tên; lựa chọn được nhớ theo từng model.
 4. Danh sách, bộ lọc, mặt cắt, issue và báo cáo dùng như với IFC. **Jump to Revit** mở section box quanh đúng phần tử (tìm theo UniqueId).
 
 Lưu ý: 3D trên web là hình khối đơn giản hoá lấy từ Revit (phần tử quá nhiều tam giác thì vẽ bằng hộp). Snapshot rất lớn (hàng trăm MB) vẫn mở được, có thanh tiến độ khi đọc. Nếu model nặng hơn mức card đồ hoạ vẽ mượt (khoảng 8 triệu tam giác), hình 3D được giản lược dần nhưng vẫn giữ hình dạng, không biến thành hộp. Cấu kiện đang chọn hoặc isolate hiện đủ chi tiết, và Clash luôn dùng hình đủ chi tiết. Snapshot gồm cả các model link đã tải. Muốn so với phiên bản cloud cũ, mở nó từ Version history trong Revit (mở dạng detached), bấm Snapshot rồi đóng.
 
 ## Kiểm tra va chạm (trang Clash)
-1. Bấm **Clash** ở góc trên bên trái app. Clash mở ngay trong cùng cửa sổ, model đang mở ở Compare / View vẫn giữ nguyên; nút **Open model** ở mỗi ô dùng lại model đó.
-2. Bên trái có 3 ô ARC, CST, MEP: bấm **+ Add IFC** trong đúng ô (hoặc kéo thả file vào ô đó). Các file phải xuất cùng Coordinate Base. File mẫu để thử: `examples/Substation/`.
+1. Bấm **Clash** ở góc trên bên trái app. Clash mở ngay trong cùng cửa sổ, model đang mở ở Compare / View vẫn giữ nguyên; nút **＋ > Open model** ở mỗi bộ môn dùng lại model đó.
+2. Bên trái có 3 dòng ARC, CST, MEP: bấm **＋ > Add IFC** ở đúng dòng (hoặc kéo thả file vào dòng đó). Các file phải xuất cùng Coordinate Base. File mẫu để thử: `examples/Substation/`.
 3. Bấm **Run clash tests**. Bộ test có sẵn: MEP×CST 10 mm, MEP×ARC 25 mm (bỏ trần), ARC×CST 50 mm (mặc định tắt). Phòng, không gian, lỗ mở và địa hình không bao giờ được tính. Ô bỏ qua nhận cả tên IFC (IFCCOVERING) và tên category Revit (Ceilings, Cable Trays), cách nhau bằng dấu phẩy.
 4. Bấm một nhóm để xem 3D (đỏ = Item 1, xanh = Item 2), **Jump to Revit** chọn cả hai cấu kiện.
    Section Box trên trang Clash kéo được: nút cam để đẩy/kéo từng mặt, ✥ để di chuyển, ⟲ hoặc **Reset box** để về khung ban đầu. Jump to Revit dùng đúng box đang thấy.
 5. Đặt trạng thái, người xử lý, ghi chú. Lần chạy sau: clash còn thì thành Active, clash hết thì tự thành Resolved.
-6. **Export Excel** / **PDF report** để gửi các bộ môn.
+6. **Export ▾ > Excel report** / **PDF report** để gửi các bộ môn.
 
 ## Issue nhóm (lưu trên OneDrive / SharePoint, giống Dalux)
 - Tạo một thư mục cho dự án trên SharePoint hoặc OneDrive (ví dụ `ModelCompare_Comments/<Dự án>`), share cho team quyền Edit, mỗi người bấm **Sync**.
@@ -71,12 +79,12 @@ Mỗi người chụp snapshot của **model mình** vào cùng một thư mục
 5. **Toạ độ:** các model được căn theo toạ độ chung (shared coordinates), cần snapshot từ add-in 2.11.0 trở lên. Trong Revit hãy Acquire / Publish Coordinates để mọi model dùng cùng toạ độ chung và cùng hướng Project North. Model chưa có thông tin này sẽ nằm ở gốc riêng của nó và web sẽ báo; model khác hướng Project North chỉ được dịch chuyển, không được xoay, và web cũng báo.
 
 ## Phím tắt và mẹo
-- ↓/↑ hoặc N/P: cấu kiện tiếp/trước. Tick **Tự Jump** để Revit nhảy theo mỗi lần chuyển.
+- ↓/↑ hoặc N/P: cấu kiện tiếp/trước. Tick **Auto jump** để Revit nhảy theo mỗi lần chuyển.
 - Ctrl+Click: chọn nhiều, Shift+Click trong danh sách: chọn một dải. Jump với nhiều cấu kiện sẽ tạo một Section Box bao tất cả.
 - F: phóng tới cấu kiện đang chọn. Esc: bỏ chọn.
-- **Tô màu Revit**: tô các cấu kiện thay đổi trong view SG (xanh: thêm, cam: đổi hình học, tím: đổi thông số). **Xóa màu** để bỏ.
-- **Xuất Excel**: 3 sheet gồm tổng hợp, danh sách thay đổi (GUID, ElementId, Δ dịch chuyển) và chi tiết thông số A/B.
-- **⚙ Cài đặt**: thông số bỏ qua khi so sánh (mỗi dòng một mẫu; nút **Noise** ở danh sách Changes gợi ý sẵn), khoảng đệm Section Box, tô màu mỗi lần Jump.
+- **Revit ▾ > Colorize Revit**: tô các cấu kiện thay đổi trong view SG (xanh: thêm, cam: đổi hình học, tím: đổi thông số). **Clear colours** để bỏ.
+- **Export ▾ > Excel report**: 3 sheet gồm tổng hợp, danh sách thay đổi (GUID, ElementId, Δ dịch chuyển) và chi tiết thông số A/B.
+- **⋯ > Settings**: thông số bỏ qua khi so sánh (mỗi dòng một mẫu; nút **Noise** ở danh sách Changes gợi ý sẵn), khoảng đệm Section Box, tô màu mỗi lần Jump.
 
 ## Cách tìm cấu kiện trong Revit
 1. Theo IFC GUID (tham số IfcGUID hoặc GUID mà Revit tạo khi xuất), trong model đang mở và các file link.

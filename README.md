@@ -17,6 +17,7 @@
 - **Team view**: the newest snapshot of every discipline (ARC, C&S, ME, ...) of a project opens together as one picture, lined up by shared coordinates. Everybody saves snapshots of their own model into one shared folder.
 - **Show in Web**: select elements in Revit and see them in the web app, cut by the same Section Box.
 - Updates without closing Revit: **Reload** and **Check for Updates** load a new add-in version while Revit and your model stay open.
+- **Detail level**: Coarse, Medium or Fine shapes in the 3D view, so heavy models turn more smoothly. Results do not change.
 - **Noise**: lists parameters that changed on many elements at once, so you can leave them out of a comparison.
 - Dalux-style viewer: visibility tree, colour by discipline, section cuts on X / Y / Z, filters, isolate / hide / ghost, measure, undo / redo.
 - Clash page (ARC / CST / MEP) on IFC files or Revit snapshots, team issues shared through a synced folder, Excel and PDF reports.
@@ -57,7 +58,7 @@ Your snapshots, settings and shared issue folders stay where they are. Old snaps
 ## Try it in one minute (sample files)
 `examples/Substation/` has a small synthetic 2-storey substation (made by `examples/make-substation.py`, no real project data):
 - **Compare**: file A `Substation_MEP.ifc`, file B `Substation_MEP_rev2.ifc`. You get 3 geometry changes (a transformer, a light fitting, a duct).
-- **Clash**: open the **Clash** tab, add `Substation_ARC.ifc`, `Substation_CST.ifc`, `Substation_MEP.ifc` with **+ Add IFC** in their own discipline boxes and press **Run clash tests**. You get 10 clashes in 8 groups.
+- **Clash**: open the **Clash** tab, add `Substation_ARC.ifc`, `Substation_CST.ifc`, `Substation_MEP.ifc` with **＋ > Add IFC** on their own discipline lines and press **Run clash tests**. You get 10 clashes in 8 groups.
 
 <img src="docs/images/compare.png" alt="Compare: a duct that moved down, old position in red, new position in blue, with the exact offset" width="960">
 
