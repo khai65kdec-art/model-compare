@@ -14,15 +14,13 @@
 - **Team view**: the newest snapshot of every discipline (ARC, C&S, ME, ...) of a project opens together as one picture, lined up by shared coordinates. Everybody saves snapshots of their own model into one shared folder.
 - **Show in Web**: select elements in Revit and see them in the web app, cut by the same Section Box.
 - Updates without closing Revit: **Reload** and **Check for Updates** load a new add-in version while Revit and your model stay open.
-- **Noise** (next release): lists parameters that changed on many elements at once, so you can leave them out of a comparison.
+- **Noise**: lists parameters that changed on many elements at once, so you can leave them out of a comparison.
 - Dalux-style viewer: visibility tree, colour by discipline, section cuts on X / Y / Z, filters, isolate / hide / ghost, measure, undo / redo.
 - Clash page (ARC / CST / MEP) on IFC files or Revit snapshots, team issues shared through a synced folder, Excel and PDF reports.
 - Everything runs offline on your PC. No model data leaves the machine.
 
 > **Open and closed parts.** The web app in this repository (viewer, compare, clash, issues, reports) is open source under the **MIT License**.
 > The **Revit add-in is closed source**. It is not in this repository. It is free to use and is published as ready-built DLLs on the [Releases](../../releases) page, under the terms of `EULA.txt` inside each release.
-
-> **Which version is this page about?** The latest [release](../../releases/latest) is what you download and install. Lines marked **next release** are already in this repository but not in a release zip yet, see [CHANGELOG](docs/CHANGELOG.md).
 
 ## Quickstart (3 steps)
 **Needs:** Windows 10 or 11, Chrome or Edge (with WebGL), and for Jump / Section Box / Snapshots Autodesk Revit **2020 to 2027** in its default folder. No admin rights. No .NET SDK, Python or Node: Revit brings the .NET runtime the add-in uses.
@@ -47,7 +45,7 @@ Versions are `vX.Y.Z`: Z is a fix, Y adds features, X can break something (snaps
 | You have | What to do |
 |---|---|
 | 1.3.0 or newer | In Revit: **Add-Ins > Model Compare > Check for Updates** (automatic updates are on unless you turned them off). |
-| Updating from 1.3.0 to 1.3.5 or newer | Revit must be closed once, because the part that Revit keeps open changed. The add-in says so and installs when you close Revit. |
+| 1.3.x to 1.4.0 | Revit must be closed once, because the part that Revit keeps open changed. The add-in says so and installs when you close Revit. |
 | 1.2.0 or older | Download the new zip, extract it, close Revit, run `Install-ModelCompare.bat`. |
 | The old "SG Validate" add-in | Same as above; the installer removes the old one. |
 
@@ -74,13 +72,13 @@ Recorded in real Revit with an earlier version of the screens (toolbar and icons
 - IFC files are read inside the browser. Tested with IFC2X3 exports from Revit of about 10 000 elements and 1.5 million faces; bigger files load slower and can run out of browser memory. Snapshots are lighter than IFC for big models.
 - A browser draws a few million triangles. Very big models are simplified a little until they fit; only elements with no 3D shape are drawn as boxes.
 - A snapshot of a big model with many links takes minutes. It runs in the background with progress and a Cancel button; unchanged links are taken over from the earlier snapshot.
-- The first Jump in a Revit session takes about 30 s with release 1.3.5 (the add-in indexes the model and links). **Next release:** elements are looked up directly by id; not yet timed on a real project.
+- Jump looks an element up directly by its id (not yet timed on a real project). When an element cannot be found that way (IFC without element ids), the add-in reads the whole model and links first, about 30 s or more.
 
 **What it does not do**
 - Geometry changes are found by size, position, volume and area, not by exact surface.
 - Comparing a snapshot with an IFC file compares data, added and deleted elements only.
 - CAD links and imports are not compared, only Revit model elements.
-- Clash needs 3D shapes: a snapshot taken with 3D shapes off finds far too many. In release 1.3.5, Clash on snapshots also reports rooms and similar; use IFC files there, or wait for the next release.
+- Clash needs 3D shapes: a snapshot taken with 3D shapes off finds far too many.
 - No automatic snapshot: one is taken only when you press **Snapshot**. No batch or command-line mode.
 - Windows only for the add-in; Chrome or Edge only for the web app. One Revit session at a time holds the connection (port 48591).
 
@@ -114,7 +112,7 @@ flowchart LR
   K -.->|"update check"| G["GitHub Releases"]
 ```
 
-The web app is plain ES modules with no build step and works offline. Everything except Jump, Colorize and Snapshots works without the add-in. The add-in answers only the Model Compare page on your own PC; **next release:** a copy of the page opened from disk (`ModelCompare.html`) asks once for the connection code shown in **Bridge Status**.
+The web app is plain ES modules with no build step and works offline. Everything except Jump, Colorize and Snapshots works without the add-in. The add-in answers only the Model Compare page on your own PC; a copy of the page opened from disk (`ModelCompare.html`) asks once for the connection code shown in **Bridge Status**.
 
 ## Documentation
 [docs/GUIDE.md](docs/GUIDE.md) (English) · [docs/HUONG_DAN.md](docs/HUONG_DAN.md) (Tiếng Việt) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
