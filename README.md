@@ -20,7 +20,7 @@ Free. Revit 2020 to 2027, Windows 10 or 11, Chrome or Edge. No admin rights need
 <!-- docs/images/demo-jump-revit.gif: screenshots of real Revit and the web app, sample model only (no project or company names).
      docs/images/demo.gif (in docs/TECHNICAL.md): run  node scripts/make-demo-gif.cjs
      Style: dim everything except the point of the step, and give each red frame an arrow and a short label. -->
-<img src="docs/images/demo-jump-revit.gif" alt="Snapshot in Revit, compare in the web app, Jump to Revit opens a 3D view with a Section Box around the changed column" width="960">
+<img src="docs/images/demo-jump-revit.gif" alt="Take a snapshot on the web page before and after a change, compare, Jump to Revit opens a 3D view with a Section Box around the changed column" width="960">
 
 ## What it does / Làm được gì
 - **Compare:** shows what was added, deleted or changed between two versions. *So sánh hai bản, thấy ngay chỗ thêm, xóa, sửa.*

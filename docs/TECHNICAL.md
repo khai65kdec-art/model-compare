@@ -11,7 +11,7 @@ New to Model Compare? Start with the [step-by-step guide](GUIDE.md). How to use 
 - **Reviewed ticks**: tick each change you have looked at (key R), with a counter and the next one not reviewed.
 - **Compare** one model, several models or the whole project, each with its own older version. Finds openings moved inside a wall; an element drawn again in the same place is one change, **Replaced**.
 - **Unload / Reload** a model you do not need now, to keep the page light.
-- Compare two IFC files, or two Revit **snapshots** (no IFC export needed, also for cloud models). Snapshots are kept per project and model, taken only when you press **Snapshot**.
+- Compare two IFC files, or two Revit **snapshots** (no IFC export needed, also for cloud models). Snapshots are kept per project and model, taken only when you press **Take snapshot now** on the web page (or **Snapshot** in Revit).
 - **Team view**: the newest snapshot of every discipline (ARC, C&S, ME, ...) of a project opens together as one picture, lined up by shared coordinates. Everyone saves snapshots of their own model into one shared folder.
 - **Show in Web**: select elements in Revit and see them in the web app, inside a Section Box around them.
 - Updates without closing Revit: **Reload** and **Check for Updates** load a new add-in version while Revit and your model stay open.
@@ -73,7 +73,7 @@ Your snapshots, settings and shared issue folders stay where they are. Old snaps
 - Comparing a snapshot with an IFC file compares data, added and deleted elements only.
 - CAD links and imports are not compared, only Revit model elements.
 - Clash needs 3D shapes: a snapshot taken with 3D shapes off finds far too many.
-- No automatic snapshot: one is taken only when you press **Snapshot**. No batch or command-line mode.
+- No automatic snapshot: one is taken only when you press **Take snapshot now** or **Snapshot**. No batch or command-line mode.
 - Windows only for the add-in; Chrome or Edge only for the web app. One Revit session at a time holds the connection (port 48591).
 
 **Not yet verified in real Revit:** the new viewing direction of Jump in every Revit version, Jump from Team view, rotation of models with another project north, host and links together in Revit 2025 and older, older cloud versions from Version history, and UniqueId stability across cloud versions.
@@ -81,7 +81,7 @@ Your snapshots, settings and shared issue folders stay where they are. Old snaps
 ## How it works
 ```mermaid
 flowchart LR
-  A["Revit: press Snapshot<br/>(or export IFC)"] --> B["Old and new version"]
+  A["Web page: Take snapshot now<br/>(or export IFC)"] --> B["Old and new version"]
   B --> C["Compare in the browser"]
   C --> D["Click a change"]
   D --> E["Jump to Revit:<br/>3D view with Section Box"]

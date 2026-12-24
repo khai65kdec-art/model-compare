@@ -34,31 +34,37 @@ Only once. Close Revit first.
 
 Take one snapshot before your changes and one after, then compare.
 
-**Step 1.** In Revit, open the **Add-Ins** tab, click **Snapshot**, then **Save snapshot**.
+**Step 1.** Open your model in Revit, go to the **Add-Ins** tab and click **Model Compare** to open the web page.
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-1-snapshot.png" alt="In Revit, open the Add-Ins tab, click Snapshot, then Save snapshot." width="760">
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-1-open-web.png" alt="Open your model in Revit, go to the Add-Ins tab and click Model Compare to open the web page." width="620">
 
-**Step 2.** Change the model as usual, then click **Snapshot** once more.
+**Step 2.** On the web page, click **Snapshots**.
 
-**Step 3.** Click **Model Compare** to open the web page.
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-2-snapshots.png" alt="On the web page, click Snapshots." width="620">
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-2-open-web.png" alt="Click Model Compare to open the web page." width="760">
+**Step 3.** Click **Take snapshot now** and wait until it is done.
 
-**Step 4.** On the web page, click **Snapshots**.
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-3-take.png" alt="Click Take snapshot now and wait until it is done." width="620">
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-3-snapshots.png" alt="On the web page, click Snapshots." width="760">
+**Step 4.** If this window appears, click **Start snapshot**. It does not appear for a model without links.
 
-**Step 5.** Choose your model and click **Latest vs previous**.
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-4-start.png" alt="If this window appears, click Start snapshot. It does not appear for a model without links." width="620">
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-4-latest.png" alt="Choose your model and click Latest vs previous." width="760">
+**Step 5.** Change the model in Revit as usual, then click **Take snapshot now** once more.
 
-**Step 6.** Click **Compare** at the bottom.
+**Step 6.** Choose your model and click **Latest vs previous**.
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-5-compare.png" alt="Click Compare at the bottom." width="760">
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-5-latest.png" alt="Choose your model and click Latest vs previous." width="620">
 
-**Step 7.** Click a line to see the change: red is old, orange is new.
+**Step 7.** Click **Compare** at the bottom.
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-6-change.png" alt="Click a line to see the change: red is old, orange is new." width="620">
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-6-compare.png" alt="Click Compare at the bottom." width="620">
+
+**Step 8.** Click a line to see the change: red is old, orange is new.
+
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-7-change.png" alt="Click a line to see the change: red is old, orange is new." width="620">
+
+> Already in Revit? The **Snapshot** button on the Add-Ins tab does the same.
 
 ## 3. Jump to that place in Revit
 

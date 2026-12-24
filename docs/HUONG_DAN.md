@@ -34,31 +34,37 @@ Chỉ làm một lần. Lần đầu nên đóng Revit trước.
 
 Chụp trước khi sửa, chụp sau khi sửa, rồi so sánh.
 
-**Bước 1.** Trong Revit, mở tab **Add-Ins**, bấm **Snapshot**, rồi bấm **Save snapshot**.
+**Bước 1.** Mở model trong Revit, vào tab **Add-Ins**, bấm **Model Compare** để mở trang web.
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-1-snapshot.png" alt="Trong Revit, mở tab Add-Ins, bấm Snapshot, rồi bấm Save snapshot." width="760">
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-1-open-web.png" alt="Mở model trong Revit, vào tab Add-Ins, bấm Model Compare để mở trang web." width="620">
 
-**Bước 2.** Sửa model như bình thường, rồi bấm **Snapshot** thêm một lần nữa.
+**Bước 2.** Trên trang web, bấm **Snapshots**.
 
-**Bước 3.** Bấm **Model Compare** để mở trang web.
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-2-snapshots.png" alt="Trên trang web, bấm Snapshots." width="620">
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-2-open-web.png" alt="Bấm Model Compare để mở trang web." width="760">
+**Bước 3.** Bấm **Take snapshot now** để chụp model, rồi chờ chụp xong.
 
-**Bước 4.** Trên trang web, bấm **Snapshots**.
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-3-take.png" alt="Bấm Take snapshot now để chụp model, rồi chờ chụp xong." width="620">
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-3-snapshots.png" alt="Trên trang web, bấm Snapshots." width="760">
+**Bước 4.** Nếu hiện bảng này thì bấm **Start snapshot**. Model không có link thì không hiện.
 
-**Bước 5.** Chọn model của bạn, bấm **Latest vs previous**.
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-4-start.png" alt="Nếu hiện bảng này thì bấm Start snapshot. Model không có link thì không hiện." width="620">
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-4-latest.png" alt="Chọn model của bạn, bấm Latest vs previous." width="760">
+**Bước 5.** Sửa model trong Revit như bình thường, rồi bấm **Take snapshot now** thêm một lần nữa.
 
-**Bước 6.** Bấm **Compare** ở góc dưới.
+**Bước 6.** Chọn model của bạn, bấm **Latest vs previous**.
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-5-compare.png" alt="Bấm Compare ở góc dưới." width="760">
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-5-latest.png" alt="Chọn model của bạn, bấm Latest vs previous." width="620">
 
-**Bước 7.** Bấm một dòng để xem chỗ thay đổi: đỏ là cũ, cam là mới.
+**Bước 7.** Bấm **Compare** ở góc dưới.
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-6-change.png" alt="Bấm một dòng để xem chỗ thay đổi: đỏ là cũ, cam là mới." width="620">
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-6-compare.png" alt="Bấm Compare ở góc dưới." width="620">
+
+**Bước 8.** Bấm một dòng để xem chỗ thay đổi: đỏ là cũ, cam là mới.
+
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-7-change.png" alt="Bấm một dòng để xem chỗ thay đổi: đỏ là cũ, cam là mới." width="620">
+
+> Đang ở trong Revit thì bấm nút **Snapshot** trên tab Add-Ins cũng được, kết quả như nhau.
 
 ## 3. Nhảy tới chỗ đó trong Revit
 
