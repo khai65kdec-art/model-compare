@@ -1,4 +1,4 @@
-# Shown by Install-ModelCompare.exe after installing. Short: at most 8 lines a version, one sentence each, for users.
+# Shown by Install-ModelCompare.bat after installing. Short: at most 8 lines a version, one sentence each, for users.
 # Heading = version of the add-in (the number Revit shows after Reload). Newest first. The full list is CHANGELOG.md.
 
 ## 2.14.2

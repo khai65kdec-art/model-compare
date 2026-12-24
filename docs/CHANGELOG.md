@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
-## [1.5.0] - more accurate Compare, reviewed ticks, Unload, one-file installer (add-in 2.14.2)
+## [1.5.0] - more accurate Compare, reviewed ticks, Unload, simpler download (add-in 2.14.2)
 - Compare finds openings that moved inside a wall or floor (both snapshots need 3D shapes), and shows an element drawn again in the same place as one change, Replaced.
 - Tick the changes you have reviewed (key R); counter, next one, Hide.
 - Compare one model, several models or the whole project; a clicked change gets a Section Box.
@@ -18,7 +18,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release is tagg
 - Project window (Settings > Project): models, people and activity.
 - Compact screen, and detail level Coarse / Medium / Fine for heavy models.
 - Compare: snapshots with different models ticked no longer show a whole building as deleted.
-- One-file installer: `Install-ModelCompare.zip` holds one file, `Install-ModelCompare.exe`.
+- Simpler download: `Install-ModelCompare.zip` has one file to double-click, `Install-ModelCompare.bat`, and one folder `data`.
 
 Updating from 1.4.0: Revit can stay open. Refresh the page in the browser afterwards.
 
@@ -75,9 +75,9 @@ Updating from 1.4.0: Revit can stay open. Refresh the page in the browser afterw
 - **Several IFC files...** (arrow next to Compare, or drop several files on A or B): old and new files are paired by name and compared in one go.
 - Models copied from each other, with the same GUIDs, are no longer mixed up in one comparison.
 
-**One-file installer**
-- `Install-ModelCompare.zip`: open it, double-click `Install-ModelCompare.exe`, done. No admin rights; the web app goes to `%LOCALAPPDATA%\ModelCompare\app`, so the download can be deleted afterwards.
-- It shows that it is installing, then which version was installed or updated (you close the window) and what is new since the version you had, waits when Revit has to be closed, and an older file refuses to run when a newer version is installed.
+**Simpler download**
+- `Install-ModelCompare.zip`: extract it and double-click `Install-ModelCompare.bat`, the only file outside the folder `data`. It is plain text and only copies files, no admin rights; the web app goes to `%LOCALAPPDATA%\ModelCompare\app`, so the download can be deleted afterwards.
+- It shows which version was installed or updated and what is new, waits when Revit has to be closed, and refuses to put an older version over a newer one.
 - `ModelCompare_<version>.zip` stays: Check for Updates needs it.
 
 **Show in Web**

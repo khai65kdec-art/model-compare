@@ -2,11 +2,11 @@
 
 ## Cài đặt
 1. Lần đầu: đóng Revit. Các lần cập nhật sau thường không cần đóng (xem mục dưới).
-2. Bấm đúp **Install-ModelCompare.exe** (trong gói zip đầy đủ: **Install-ModelCompare.bat**). Bộ cài chép add-in đã build sẵn cho mọi bản Revit từ 2020 đến 2027 đã cài trên máy (kể cả 2026.5). Không cần quyền admin, không cần cài .NET SDK.
+2. Bấm chuột phải vào file zip vừa tải, chọn **Extract All**, rồi bấm đúp **Install-ModelCompare.bat** trong thư mục mới. Bộ cài chép add-in đã build sẵn cho mọi bản Revit từ 2020 đến 2027 đã cài trên máy (kể cả 2026.5). Không cần quyền admin, không cần cài .NET SDK.
 3. Mở Revit, nếu được hỏi thì chọn **Always Load**.
 
 ## Cập nhật không cần đóng Revit (từ add-in 2.10.0)
-- Bấm đúp **Install-ModelCompare.exe** (hoặc **.bat** trong gói zip đầy đủ) khi Revit đang mở, rồi trong Revit bấm **Add-Ins > Model Compare > Reload**. Nếu bản mới cần đóng Revit, script sẽ báo.
+- Bấm đúp **Install-ModelCompare.bat** khi Revit đang mở, rồi trong Revit bấm **Add-Ins > Model Compare > Reload**. Nếu bản mới cần đóng Revit, script sẽ báo.
 - Bản mới lỗi thì bản đang chạy vẫn chạy tiếp. Muốn về bản trước: bấm **Reload**, chọn **Go back to version ...**.
 - Đang chụp snapshot thì phải đợi xong (hoặc hủy) rồi mới Reload được.
 

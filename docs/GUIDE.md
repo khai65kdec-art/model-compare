@@ -2,7 +2,7 @@
 
 ## Install
 1. First time: close Revit. Later updates usually do not need that: run the installer with Revit open, then click **Add-Ins > Model Compare > Reload** (the installer says when Revit must be closed). **Reload** can also go back to the version before.
-2. Double-click **Install-ModelCompare.exe** (in the full zip: **Install-ModelCompare.bat**). It copies the ready-built add-in for every installed Revit from 2020 to 2027 (including 2026.5). No admin rights and no .NET SDK needed. In Revit 2020-2022 a linked element cannot be selected, so the Jump draws a temporary red box around it instead (removed by the next Jump or Clear Colors).
+2. Right-click the downloaded zip, **Extract All**, then double-click **Install-ModelCompare.bat** in the new folder. It copies the ready-built add-in for every installed Revit from 2020 to 2027 (including 2026.5). No admin rights and no .NET SDK needed. In Revit 2020-2022 a linked element cannot be selected, so the Jump draws a temporary red box around it instead (removed by the next Jump or Clear Colors).
 3. Open Revit and choose **Always Load** if asked.
 
 ## Daily use
