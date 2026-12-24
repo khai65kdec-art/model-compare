@@ -2,7 +2,7 @@
 
 ## Install
 1. First time: close Revit. Later updates usually do not need that: run the installer with Revit open, then click **Add-Ins > Model Compare > Reload** (the installer says when Revit must be closed). **Reload** can also go back to the version before.
-2. Double-click **Install-ModelCompare.exe** (from the zip: **Install-ModelCompare.bat**). It copies the ready-built add-in for every installed Revit from 2020 to 2027 (including 2026.5). No admin rights and no .NET SDK needed. In Revit 2020-2022 a linked element cannot be selected, so the Jump draws a temporary red box around it instead (removed by the next Jump or Clear Colors).
+2. Double-click **Install-ModelCompare.exe** (in the full zip: **Install-ModelCompare.bat**). It copies the ready-built add-in for every installed Revit from 2020 to 2027 (including 2026.5). No admin rights and no .NET SDK needed. In Revit 2020-2022 a linked element cannot be selected, so the Jump draws a temporary red box around it instead (removed by the next Jump or Clear Colors).
 3. Open Revit and choose **Always Load** if asked.
 
 ## Daily use
@@ -16,7 +16,7 @@
 
 ## Where the buttons are
 Buttons that are used less often are inside menus. A menu closes with Esc or a click outside.
-- **Top row:** Compare / View / Clash, the files A and B, **Compare** (the arrow **▾** next to it has the Tolerance), **Snapshots**, **Jump to Revit**.
+- **Top row:** Compare / View / Clash, the files A and B, **Compare** (the arrow **▾** next to it has the Tolerance and **Several IFC files...**), **Snapshots**, **Jump to Revit**.
 - **Revit ▾:** connection status, Colorize Revit, Clear colours. **Export ▾:** Excel report, PDF report. **⋯:** Settings, Panel layout, Focus (H), show / hide the panels, light / dark theme.
 - **List:** click a count chip to show or hide that kind of change. **Filter ▾** opens the tree of models, disciplines, categories, types and levels.
 - **Above the 3D view:** **3D view ▾** (3D, top, front, right, fit selection), Fit, Measure, **Detail**, **Cut ▾**, **Display ▾** (old position, unchanged elements, colours), **Views ▾**, undo / redo.
@@ -26,7 +26,7 @@ Buttons that are used less often are inside menus. A menu closes with Esc or a c
 A snapshot is a small file (`.mcsnap.json.gz`) that the add-in writes from the model open in Revit: every model element with its level, position box, volume / area and parameters.
 
 1. In Revit, click **Model Compare > Snapshot** (optionally type a note). Nothing is saved automatically: the model is only updated when you click Snapshot. Files go to `Documents\Model Compare\Snapshots\<model name>`. To use another folder (for example a shared OneDrive folder) edit `%APPDATA%\ModelCompare\settings.json`: `{ "snapshotDir": "D:\\Snapshots", "keep": 50, "includeMesh": true, "maxTriangles": 4000, "includeLinks": true }`.
-2. In the web app click **Snapshots**. Choose the project (left), the model (middle), then click **A** on the older version and **B** on the newer one, or click **Latest vs previous**. Click **Compare**. A and B are always versions of the same model. Search, sort, rename, notes and delete are in the same dialog; **Open folder...** reads a snapshot folder without Revit. Since add-in 2.8.0 files go to `Documents\Model Compare\Snapshots\<project>\<model>`. You can also drop snapshot files on the A / B boxes.
+2. In the web app click **Snapshots**. Choose the project (left), the model (middle), then click **A** on the older version and **B** on the newer one, or click **Latest vs previous**. Click **Compare**. To compare more, choose **Several models** or **All (whole project)** at the top: every model is compared only with its own older version, and the results start with a table of changes per model. A and B are always versions of the same model. Search, sort, rename, notes and delete are in the same dialog; **Open folder...** reads a snapshot folder without Revit. Since add-in 2.8.0 files go to `Documents\Model Compare\Snapshots\<project>\<model>`. You can also drop snapshot files on the A / B boxes.
 3. The lists, filters, cuts, issues and reports work as with IFC. **Jump to Revit** opens the Section Box around the exact element (found by its Revit UniqueId).
 
 Notes:
@@ -35,7 +35,8 @@ Notes:
 - The 3D view shows a simplified shape of each element (a coarse mesh from Revit). Elements with more than 4000 triangles, or when `includeMesh` is false, are drawn as boxes. Details are in Revit. Very large snapshots (hundreds of MB) open with a progress bar; when a model has more triangles than the graphics card draws smoothly (about 8 million), its meshes are simplified step by step with their shape kept, never replaced by boxes. Selected or isolated elements are shown in full detail, and Clash uses the full-detail shapes.
 - Linked Revit models that are loaded are included (set `"includeLinks": false` to leave them out). A link whose file version did not change since an earlier snapshot is taken over from that snapshot after a check of about 120 elements (`"reuseLinks": false` reads everything again); the open model is always read in full. Volume and area come from Revit's computed parameters, or from the element's solids when the category has none.
 - To compare against an older version of a cloud model: in Revit open Version history, open the older version (it opens detached), click **Snapshot**, then close it. Revit cannot do this step for you.
-- Geometry changes are detected from the position box and from volume / area, so a change that keeps all three the same (for example a hole moved inside a wall) is not seen.
+- Geometry changes are detected from the position box, from volume / area, and, when those are the same, from the shape itself, so an opening moved inside a wall is found (list: *shape changed*). Both versions need **3D shapes** for that: an element scanned as a box is compared by its box, volume and area only. Shapes in a snapshot are exact to a few mm: a difference under 5 mm (20 mm when the two snapshots come from different add-in versions) is not shown.
+- **Replaced** = deleted and drawn again in the same place: Revit gives such an element a new id, so it used to be listed as one Deleted and one Added. The old ElementId is in Details. Only elements of the same category and model, with nearly the same box and shape, are paired.
 - A snapshot can be compared with an IFC file, but only data changes, added and deleted elements are found.
 
 ## Team view: see every discipline together (add-in 2.11.0)
@@ -53,9 +54,21 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 - **Jump to Revit** (or key J) opens it in Revit. Tick **Auto jump** (bottom left) and every click jumps to Revit straight away.
 - Cut, Section Box, storey plan cut, Hide / Isolate, Measure and saved views all work. Click **Compare** to go back.
 
+## Tick the changes you have reviewed
+- Compare: every change has a tick box. Below the list you see how many are reviewed. **✓ and next** (key R) ticks the selected change and goes to the next one that is not ticked; **Next ☐** goes there without ticking. Select several changes and tick one of them to tick them all.
+- **Hide** leaves the ticked changes out of the list. They stay in 3D.
+- The ticks are kept in this browser on this computer, they are not shared with colleagues. Open the same comparison again and they are still there. When an element changes once more in a later version, it is a new change without a tick. The Excel report has a column *Reviewed*.
+
+## Unload a model to make the page lighter
+- **Models ▾** above the list (Compare, View, Team view) shows every open model. **Unload** takes its 3D shapes out of the memory; the model stays in the list with its elements, parameters, changes and issues. **Reload** brings it back, without Revit or the file.
+- Click an element of an unloaded model: you see its outline and a Reload button. Jump to Revit still works.
+- Clash has **Unload** under every model. Its clashes stay in the list. **Run clash tests** reloads the models it needs first.
+- The shapes wait on this computer's disk until you close or refresh the page. After that, open the model again as usual.
+
 ## Clash check between disciplines (Clash page)
-- Click **Clash** at the top left of the app. Clash opens in the same window: models loaded in Compare / View stay loaded, and **＋ > Open model** on a discipline reuses them.
-- The left panel has one line per discipline: **ARC**, **CST** (structure / civil), **MEP**. Click **＋** on the right line, then **Add IFC** or **Open model** (or drop the file on that line). A line can hold several files (e.g. MEP split into electrical and plumbing). All files must be exported with the same Coordinate Base.
+- Click **Clash** at the top left of the app. Clash opens in the same window: models loaded in Compare / View stay loaded, and **Add the N open models, each to its discipline** puts every open model on its own line. To choose one by one, click **＋** on a discipline. The discipline is taken from the model name; change it with the list next to the name, the choice is remembered.
+- The left panel has one line per discipline: **ARC**, **CST** (structure / civil), **MEP**. Click **＋** on the right line, then **Add IFC file(s)** or an open model (or drop the file on that line). A line can hold several files (e.g. MEP split into electrical and plumbing). All files must be exported with the same Coordinate Base.
+- After a run the overview comes first: all clashes in 3D and a table with groups and clashes by **Models**, **Level** or **Type**. Click a row to filter the list and 3D, click it again or **Clear** to take the filter off.
 - Sample project to try: `examples/Substation/` (ARC, CST, MEP and MEP_rev2 with 4 clashes fixed).
 - **Clash tests**: ready-made tests, edit them freely (kept in the browser):
   - MEP × CST, Hard, tolerance 10 mm.

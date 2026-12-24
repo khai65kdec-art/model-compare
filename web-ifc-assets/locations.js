@@ -1,6 +1,7 @@
 // Model Compare - change locations: changed elements grouped by storey and distance, with
 // one-click Section Box / Jump, and a PDF report (cover + one page per location with 3D pictures).
 import * as THREE from 'three';
+import { fileStamp } from './xlsx.js';
 
 export function createLocations(ctx) {
   const { state, clip, $, esc, fmtNum, toast, STATUS } = ctx;
@@ -30,7 +31,7 @@ export function createLocations(ctx) {
     const idx = [];
     for (let i = 0; i < state.items.length; i++) {
       const it = state.items[i];
-      if (it.status === 'unchanged' || state.fx.hide[i]) continue;
+      if (it.status === 'unchanged' || state.fx.hide[i] || state.modelOff?.[i]) continue;
       idx.push(i);
     }
     // union-find over boxes closer than the gap, inside the same storey
@@ -64,7 +65,7 @@ export function createLocations(ctx) {
     const levels = state.storeyLevels || new Map();
     const list = [...groups.values()].map((items) => {
       const bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-      const counts = { added: 0, deleted: 0, mod_geom: 0, mod_param: 0 };
+      const counts = { added: 0, deleted: 0, mod_geom: 0, replaced: 0, mod_param: 0 };
       for (const i of items) {
         const b = state.items[i].bboxMm;
         for (let a = 0; a < 3; a++) { bb[a] = Math.min(bb[a], b[a]); bb[a + 3] = Math.max(bb[a + 3], b[a + 3]); }
@@ -101,7 +102,7 @@ export function createLocations(ctx) {
     host.innerHTML = loc.list.map((l, n) => `
       <div class="locRow${n === loc.current ? ' on' : ''}" data-loc="${n}">
         <div class="locHead"><b>${l.id}</b><span class="locStorey">${esc(where(l))}</span>
-          <span class="locChips">${chip('added', l.counts.added)}${chip('deleted', l.counts.deleted)}${chip('mod_geom', l.counts.mod_geom)}${chip('mod_param', l.counts.mod_param)}</span></div>
+          <span class="locChips">${chip('added', l.counts.added)}${chip('deleted', l.counts.deleted)}${chip('mod_geom', l.counts.mod_geom)}${chip('replaced', l.counts.replaced)}${chip('mod_param', l.counts.mod_param)}</span></div>
         <div class="locSub">${esc(describe(l))} · ID ${esc(l.items.slice(0, 3).map((i) => state.items[i].tag).filter(Boolean).join(', '))}${l.items.length > 3 ? '…' : ''}</div>
         <div class="locBtns"><button class="btn small" data-la="show">Section Box</button><button class="btn small revit" data-la="jump">Jump to Revit</button></div>
       </div>`).join('');
@@ -163,7 +164,7 @@ export function createLocations(ctx) {
   }
 
   const hexRgb = (css) => {
-    const m = { added: [16, 185, 129], deleted: [239, 68, 68], mod_geom: [245, 158, 11], mod_param: [139, 92, 246], unchanged: [148, 163, 184] };
+    const m = { added: [16, 185, 129], deleted: [239, 68, 68], mod_geom: [245, 158, 11], replaced: [219, 39, 119], mod_param: [139, 92, 246], unchanged: [148, 163, 184] };
     return m[css];
   };
 
@@ -171,7 +172,8 @@ export function createLocations(ctx) {
     if (it.status === 'added') return 'New element';
     if (it.status === 'deleted') return 'Removed';
     const parts = [];
-    if (it.status === 'mod_geom') {
+    if (it.status === 'replaced') parts.push(`Deleted and drawn again${it.oldTag ? ` (was ID ${it.oldTag})` : ''}`);
+    if (it.status === 'mod_geom' || it.status === 'replaced') {
       const d = it.deltaMm;
       const moved = d && d.dist > 0.5;
       if (moved) {
@@ -180,7 +182,7 @@ export function createLocations(ctx) {
       }
       const r = it.geomReasons || [];
       if (r.includes('bbox') && !moved) parts.push(`Size changed (${fmtNum(d?.bboxDiff || 0)} mm)`);
-      if (r.includes('area') || r.includes('volume')) parts.push('Shape changed');
+      if (r.includes('area') || r.includes('volume') || r.includes('shape')) parts.push('Shape changed');
     }
     if (it.changedKeys?.length) parts.push(`Parameters: ${it.changedKeys.slice(0, 6).join(', ')}${it.changedKeys.length > 6 ? ` +${it.changedKeys.length - 6}` : ''}`);
     return parts.join('\n') || 'Changed';
@@ -249,13 +251,13 @@ export function createLocations(ctx) {
     doc.setFontSize(10);
     doc.setTextColor(90);
     doc.text(`${A.file?.name || 'A'} (old)  vs  ${B.file?.name || 'B'} (new)   ·   ${date}`, M, 25);
-    const c = { added: 0, deleted: 0, mod_geom: 0, mod_param: 0 };
+    const c = { added: 0, deleted: 0, mod_geom: 0, replaced: 0, mod_param: 0 };
     for (const l of loc.list) for (const k in c) c[k] += l.counts[k];
-    const total = c.added + c.deleted + c.mod_geom + c.mod_param;
+    const total = c.added + c.deleted + c.mod_geom + c.replaced + c.mod_param;
     autoTable(doc, {
       startY: 29, margin: { left: M }, tableWidth: 170, theme: 'grid',
-      head: [['Tolerance', 'Locations', 'Changes', 'Added', 'Deleted', 'Geometry', 'Parameters']],
-      body: [[`${$('tolerance').value} mm`, fmtNum(loc.list.length), fmtNum(total), fmtNum(c.added), fmtNum(c.deleted), fmtNum(c.mod_geom), fmtNum(c.mod_param)]],
+      head: [['Tolerance', 'Locations', 'Changes', 'Added', 'Deleted', 'Geometry', 'Replaced', 'Parameters']],
+      body: [[`${$('tolerance').value} mm`, fmtNum(loc.list.length), fmtNum(total), fmtNum(c.added), fmtNum(c.deleted), fmtNum(c.mod_geom), fmtNum(c.replaced), fmtNum(c.mod_param)]],
       styles: { fontSize: 9, halign: 'center' }, headStyles: { fillColor: [51, 65, 85] }
     });
 
@@ -280,7 +282,7 @@ export function createLocations(ctx) {
       // when the table continues on the next page, so no element line is ever shown without them.
       loc.list.forEach((l, n) => {
         const k = l.counts;
-        const sum = [k.added && `${k.added} added`, k.deleted && `${k.deleted} deleted`, k.mod_geom && `${k.mod_geom} geometry`, k.mod_param && `${k.mod_param} parameters`].filter(Boolean).join(' · ');
+        const sum = [k.added && `${k.added} added`, k.deleted && `${k.deleted} deleted`, k.mod_geom && `${k.mod_geom} geometry`, k.replaced && `${k.replaced} replaced`, k.mod_param && `${k.mod_param} parameters`].filter(Boolean).join(' · ');
         if (y + LOC_H + 6 + 12 > H - 12) { doc.addPage(); y = M; }
         const body = l.items.map((i) => {
           const it = state.items[i];
@@ -294,7 +296,7 @@ export function createLocations(ctx) {
             prettyClass(it.ifcType),
             nm ? `${type}\n${nm}` : type,
             changeText(it),
-            ctx.commentText ? ctx.commentText(it.guid) : ''
+            ctx.commentText ? ctx.commentText(it) : ''
           ];
         });
         autoTable(doc, {
@@ -330,7 +332,7 @@ export function createLocations(ctx) {
         y = doc.lastAutoTable.finalY + 5;
       });
       footer();
-      const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '');
+      const stamp = fileStamp();
       doc.save(`Model_Compare_Locations_${(B.file?.name || 'model').replace(/\.ifc$/i, '')}_${stamp}.pdf`);
       toast(`PDF report with ${loc.list.length} locations saved to your Downloads folder.`, 'success', 6000);
     } catch (e) {

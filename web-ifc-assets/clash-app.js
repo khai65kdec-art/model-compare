@@ -4,10 +4,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { pickAnchors } from './compare.js';
 import { parseIgnore } from './clash-engine.js';
+import { modelKey, shortNames, goneClashes } from './clash-models.js';
+import { createRecordStore } from './record-store.js';
+import { newParkKey, parkArrays, loadParked, dropParked } from './park-store.js';
 import { BRIDGE, bridgeHeaders, askBridgeCode } from './bridge.js';
 import { initLayout } from './layout.js';
-import { buildXlsx } from './xlsx.js';
-import { createComments, createIssueUi, injectCommentCss, barHtml, bindBar, itemHtml, threadsText, issueRows } from './comments.js';
+import { buildXlsx, fileStamp } from './xlsx.js';
+import { createComments, createIssueUi, injectCommentCss, barHtml, bindBar, itemHtml, threadsText, issueRows, readView } from './comments.js';
 import { initMenus } from './menus.js';
 import { axisOnScreen, dragAlong } from './drag-axis.js';
 
@@ -21,6 +24,7 @@ const KIND_HELP = {
 };
 const TESTS_KEY = 'mc.clash.tests.v1';
 const DB_KEY = 'mc.clash.db.v1';
+const DISC_KEY = 'mc.clash.disc.v1'; // discipline the user chose for a model, by model name
 const COL_A = 0xef4444, COL_B = 0x22c55e;
 
 const $ = (id) => document.getElementById(id);
@@ -55,7 +59,8 @@ const state = {
   groups: [],
   view: [],            // filtered groups
   sel: { g: -1, c: 0 },
-  filters: { status: new Set(['New', 'Active']), kind: new Set(KINDS) },
+  filters: { status: new Set(['New', 'Active']), kind: new Set(KINDS), pair: '', type: '' }, // the storey is in #fStorey
+  ovTab: '',           // overview table: pair | level | type
   bridge: { online: false, version: '' },
   lastJump: null,
   anchors: [],
@@ -71,23 +76,50 @@ function defaultTests() {
     { id: 'mep-cst-clr', on: false, a: 'MEP', b: 'CST', type: 'clearance', tolMm: 10, clearMm: 50, ignore: '' }
   ];
 }
+/** Statuses are kept per test id: two tests of the same pair (another tolerance or ignore list) must not share one. */
+function freeTestId(t, others) {
+  const taken = new Set(others.map((x) => x.id)), base = `${t.a}-${t.b}${t.type === 'clearance' ? '-clr' : ''}`.toLowerCase();
+  if (t.id && !taken.has(t.id)) return t.id;
+  let id = base;
+  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+  return id;
+}
 function loadTests() {
   try {
     const t = JSON.parse(localStorage.getItem(TESTS_KEY) || 'null');
-    if (Array.isArray(t) && t.length) return t;
+    if (Array.isArray(t) && t.length) {
+      for (const x of t) {
+        x.id = freeTestId(x, t.slice(0, t.indexOf(x)));
+        if (!(x.tolMm >= 0)) x.tolMm = 10; // a negative one could be typed before
+        if (!(x.clearMm >= 1)) x.clearMm = 50;
+      }
+      return t;
+    }
   } catch (_) { /* ignore */ }
   return defaultTests();
 }
 function saveTests() { try { localStorage.setItem(TESTS_KEY, JSON.stringify(state.tests)); } catch (_) { /* ignore */ } }
 const testName = (t) => `${t.a} × ${t.b}${t.type === 'clearance' ? ` clearance ${t.clearMm} mm` : ''}`;
 
-function loadDb() { try { return JSON.parse(localStorage.getItem(DB_KEY) || '{}'); } catch (_) { return {}; } }
-function saveDb(db) {
-  const now = Date.now();
-  for (const [k, r] of Object.entries(db)) if (r.status === 'Resolved' && now - (r.resolvedAt || r.last || now) > 90 * 864e5) delete db[k];
-  try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (_) { toast('Could not save clash statuses (browser storage full).', 'warn'); }
+/** key -> { status, comment, assignee, first, last, resolvedAt, info } of every clash found in this browser. */
+const dbStore = createRecordStore('mc-clash', DB_KEY, { toEntries: (o) => Object.entries(o), fromEntries: (l) => Object.fromEntries(l) });
+let db = {};
+let dbSaved = true; // false after a failed save: then the records in memory are the only complete ones
+async function loadDb() {
+  try {
+    const stored = Object.fromEntries(await dbStore.all());
+    db = dbSaved ? stored : { ...stored, ...db };
+  } catch (err) { console.error(err); toast('The clash statuses stored in this browser could not be read: ' + (err?.message || err), 'warn', 10000); }
 }
-let db = loadDb();
+const dbReady = loadDb();
+async function saveDb(keys, gone = []) {
+  try { await dbStore.write(keys.filter((k) => db[k]).map((k) => [k, db[k]]), gone); dbSaved = true; return true; } catch (err) {
+    console.error(err);
+    dbSaved = false;
+    toast('The clash statuses could NOT be saved: there is no room for this page on the disk. They are lost when the page is closed. Export the report, or free disk space and change a status again.', 'error', 20000);
+    return false;
+  }
+}
 
 // =====================================================================================
 // 3D viewer (same look as View mode)
@@ -136,14 +168,18 @@ function onResize() {
   redraw();
 }
 new ResizeObserver(onResize).observe(viewport);
+const goodCamera = { at: new THREE.Vector3(1, 1, 1), to: new THREE.Vector3() };
 (function loop() {
   requestAnimationFrame(loop);
   controls.update();
+  const p = camera.position, t = controls.target;
+  if (Number.isFinite(p.x + p.y + p.z + t.x + t.y + t.z)) { goodCamera.at.copy(p); goodCamera.to.copy(t); }
+  else { p.copy(goodCamera.at); t.copy(goodCamera.to); camera.quaternion.identity(); camera.lookAt(t); controls.update(); needsRender = true; } // see app.js keepCamera
   if (marker.visible) {
     const d = camera.position.distanceTo(marker.position);
     marker.scale.setScalar(Math.max(0.03, d * 0.006));
   }
-  if (needsRender) { renderer.render(scene, camera); afterRender?.(); needsRender = false; }
+  if (needsRender) { needsRender = false; renderer.render(scene, camera); afterRender?.(); }
 })();
 
 // per instance RGBA: red > 1.5 = flat colour, otherwise multiplies the IFC colours
@@ -247,10 +283,11 @@ const isBoxOnly = (m, e) => m.parsed.schema === 'Revit snapshot' && !e.hasMesh &
 function shareShapes() {
   let total = 0;
   for (const m of state.models) {
+    if (m.away) continue;
     const need = m.parsed.elements.filter((e) => isBoxOnly(m, e));
     if (!need.length) continue;
     const want = new Map(need.map((e) => [clashId(e).id, null]));
-    for (const d of state.models) if (d !== m) d.parsed.elements.forEach((e, k) => {
+    for (const d of state.models) if (d !== m && !d.away) d.parsed.elements.forEach((e, k) => {
       const id = clashId(e).id;
       if (!e.hasMesh || !id || !want.has(id)) return;
       if (!want.get(id)) want.set(id, []);
@@ -345,11 +382,23 @@ function gridLabel(x, y) {
 // =====================================================================================
 const clashWorker = new Worker(new URL('./clash-worker.js', import.meta.url), { type: 'module' });
 let workerJob = null;
+const moving = new Map(); // model id -> waiting for the worker to unload / reload its copy
+const workerMove = (msg) => new Promise((resolve, reject) => { moving.set(msg.id, { resolve, reject }); clashWorker.postMessage(msg); });
 clashWorker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'progress') busy(true, 'Running clash tests...', m.text, m.fraction);
+  else if (m.type === 'moved') { const w = moving.get(m.id); moving.delete(m.id); if (m.error) w?.reject(new Error(m.error)); else w?.resolve(m.bytes); }
   else if (m.type === 'done') { workerJob?.resolve(m.results); workerJob = null; }
   else if (m.type === 'error') { workerJob?.reject(new Error(m.error)); workerJob = null; }
+};
+
+/** The worker itself broke down (out of memory): nothing that waits for it would ever get an answer. */
+clashWorker.onerror = clashWorker.onmessageerror = (e) => {
+  e.preventDefault?.();
+  const err = new Error(`the clash engine stopped${e.message ? ` (${e.message})` : ''}. Reload the page and load fewer or smaller models`);
+  workerJob?.reject(err); workerJob = null;
+  for (const w of moving.values()) w.reject(err);
+  moving.clear();
 };
 
 async function readCoordinateBase(file) {
@@ -379,9 +428,11 @@ async function addFiles(files, disc) {
   const list = [...files].filter((f) => /\.ifc$/i.test(f.name));
   if (!list.length) { toast('Only .ifc files are supported.', 'warn'); return; }
   if (location.protocol === 'file:') { toast('Open this page from Revit (Add-Ins > Model Compare) or Start-WebApp.bat.', 'error', 9000); return; }
+  const again = [];
   for (let k = 0; k < list.length; k++) {
     const file = list[k];
-    if (state.models.some((m) => m.file.name === file.name && m.file.size === file.size)) continue;
+    const same = state.models.find((m) => m.file.name === file.name && m.file.size === file.size);
+    if (same) { again.push(`${file.name} (in ${same.disc})`); continue; }
     try {
       busy(true, `Reading ${file.name} (${k + 1} / ${list.length})`, 'Starting...');
       const parsed = await parseInWorker(file, state.origin, `${file.name} (${k + 1} / ${list.length})`);
@@ -406,25 +457,58 @@ async function addFiles(files, disc) {
   renderModels();
   applyVisuals();
   fitBox(sceneBounds(), false);
-  if (state.models.length) toast('Add the files of the other disciplines, then click "Run clash tests".', 'info', 5000);
+  if (again.length) toast(`Already loaded, not added again: ${again.join(', ')}.`, 'warn', 6000);
+  else if (state.models.length) toast('Add the files of the other disciplines, then click "Run clash tests".', 'info', 5000);
 }
 
 // ---- models already open in Compare / View (same window, see shell.js) ----------------------------------
 const shell = (() => { try { return window.parent !== window && window.parent.__mcShell ? window.parent.__mcShell : null; } catch (_) { return null; } })();
 function openModels() {
   if (!shell) return [];
-  const have = new Set(state.models.map((m) => m.srcKey).filter(Boolean));
-  return shell.loadedFiles().filter((o) => !have.has(o.key));
+  const have = new Set(state.models.map((m) => m.srcKey).filter(Boolean)), mine = chosenDiscs();
+  return shell.loadedFiles().filter((o) => !have.has(o.key)).map((o) => ({ ...o, disc: mine[o.modelKey] || o.disc }));
+}
+function chosenDiscs() { try { return JSON.parse(localStorage.getItem(DISC_KEY) || '{}') || {}; } catch (_) { return {}; } }
+function rememberDisc(key, disc) {
+  if (!key) return;
+  try { localStorage.setItem(DISC_KEY, JSON.stringify({ ...chosenDiscs(), [key]: disc })); } catch (_) { /* ignore */ }
+}
+
+/**
+ * Adds models that are already open in Compare / View.
+ * @param list [{ o, disc }]
+ */
+async function useOpenModels(list) {
+  const notes = [];
+  for (const [i, { o, disc }] of list.entries()) await useOpenModel(o, disc, notes, list.length > 1 ? ` (${i + 1} of ${list.length})` : '');
+  const shared = shareShapes();
+  if (shared) notes.push({ text: `${fmt(shared)} elements of a snapshot without 3D shapes are now shown with the shapes of the other snapshot.`, tone: 'info' });
+  const flat = [];
+  for (const { o } of list) {
+    const m = state.models.find((x) => x.srcKey === o.key), n = m ? m.parsed.elements.filter((e) => isBoxOnly(m, e)).length : 0;
+    if (n) flat.push(`${o.model} (${n === m.parsed.elements.length ? 'all' : fmt(n)} elements)`);
+  }
+  if (flat.length) notes.push({ text: `Taken without 3D shapes: ${flat.join(', ')}. Clashes there are calculated from bounding boxes, so many of them will not be real. Take a snapshot with 3D shapes ticked for a reliable result.`, tone: 'warn' });
+  const kinds = new Set(state.models.map((m) => (m.coordinateBase === 'Revit internal coordinates' ? 'snap' : 'ifc')));
+  if (kinds.size > 1) notes.push({ text: 'A Revit snapshot and IFC files are mixed. Their coordinates differ, so they may not line up. Use IFC files for all disciplines, or snapshots for all.', tone: 'warn' });
+  const tone = ['error', 'warn', 'info'].find((t) => notes.some((n) => n.tone === t));
+  if (tone) toast(notes.map((n) => n.text).join('\n'), tone, 12000);
+  busy(false);
+  state.anchors = computeAnchors();
+  renderModels();
+  applyVisuals();
+  fitBox(sceneBounds(), false);
 }
 
 /** Adds a model that is already open in Compare / View: no second IFC read, the geometry is copied. */
-async function useOpenModel(o, disc) {
+async function useOpenModel(o, disc, notes, step) {
   try {
-    busy(true, `Adding ${o.name}`, 'Copying the model from View / Compare...');
+    busy(true, `Adding ${o.name}${step}`, 'Copying the model from View / Compare...');
     await new Promise((r) => setTimeout(r, 30));
     // exportParsed builds fresh geometry arrays, so they stay valid whatever the other page does. They come from the other
     // page's JavaScript realm (three.js here checks instanceof), so the small data is cloned and each array is re-wrapped
     // over the same memory: no second copy of the geometry.
+    if (o.parked && !(await o.reload()).ok) throw new Error('it is unloaded in Compare / View and could not be reloaded');
     const src = o.get();
     const rawGeo = src.elements.map((e) => { const g = [e.positions, e.normals, e.colors, e.indices, e.exact]; e.positions = e.normals = e.colors = e.indices = e.exact = null; return g; });
     const parsed = structuredClone(src);
@@ -444,45 +528,37 @@ async function useOpenModel(o, disc) {
       parsed.origin = state.origin.slice();
     }
     const id = state.nextId++;
-    const model = { id, file: o.file, srcKey: o.key, name: o.name, disc, parsed, batch: null, coordinateBase: o.coordinateBase || null };
+    const model = { id, file: o.file, srcKey: o.key, name: o.name, model: o.model, taken: o.taken, modelKey: o.modelKey, disc, parsed, batch: null, coordinateBase: o.coordinateBase || null };
     const geo = clashGeometry(parsed, disc, o.name);
     clashWorker.postMessage({ type: 'add', id, model: geo }, [geo.pos.buffer, geo.idx.buffer]);
     model.batch = buildBatch(parsed);
     scene.add(model.batch);
     state.models.push(model);
     model.contents = contents(parsed);
-    const shared = shareShapes();
-    const boxes = parsed.elements.filter((e) => isBoxOnly(model, e)).length;
-    if (shared) toast(`${fmt(shared)} elements of a snapshot without 3D shapes are now shown with the shapes of the other snapshot.`, 'info', 7000);
-    const kinds = new Set(state.models.map((m) => (m.coordinateBase === 'Revit internal coordinates' ? 'snap' : 'ifc')));
-    if (boxes) toast(`${o.name}: ${boxes === parsed.elements.length ? 'this snapshot was' : `${fmt(boxes)} elements were`} taken without 3D shapes. Clashes there are calculated from bounding boxes, so many of them will not be real. Take a snapshot with 3D shapes ticked for a reliable result.`, 'warn', 12000);
-    if (kinds.size > 1) toast('A Revit snapshot and IFC files are mixed. Their coordinates differ, so they may not line up. Use IFC files for all disciplines, or snapshots for all.', 'warn', 12000);
   } catch (err) {
     console.error(err);
-    toast(`Could not use ${o.name}: ${String(err && err.message || err)}`, 'error', 9000);
+    notes.push({ text: `Could not use ${o.name}: ${String(err && err.message || err)}`, tone: 'error' });
   }
-  busy(false);
-  state.anchors = computeAnchors();
-  renderModels();
-  applyVisuals();
-  fitBox(sceneBounds(), false);
 }
 
 let openMenuEl = null;
 function closeOpenMenu() { if (openMenuEl) { openMenuEl.remove(); openMenuEl = null; } }
 function showOpenMenu(btn, disc) {
   closeOpenMenu();
-  const list = shell ? openModels() : [];
+  // models of this discipline first, then the others, then old versions
+  const rank = (o) => (o.old ? 2 : o.disc === disc ? 0 : 1);
+  const list = openModels().map((o, i) => ({ o, i })).sort((x, y) => rank(x.o) - rank(y.o) || x.i - y.i).map((x) => x.o);
+  const heads = [`${DISC_INFO[disc].label} models open in Compare / View`, 'Other models open there', 'Old versions (A)'];
   const m = document.createElement('div');
   m.className = 'mc-openmenu';
   m.innerHTML = `<button data-add="${disc}"><span>Add IFC file(s)...</span></button>` + (list.length
-    ? `<div class="t">Models open in Compare / View</div>` + list.map((o, i) => `<button data-i="${i}" title="${esc(o.name)}"><b>${esc(o.label)}</b><span>${esc(o.name)}</span></button>`).join('')
-    : '<div class="t">No model is open in Compare / View.</div>');
+    ? list.map((o, i) => `${i === 0 || rank(list[i - 1]) !== rank(o) ? `<div class="t">${heads[rank(o)]}</div>` : ''}<button data-i="${i}" title="${esc(o.name)}"><span class="nm">${esc(o.model)}</span><b>${esc([o.disc, o.taken, `${fmt(o.count)} elements`, o.parked && 'unloaded'].filter(Boolean).join(' · '))}</b></button>`).join('')
+    : '<div class="t">No other model is open in Compare / View.</div>');
   document.body.appendChild(m);
   const r = btn.getBoundingClientRect();
   m.style.top = Math.round(r.bottom + 4) + 'px';
   m.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - 330, r.left))) + 'px';
-  m.querySelectorAll('button[data-i]').forEach((b) => b.addEventListener('click', () => { closeOpenMenu(); useOpenModel(list[Number(b.dataset.i)], disc); }));
+  m.querySelectorAll('button[data-i]').forEach((b) => b.addEventListener('click', () => { closeOpenMenu(); const o = list[Number(b.dataset.i)]; if (o.disc !== disc) rememberDisc(o.modelKey, disc); useOpenModels([{ o, disc }]); }));
   m.querySelector('[data-add]').addEventListener('click', () => { closeOpenMenu(); addDisc = disc; $('files').click(); });
   openMenuEl = m;
 }
@@ -493,17 +569,113 @@ function removeModel(id) {
   const k = state.models.findIndex((m) => m.id === id);
   if (k < 0) return;
   const m = state.models[k];
+  if (m.batch) dropBatch(m);
+  if (m.away) dropParked(m.away.key).catch(() => {});
+  state.models.splice(k, 1);
+  clashWorker.postMessage({ type: 'remove', id });
+  if (!state.models.length) state.origin = null;
+  dropClashesOf(id);
+}
+function dropBatch(m) {
   scene.remove(m.batch);
   m.batch.geometry.dispose();
   m.batch.material.dispose();
   m.batch.dispose();
-  state.models.splice(k, 1);
-  clashWorker.postMessage({ type: 'remove', id });
-  if (!state.models.length) state.origin = null;
+  m.batch = null;
+}
+
+// ---- Unload / Reload: the shapes of a model wait on the disk (park-store.js); the model, its clashes and their statuses stay
+const mbText = (bytes) => (bytes < 1048576 ? 'less than 1 MB' : `about ${fmt(Math.round(bytes / 1048576))} MB`);
+/** @returns bytes that became free on this page */
+async function unloadHere(m) {
+  if (m.away || !m.batch) return 0;
+  const workerKey = await newParkKey(), key = await newParkKey();
+  const g = m.batch.geometry, arrays = [g.attributes.position.array, g.attributes.normal.array, g.attributes.color.array, g.index.array];
+  const ranges = m.parsed.elements.map((e) => m.batch.getGeometryRangeAt(e.geometryId)).map((r) => [r.vertexStart, r.vertexCount, r.indexStart, r.indexCount]);
+  await parkArrays(key, arrays);
+  let freed;
+  try { freed = await workerMove({ type: 'park', id: m.id, key: workerKey }); } catch (err) { dropParked(key).catch(() => {}); throw err; }
+  for (const a of arrays) freed += 2 * a.byteLength; // the page's copy and the graphics card's
+  dropBatch(m);
+  m.away = { key, ranges };
+  return freed;
+}
+async function reloadHere(m) {
+  if (!m.away) return;
+  const [P, N, C, I] = await loadParked(m.away.key, 4);
+  await workerMove({ type: 'unpark', id: m.id });
+  m.parsed.elements.forEach((e, i) => {
+    const [vs, vc, is, ic] = m.away.ranges[i], cut = (a) => a.subarray(vs * 3, (vs + vc) * 3);
+    const indices = Uint32Array.from(I.subarray(is, is + ic));
+    for (let k = 0; k < ic; k++) indices[k] -= vs;
+    Object.assign(e, { positions: cut(P), normals: cut(N), colors: cut(C), indices });
+  });
+  m.batch = buildBatch(m.parsed);
+  scene.add(m.batch);
+  dropParked(m.away.key).catch(() => {});
+  m.away = null;
+  shareShapes(); // a file without 3D shapes that was added meanwhile can use them
+}
+let parkBusy = false;
+async function setUnloaded(list, off) {
+  if (parkBusy || workerJob) return false;
+  parkBusy = true;
+  let freed = 0, ok = true;
+  const names = list.map((m) => m.model || m.name).join(', ');
+  try {
+    for (const m of list) {
+      busy(true, `${off ? 'Unloading' : 'Reloading'} ${m.model || m.name}...`, '');
+      await new Promise((r) => setTimeout(r, 20));
+      if (!off) { await reloadHere(m); continue; }
+      freed += await unloadHere(m);
+      // the same model in Compare / View shares its shapes with this one: only together they free the memory
+      const o = m.srcKey && shell?.loadedFiles().find((x) => x.key === m.srcKey && !x.parked);
+      if (o) freed += (await shell.unload(o.part))?.freed || 0;
+    }
+  } catch (err) {
+    console.error(err);
+    ok = false;
+    const why = String(err?.message || err || '');
+    toast(off ? `${names} could not be unloaded${/quota|room|disk/i.test(why + err?.name) ? ': there is no room on the disk for its shapes' : ''}. It is still loaded.`
+      : `${names} could not be reloaded: ${/memory|allocation|Array buffer/i.test(why) ? 'the browser ran out of memory. Unload another model first' : why}.${/stored/.test(why) ? ' Remove it and add it again.' : ''}`, 'error', 12000);
+  }
+  busy(false);
+  parkBusy = false;
+  renderModels();
+  applyVisuals();
+  renderDetails();
+  if (ok) toast(off ? `${names} is unloaded, ${mbText(freed)} freed. Its clashes stay in the list. Click Reload to see it again.` : `${names} is loaded again.`, 'success', off ? 8000 : 3000);
+  return ok;
+}
+if (shell) shell.clash = {
+  /** The model was unloaded in Compare / View. */
+  unload: async (keys) => {
+    let freed = 0;
+    if (workerJob || parkBusy) return freed;
+    for (const m of state.models) if (keys.includes(m.srcKey)) freed += await unloadHere(m);
+    renderModels();
+    applyVisuals();
+    renderDetails();
+    return freed;
+  }
+};
+
+function dropClashesOf(id) {
   state.clashes = state.clashes.filter((c) => c.a.m !== id && c.b.m !== id);
   rebuildGroups();
   renderModels();
   applyVisuals();
+}
+
+/** Moves a model to another discipline; its clashes belonged to the old one. */
+function moveModel(id, disc) {
+  const m = state.models.find((x) => x.id === id);
+  if (!m || m.disc === disc) return;
+  m.disc = disc;
+  rememberDisc(m.modelKey || modelKey(m.name), disc);
+  clashWorker.postMessage({ type: 'disc', id, disc });
+  dropClashesOf(id);
+  if (state.ran) toast(`${m.name} is now ${disc}. Click "Run clash tests" again.`, 'info', 6000);
 }
 
 const DISC_INFO = {
@@ -514,20 +686,27 @@ const DISC_INFO = {
 };
 let addDisc = 'ARC';
 function renderModels() {
+  const fresh = openModels().filter((o) => !o.old && !o.parked);
+  $('modelsSum').textContent = DISCS.map((d) => [d, state.models.filter((m) => m.disc === d).length]).filter((x) => x[1]).map((x) => x.join(' ')).join(' · ');
   $('models').innerHTML = DISCS.map((d) => {
     const ms = state.models.filter((m) => m.disc === d);
     if (d === 'Other' && !ms.length) return '';
     return `<div class="slot" data-slot="${d}">
       <b style="background:${DISC_INFO[d].col}" title="${DISC_INFO[d].label}">${d}</b>
       <div class="ms">${ms.length ? ms.map((m) => `
-        <div class="m" data-id="${m.id}">
-          <div class="n" title="${esc(m.name)} · ${fmt(m.parsed.elements.length)} elements · ${esc(m.parsed.schema || 'IFC')}${esc(m.contents || '')}">${esc(m.name)}</div>
+        <div class="m${m.away ? ' away' : ''}" data-id="${m.id}">
+          <div class="n" title="${esc(m.name)} · ${fmt(m.parsed.elements.length)} elements · ${esc(m.parsed.schema || 'IFC')}${esc(m.contents || '')}">${esc(m.model || m.name)}</div>
           <button data-rm="${m.id}" title="Remove this file">✕</button>
+          <div class="d">${m.away ? 'Unloaded' : esc(m.taken || `${fmt(m.parsed.elements.length)} elements`)} <button class="ul" data-ul="${m.id}" title="${m.away ? 'Bring the shapes of this model back' : 'Free the memory this model uses. It stays here with its clashes, and Reload brings it back.'}">${m.away ? 'Reload' : 'Unload'}</button></div>
+          <select data-mv="${m.id}" title="Discipline of this model" aria-label="Discipline of ${esc(m.name)}">${DISCS.map((x) => `<option${x === d ? ' selected' : ''}>${x}</option>`).join('')}</select>
         </div>`).join('') : `<div class="none">${DISC_INFO[d].label}: no file (drop one here)</div>`}</div>
       <button class="btn small" data-use="${d}" title="Add a model of ${DISC_INFO[d].label}: one already open in Compare / View, or IFC files" aria-label="Add a model of ${DISC_INFO[d].label}">＋</button>
     </div>`;
-  }).join('');
+  }).join('') + (fresh.length ? `<button class="btn small" id="btnUseAll" title="${esc(fresh.map((o) => `${o.disc}: ${o.name}`).join('\n'))}">Add the ${fresh.length === 1 ? 'open model' : `${fresh.length} open models`}, each to its discipline</button>` : '');
+  if (fresh.length) $('btnUseAll').addEventListener('click', () => useOpenModels(openModels().filter((o) => !o.old && !o.parked).map((o) => ({ o, disc: o.disc }))));
+  $('models').querySelectorAll('select[data-mv]').forEach((x) => x.addEventListener('change', () => moveModel(Number(x.dataset.mv), x.value)));
   $('models').querySelectorAll('[data-use]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); showOpenMenu(b, b.dataset.use); }));
+  $('models').querySelectorAll('button[data-ul]').forEach((b) => b.addEventListener('click', () => { const m = state.models.find((x) => x.id === Number(b.dataset.ul)); if (m) setUnloaded([m], !m.away); }));
   $('models').querySelectorAll('button[data-rm]').forEach((b) => b.addEventListener('click', () => removeModel(Number(b.dataset.rm))));
   $('models').querySelectorAll('.slot').forEach((el) => {
     el.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); el.classList.add('drag'); });
@@ -556,13 +735,17 @@ function renderTests() {
   $('testTable').querySelectorAll('[data-f]').forEach((el) => el.addEventListener('change', () => {
     const t = state.tests[Number(el.dataset.k)];
     const f = el.dataset.f;
-    t[f] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value) || 0 : el.value);
-    if (f === 'a' || f === 'b' || f === 'type') t.id = `${t.a.toLowerCase()}-${t.b.toLowerCase()}${t.type === 'clearance' ? '-clr' : ''}`;
+    if (el.type === 'number') { // the min of the field stops the arrows, not the keyboard
+      const v = Number(el.value), low = f === 'clearMm' ? 1 : 0;
+      if (el.value === '' || !Number.isFinite(v) || v < low) { el.value = t[f]; toast(f === 'clearMm' ? 'The clearance must be 1 mm or more.' : 'The tolerance must be 0 mm or more.', 'warn'); return; }
+      t[f] = v;
+    } else t[f] = el.type === 'checkbox' ? el.checked : el.value;
+    if (f === 'a' || f === 'b' || f === 'type') { t.id = ''; t.id = freeTestId(t, state.tests.filter((x) => x !== t)); }
     saveTests();
     if (f === 'type') renderTests();
   }));
   $('testTable').querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => { state.tests.splice(Number(b.dataset.del), 1); saveTests(); renderTests(); }));
-  $('btnAddTest').onclick = () => { state.tests.push({ id: 'arc-arc', on: true, a: 'ARC', b: 'ARC', type: 'hard', tolMm: 10, clearMm: 50, ignore: '' }); saveTests(); renderTests(); };
+  $('btnAddTest').onclick = () => { const t = { id: '', on: true, a: 'ARC', b: 'ARC', type: 'hard', tolMm: 10, clearMm: 50, ignore: '' }; t.id = freeTestId(t, state.tests); state.tests.push(t); saveTests(); renderTests(); };
   $('btnResetTests').onclick = () => { state.tests = defaultTests(); saveTests(); renderTests(); };
 }
 
@@ -574,8 +757,18 @@ async function runTests() {
     ignore: parseIgnore(t.ignore)
   }));
   const usable = tests.filter((t) => discs.has(t.a) && discs.has(t.b));
+  for (const t of usable) { // two tests with one name: say which is which
+    const same = usable.filter((x) => (x.base || x.name) === (t.base || t.name));
+    if (same.length < 2) continue;
+    const byTol = t.type === 'hard' && new Set(same.map((x) => x.tolMm)).size === same.length;
+    t.base = t.name;
+    t.name += byTol ? ` (${t.tolMm} mm)` : ` (${same.indexOf(t) + 1})`;
+  }
   if (!usable.length) { toast(`No ticked test has files for both disciplines. Loaded: ${[...discs].join(', ')}.`, 'warn', 8000); return; }
   const skipped = tests.filter((t) => !usable.includes(t)).map((t) => t.name);
+  // an unloaded model that takes part must be here, or its clashes would be missing
+  const away = state.models.filter((m) => m.away && usable.some((t) => t.a === m.disc || t.b === m.disc));
+  if (away.length && !(await setUnloaded(away, false))) return;
   busy(true, 'Running clash tests...', 'Starting...', 0);
   const t0 = performance.now();
   let results;
@@ -607,13 +800,14 @@ async function runTests() {
       });
     }
   }
-  updateDb(clashes, usable);
+  await loadDb(); // another page may have changed statuses
+  const saving = updateDb(clashes, usable);
   // the same model in two files: say so, or the user looks for clashes that are not there
   const twice = new Map();
   for (const r of results) for (const x of r.repeated) twice.set(x.name + '|' + x.dropped, x);
   const disc = (id) => state.models.find((m) => m.id === id)?.disc;
   const repeated = [...twice.values()].map((x) => `${x.name} is in the ${disc(x.kept)} and the ${disc(x.dropped)} file: counted once, as ${disc(x.kept)}.`);
-  $('tests').open = false; // more room for the clash list; click the title to open again
+  $('tests').open = $('modelsBox').open = false; // more room for the overview and the list; click a title to open it again
   state.clashes = clashes;
   state.ran = true;
   rebuildGroups();
@@ -621,13 +815,15 @@ async function runTests() {
   const nRes = state.resolved.length;
   toast(`${fmt(clashes.length)} clashes in ${fmt(state.groups.filter((g) => !g.resolved).length)} groups (${fmt(nNew)} new${nRes ? `, ${fmt(nRes)} resolved since last run` : ''}) · ${((performance.now() - t0) / 1000).toFixed(1)} s` +
     (skipped.length ? `\nSkipped (no file for a discipline): ${skipped.join(', ')}` : '') + (repeated.length ? '\n' + repeated.slice(0, 4).join('\n') : ''), 'success', repeated.length ? 14000 : 9000);
-  if (state.view.length) selectGroup(0);
+  // first the overview, like Compare: every clash in 3D and the counts; a click in the list goes to one clash
+  showOverview();
+  await saving; // says so when it fails, after the message above
 }
 
 /** Keep status / comments by clash key; find clashes that disappeared since the last run (= Resolved). */
 function updateDb(clashes, tests) {
   const now = Date.now();
-  const seen = new Set();
+  const seen = new Set(), touched = new Set();
   const el = (r) => state.models.find((m) => m.id === r.m).parsed.elements[r.e];
   for (const c of clashes) {
     seen.add(c.key);
@@ -644,18 +840,18 @@ function updateDb(clashes, tests) {
     };
     c.status = rec.status;
     c.rec = rec;
+    touched.add(c.key);
   }
-  const guids = new Set();
-  for (const m of state.models) for (const e of m.parsed.elements) guids.add(e.guid);
-  const testIds = new Set(tests.map((t) => t.id));
+  const gone = goneClashes(db, seen, tests, new Set(state.models.flatMap((m) => m.parsed.elements.map((e) => e.guid))), state.models.map((m) => m.name));
   state.resolved = [];
-  for (const [k, rec] of Object.entries(db)) {
-    if (seen.has(k) || !rec.info || !testIds.has(rec.info.test)) continue;
-    if (!guids.has(rec.info.a.guid) && !guids.has(rec.info.b.guid)) continue; // another project
-    if (rec.status !== 'Resolved') { rec.status = 'Resolved'; rec.resolvedAt = now; }
+  for (const k of gone) {
+    const rec = db[k];
+    if (rec.status !== 'Resolved') { rec.status = 'Resolved'; rec.resolvedAt = now; touched.add(k); }
     state.resolved.push({ key: k, rec });
   }
-  saveDb(db);
+  const old = Object.entries(db).filter(([k, r]) => !seen.has(k) && r.status === 'Resolved' && now - (r.resolvedAt || r.last || now) > 90 * 864e5).map(([k]) => k);
+  for (const k of old) delete db[k];
+  return saveDb([...touched], old);
 }
 
 // =====================================================================================
@@ -699,6 +895,7 @@ function rebuildGroups() {
     for (const c of g.clashes) c.id = `C${String(++n).padStart(4, '0')}`;
     g.status = g.resolved ? 'Resolved' : g.clashes.reduce((s, c) => (STATUS_RANK[c.rec.status] < STATUS_RANK[s] ? c.rec.status : s), 'Resolved');
     g.kinds = g.resolved ? [g.resolvedRec.rec.info.kind] : [...new Set(g.clashes.map((c) => c.kind))];
+    g.facts = g.resolved ? [factOf(g.resolvedRec.rec.info)] : g.clashes.map((c) => c.rec.info).map(factOf);
   });
   state.groups = groups;
   fillFilters();
@@ -728,14 +925,108 @@ function groupText(g) {
   return g.clashes.map((c) => { const a = elOf(c.a), b = elOf(c.b); return `${a.name} ${a.tag} ${b.name} ${b.tag} ${c.id}`; }).join(' ').toLowerCase() + ' ' + g.id.toLowerCase();
 }
 
+// ---- overview: counts by models, level and element types; a click on a row filters (like the table per model in Compare)
+const SEP = ' \u00d7 ';
+/** What the overview counts of one clash. In a test of a discipline with itself, A x B and B x A are the same pair. */
+function factOf(i) {
+  const join = (x, y) => { const [a, b] = i.testName.split(SEP); return (a === (b || '').split(' ')[0] ? [x, y].sort() : [x, y]).join(SEP); };
+  const cat = (t) => (/^IFC/.test(t) ? t : String(t || 'Element').toLowerCase().replace(/(^|\s)\S/g, (m) => m.toUpperCase()));
+  return { kind: i.kind, pair: join(i.a.model.split(' \u00b7 ')[0], i.b.model.split(' \u00b7 ')[0]), type: join(cat(i.a.ifcType), cat(i.b.ifcType)) };
+}
+const OV = { pair: { tab: 'Models', head: 'Models', all: 'All models' }, level: { tab: 'Level', head: 'Level', all: 'All levels' }, type: { tab: 'Type', head: 'Element types', all: 'All types' } };
+const pickOf = (dim) => (dim === 'level' ? $('fStorey').value : state.filters[dim]);
+
+/** Clashes of a group that pass the kind, model and type filters. skip: the overview column that is being counted. */
+function shownFacts(g, skip) {
+  const F = state.filters;
+  return g.facts.filter((f) => F.kind.has(f.kind) && (skip === 'pair' || !F.pair || f.pair === F.pair) && (skip === 'type' || !F.type || f.type === F.type));
+}
+function groupPasses(g, q, skip) {
+  const ft = $('fTest').value, fs = $('fStorey').value;
+  return state.filters.status.has(g.status) && (!ft || g.testName === ft) && (skip === 'level' || !fs || g.storey === fs) && (!q || (g.text ??= groupText(g)).includes(q));
+}
+/** @returns { all: [groups, clashes], rows: [[name, groups, clashes]] } of the clashes that pass every other filter */
+function overviewOf(dim) {
+  const q = $('search').value.trim().toLowerCase(), rows = new Map(), all = [0, 0];
+  const add = (k, n) => { const r = rows.get(k) || rows.set(k, [k, 0, 0]).get(k); r[1]++; r[2] += n; };
+  for (const g of state.groups) {
+    if (!groupPasses(g, q, dim)) continue;
+    const facts = shownFacts(g, dim);
+    if (!facts.length) continue;
+    all[0]++; all[1] += facts.length;
+    if (dim === 'level') { add(g.storey, facts.length); continue; }
+    const n = new Map();
+    for (const f of facts) n.set(f[dim], (n.get(f[dim]) || 0) + 1);
+    for (const [k, c] of n) add(k, c);
+  }
+  const pick = pickOf(dim);
+  if (pick && !rows.has(pick)) rows.set(pick, [pick, 0, 0]); // chosen, but the other filters leave nothing of it
+  const out = [...rows.values()];
+  if (dim === 'level') { const at = new Map([...$('fStorey').options].map((o, i) => [o.value, i])); out.sort((a, b) => at.get(a[0]) - at.get(b[0])); }
+  else out.sort((a, b) => b[2] - a[2] || a[0].localeCompare(b[0]));
+  return { all, rows: out };
+}
+function renderOverview() {
+  $('overview').hidden = !state.ran || !state.groups.length;
+  if ($('overview').hidden) return;
+  state.ovTab ||= new Set(state.groups.flatMap((g) => g.facts.map((f) => f.pair))).size > 1 ? 'pair' : 'level';
+  const dim = state.ovTab, { all, rows } = overviewOf(dim), pick = pickOf(dim);
+  $('ovTabs').innerHTML = Object.entries(OV).map(([k, v]) => `<button data-ov="${k}" class="${k === dim ? 'on' : ''}${pickOf(k) ? ' set' : ''}" aria-pressed="${k === dim}"${pickOf(k) ? ` title="${esc(pickOf(k))}"` : ''}>${v.tab}</button>`).join('') +
+    (Object.keys(OV).some(pickOf) ? '<button class="clr" data-ov="" title="Show all models, levels and types">Clear</button>' : '');
+  const short = dim === 'pair' ? shortNames(rows.flatMap((r) => r[0].split(SEP))) : null;
+  $('ovHead').textContent = OV[dim].head;
+  const row = ([name, g, c], label) => `<tr data-model="${esc(name)}" class="${pick === name ? 'on' : ''}" tabindex="0" title="${esc(name || OV[dim].all)}"><td class="nm">${label}</td><td${g ? '' : ' class="c-0"'}>${fmt(g)}</td><td${c ? '' : ' class="c-0"'}>${fmt(c)}</td></tr>`;
+  $('ovRows').innerHTML = row(['', ...all], OV[dim].all) + rows.map((r) => row(r, dim === 'pair' ? r[0].split(SEP).map((n) => esc(short.get(n) || n)).join('<br>\u00d7&nbsp;') : esc(r[0]))).join('');
+}
+function pickOverview(name) {
+  const dim = state.ovTab;
+  if (pickOf(dim) === name) name = ''; // a second click on the row takes the filter off
+  if (dim === 'level') $('fStorey').value = name; else state.filters[dim] = name;
+  showOverview();
+}
+/** Back from one clash to all clashes that the filters show. */
+function showOverview() {
+  state.sel = { g: -1, c: 0 };
+  applyFilters();
+  fitShown();
+}
+$('ovTabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.ov) { state.ovTab = b.dataset.ov; renderOverview(); $('overview').scrollTop = 0; return; }
+  state.filters.pair = state.filters.type = $('fStorey').value = '';
+  showOverview();
+});
+$('ovRows').addEventListener('click', (e) => { const r = e.target.closest('tr'); if (r) pickOverview(r.dataset.model); });
+$('ovRows').addEventListener('keydown', (e) => {
+  const r = e.key === 'Enter' || e.key === ' ' ? e.target.closest('tr') : null;
+  if (!r) return;
+  e.preventDefault(); e.stopPropagation();
+  const name = r.dataset.model;
+  pickOverview(name);
+  [...$('ovRows').children].find((x) => x.dataset.model === name)?.focus();
+});
+
+/** The single clashes that the filters show. */
+function shownClashes(g) {
+  const on = new Set(shownFacts(g));
+  return g.clashes.filter((_, i) => on.has(g.facts[i]));
+}
+/** Zoom to all clashes that the filters show. */
+function fitShown() {
+  const box = new THREE.Box3(), p = new THREE.Vector3();
+  for (const g of state.view) if (!g.resolved) for (const c of shownClashes(g)) box.expandByPoint(p.set(...c.point));
+  fitBox(box.isEmpty() ? sceneBounds() : box.expandByScalar(3));
+}
+
 function applyFilters() {
   const q = $('search').value.trim().toLowerCase();
-  const ft = $('fTest').value, fs = $('fStorey').value;
   const cur = state.view[state.sel.g];
-  state.view = state.groups.filter((g) => state.filters.status.has(g.status) && g.kinds.some((k) => state.filters.kind.has(k)) &&
-    (!ft || g.testName === ft) && (!fs || g.storey === fs) && (!q || groupText(g).includes(q)));
+  state.view = state.groups.filter((g) => groupPasses(g, q) && shownFacts(g).length);
   state.sel.g = cur ? state.view.indexOf(cur) : -1;
+  renderOverview();
   renderList();
+  if (state.sel.g < 0) { showSelection(false); renderDetails(); } // nothing chosen: 3D shows every clash of the list
 }
 
 function renderList() {
@@ -750,9 +1041,9 @@ function renderList() {
       title = `${i.a.name}`;
       sub = `${g.testName} · ${i.kind} · ${g.storey}${g.grid ? ' · ' + g.grid : ''} · resolved`;
     } else {
-      const a = elOf(g.a);
+      const a = elOf(g.a), shown = shownFacts(g).length;
       title = a.name;
-      sub = `${g.testName} · ${g.kinds.join(', ')} · ${g.clashes.length} clash${g.clashes.length > 1 ? 'es' : ''} · ${g.storey}${g.grid ? ' · ' + g.grid : ''}`;
+      sub = `${g.testName} · ${g.kinds.join(', ')} · ${shown < g.clashes.length ? `${shown} of ` : ''}${g.clashes.length} clash${g.clashes.length > 1 ? 'es' : ''} · ${g.storey}${g.grid ? ' · ' + g.grid : ''}`;
     }
     const col = { New: '#ef4444', Active: '#f59e0b', Approved: '#10b981', Resolved: '#64748b' }[g.status];
     return `<div class="g${k === state.sel.g ? ' sel' : ''}" data-k="${k}"><span class="bar" style="background:${col}"></span>
@@ -768,8 +1059,9 @@ function renderList() {
 function currentGroup() { return state.view[state.sel.g] || null; }
 function currentClash() { const g = currentGroup(); return g && !g.resolved ? g.clashes[state.sel.c] || g.clashes[0] : null; }
 
-function selectGroup(k, c = 0, opt = {}) {
+function selectGroup(k, c = -1, opt = {}) {
   if (k < 0 || k >= state.view.length) return;
+  if (c < 0) c = Math.max(0, state.view[k].clashes.indexOf(shownClashes(state.view[k])[0])); // the first one that the filters show
   state.sel = { g: k, c };
   renderList();
   const row = $('list').querySelector(`.g[data-k="${k}"]`);
@@ -797,7 +1089,8 @@ function resolvedPair(g) {
   return { a: find(i.a.guid), b: find(i.b.guid), pointMm: i.pointMm };
 }
 
-function showSelection(fit) {
+function showSelection(fit, keepPlace = false) {
+  if (!keepPlace) state.place = null;
   const g = currentGroup();
   const c = currentClash();
   let box = null;
@@ -946,12 +1239,22 @@ function resetSectionBox() {
   setSectionBox(secBox.cur);
 }
 
+const outlines = new THREE.Group(); // where the elements of the chosen clash are, when their model is unloaded
+scene.add(outlines);
+function drawOutlines(c) {
+  for (const l of [...outlines.children]) { outlines.remove(l); l.geometry.dispose(); l.material.dispose(); }
+  if (!c) return;
+  for (const [r, col] of [[c.a, COL_A], [c.b, COL_B]]) if (modelOf(r)?.away) outlines.add(new THREE.Box3Helper(boxMmToScene(elOf(r).bboxMm), col));
+}
 function applyVisuals() {
   const g = currentGroup();
   const c = currentClash();
+  drawOutlines(c);
   const hiA = new Map(), hiB = new Map(); // model id -> Set(element index)
   const add = (map, r) => { if (!r) return; if (!map.has(r.m)) map.set(r.m, new Set()); map.get(r.m).add(r.e); };
   if (g && !g.resolved) for (const x of g.clashes) { add(hiA, x.a); add(hiB, x.b); }
+  if (!g && state.place) state.place.forEach((r, i) => add(i ? hiB : hiA, r));
+  else if (!g && state.ran) for (const x of state.view) if (!x.resolved) for (const y of shownClashes(x)) { add(hiA, y.a); add(hiB, y.b); }
   if (g && g.resolved) { const r = resolvedPair(g); add(hiA, r.a); add(hiB, r.b); }
   const any = hiA.size + hiB.size > 0;
   const dim = $('optDim').checked && any;
@@ -1014,7 +1317,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
 // =====================================================================================
 function elCard(cls, label, el, model) {
   return `<div class="el ${cls}"><small>${label} · ${esc(model?.disc || '')}</small><b>${esc(el.name)}</b>
-    <small>ID ${esc(el.tag || '-')} · ${esc(el.ifcType)}</small><small>${esc(el.props?.Type || '')}</small><small>${esc(el.storey)} · ${esc(model?.name || '')}</small></div>`;
+    ${model?.away ? '<small><i>Model unloaded: only an outline is shown. Click Reload under Models.</i></small>' : ''}<small>ID ${esc(el.tag || '-')} · ${esc(el.ifcType)}</small><small>${esc(el.props?.Type || '')}</small><small>${esc(el.storey)} · ${esc(model?.name || '')}</small></div>`;
 }
 
 function renderDetails() {
@@ -1063,12 +1366,12 @@ function renderDetails() {
     for (const r of recs()) r.status = $('dStatus').value;
     for (const x of g.clashes) x.status = x.rec.status;
     g.status = $('dStatus').value;
-    saveDb(db);
+    saveDb(groupKeys(g));
     fillFilters();
     renderList();
     renderDetails();
   };
-  $('dAssign').onchange = () => { for (const r of recs()) r.assignee = $('dAssign').value; saveDb(db); };
+  $('dAssign').onchange = () => { for (const r of recs()) r.assignee = $('dAssign').value; saveDb(groupKeys(g)); };
   bindCommentsCard(g, recs);
   if (!g.resolved) {
     $('dJump').onclick = jumpToRevit;
@@ -1097,7 +1400,7 @@ function groupCommentText(g, old) {
 function cmtBadge(g) {
   const list = groupComments(g);
   if (!list.length) return '';
-  const open = list.filter((c) => c.status !== 'resolved').length;
+  const open = list.filter((c) => c.status === 'active').length;
   return `<span class="mcc-badge${open ? '' : ' done'}" title="${list.length} comment(s), ${open} open">💬${open || list.length}</span>`;
 }
 function mmFromScene(v) {
@@ -1106,7 +1409,8 @@ function mmFromScene(v) {
 }
 function sceneFromMm(a) {
   const [ox, oy, oz] = state.origin || [0, 0, 0];
-  return new THREE.Vector3(a[0] / 1000 - ox, a[2] / 1000 - oy, -a[1] / 1000 - oz);
+  const [x, y, z] = Array.isArray(a) ? a : [a.x, a.y, a.z]; // an issue made in Compare / View: { x, y, z }
+  return new THREE.Vector3(x / 1000 - ox, z / 1000 - oy, -y / 1000 - oz);
 }
 function captureView() {
   const b = secBox.cur && $('optBox').checked ? secBox.cur : null;
@@ -1140,22 +1444,23 @@ function bindCommentsCard(g, recs) {
   card.querySelector('[data-close]')?.addEventListener('click', () => { state.cmtOpen = null; renderDetails(); });
   const c = groupComments(g).find((x) => x.id === state.cmtOpen);
   if (c) issues.bindDetail(card, c, { rerender: (tab) => { state.cmtTab = tab; renderDetails(); }, onDeleted: () => { state.cmtOpen = null; } });
-  const clearOld = () => { for (const r of recs()) r.comment = ''; saveDb(db); renderDetails(); };
+  const clearOld = () => { for (const r of recs()) r.comment = ''; saveDb(groupKeys(g)); renderDetails(); };
   if ($('dOldShare')) $('dOldShare').onclick = async () => { const r = await issues.openNew({ title: recs()[0].comment.split('\n')[0].slice(0, 80), text: recs()[0].comment }); if (r) clearOld(); };
   if ($('dOldDel')) $('dOldDel').onclick = () => { if (confirm('Delete this old note?')) clearOld(); };
 }
 /** The clash of a group that an issue is about. Older issues do not say which: the one nearest to the middle of their view. */
 function clashOfIssue(g, c) {
   const i = g.clashes.findIndex((x) => x.key === c.target?.clashKey);
-  if (i >= 0 || !c.view || g.clashes.length < 2) return Math.max(0, i);
-  const b = c.view.box, mid = b ? b.min.map((v, k) => (v + b.max[k]) / 2) : c.view.target;
+  const view = readView(c.view);
+  if (i >= 0 || !view || g.clashes.length < 2) return Math.max(0, i);
+  const b = view.box, mid = ['x', 'y', 'z'].map((k) => (b ? (b.min[k] + b.max[k]) / 2 : view.target[k]));
   const far = (x) => Math.hypot(...x.pointMm.map((v, k) => v - mid[k]));
   return g.clashes.reduce((best, x, k) => (far(x) < far(g.clashes[best]) ? k : best), 0);
 }
 /** Jump of an issue whose clash is not in the list any more (solved, filtered out, tests not run yet): its elements and its own view. */
 function jumpToIssue(c) {
   if (!state.models.length) { toast('Add the models of this issue first, so its place in Revit can be found.', 'warn', 6000); return; }
-  const v = c.view, items = [];
+  const v = readView(c.view), items = [];
   for (const guid of [c.target?.guid, c.target?.guid2]) {
     const e = guid && state.models.map((m) => m.parsed.elements.find((x) => x.guid === guid)).find(Boolean);
     if (e) items.push(payload(e));
@@ -1167,7 +1472,7 @@ function jumpToIssue(c) {
     $('optBox').checked = true;
     setSectionBox(secBox.cur);
     const { min, max } = v.box;
-    if (!items.length) items.push({ name: c.target?.name || 'Issue', foreign: true, status: null, bboxMm: { minX: min[0], minY: min[1], minZ: min[2], maxX: max[0], maxY: max[1], maxZ: max[2] } });
+    if (!items.length) items.push({ name: c.target?.name || 'Issue', foreign: true, status: null, bboxMm: { minX: min.x, minY: min.y, minZ: min.z, maxX: max.x, maxY: max.y, maxZ: max.z } });
   }
   if (!items.length) { toast('The elements of this issue are not in the loaded models.', 'warn', 6000); return; }
   if (v) lookAsIssue(v);
@@ -1182,21 +1487,49 @@ function lookAsIssue(v) {
   controls.update();
   redraw();
 }
-function applyCommentView(c, quiet = false) {
-  const keys = new Set(c.target?.clashKeys || []);
+/** @returns true when its clash is in the list and selected */
+function applyCommentView(c) {
+  const keys = new Set(c.target?.clashKeys || []), view = readView(c.view);
   const k = state.view.findIndex((g) => groupKeys(g).some((x) => keys.has(x)));
-  if (k < 0) { if (!quiet) toast('This clash is not in the current list (run the tests or check the filters).', 'warn', 5000); return false; }
+  if (k < 0) return false;
   state.cmtOpen = c.id;
   const one = clashOfIssue(state.view[k], c);
-  if (k !== state.sel.g || one !== state.sel.c) selectGroup(k, one, {});
-  if (!c.view) return true;
-  if (c.view.box) {
+  if (k !== state.sel.g || one !== state.sel.c || state.place) selectGroup(k, one, {});
+  if (view) useIssueView(view);
+  return true;
+}
+function useIssueView(view) {
+  if (view.box) {
     $('optBox').checked = true;
-    const a = sceneFromMm(c.view.box.min), b = sceneFromMm(c.view.box.max);
+    const a = sceneFromMm(view.box.min), b = sceneFromMm(view.box.max);
     secBox.cur = new THREE.Box3(a.clone().min(b), a.clone().max(b));
+    if (!secBox.orig) secBox.orig = secBox.cur.clone();
     setSectionBox(secBox.cur);
   }
-  lookAsIssue(c.view);
+  lookAsIssue(view);
+}
+/** An issue without a clash in the list (made in Compare / View, solved, filtered out, tests not run yet): its elements and its place. */
+function showIssuePlace(c) {
+  const t = c.target || {}, view = readView(c.view), els = [];
+  if (!state.models.length) { toast(`Add the models of this issue first${t.model ? `: ${t.model}` : ''}.`, 'warn', 7000); return false; }
+  for (const guid of [t.guid, t.guid2]) {
+    if (guid == null) continue;
+    for (const m of state.models) { const e = m.parsed.elements.findIndex((x) => x.guid === guid); if (e >= 0) { els.push({ m: m.id, e }); break; } }
+  }
+  const all = new THREE.Box3();
+  for (const x of els) all.union(boxMmToScene(elOf(x).bboxMm));
+  // its own view, unless that shows nothing of the loaded models
+  const place = view && (view.box ? new THREE.Box3().setFromPoints([sceneFromMm(view.box.min), sceneFromMm(view.box.max)]) : new THREE.Box3().setFromCenterAndSize(sceneFromMm(view.target), new THREE.Vector3(2, 2, 2)));
+  const useView = !!place && place.intersectsBox(els.length ? all : sceneBounds());
+  if (!els.length && !useView) { toast(`${t.guid != null ? `"${t.name || t.guid}"` : 'This issue'} is not in the models loaded here. Add ${t.model || 'its model'} to see it in 3D.`, 'warn', 7000); return false; }
+  state.sel = { g: -1, c: 0 };
+  state.place = els;
+  renderList();
+  showSelection(false, true);
+  renderDetails();
+  if (useView) useIssueView(view);
+  else fitBox(all.clone().expandByScalar(0.5));
+  toast(t.kind === 'clash' ? 'This clash is not in the current list (run the tests or check the filters). Showing its place.' : els.length ? 'This issue was not made in Clash. Showing its element.' : 'This issue was not made in Clash. Showing its place.', 'info', 6000);
   return true;
 }
 function onCommentsChange() {
@@ -1205,12 +1538,12 @@ function onCommentsChange() {
   const a = document.activeElement;
   if (!(a && a.closest?.('#cmtCard') && a.matches('input,textarea,select'))) renderDetails();
 }
-function jumpFromIssue(c) { if (applyCommentView(c, true) && currentClash()) jumpToRevit(); else jumpToIssue(c); }
+function jumpFromIssue(c) { if (applyCommentView(c) && currentClash()) jumpToRevit(); else jumpToIssue(c); }
 const issues = createIssueUi({
   cm: comments, toast,
   newContext: () => { const g = currentGroup(); if (!g) { toast('Select a clash group first.', 'warn'); return null; } return { target: clashTarget(g), view: captureView() }; },
   snapshot: () => snapshot(960, Math.round(960 * renderer.domElement.height / renderer.domElement.width)),
-  onView: (c) => applyCommentView(c),
+  onView: (c) => applyCommentView(c) || showIssuePlace(c),
   onJump: jumpFromIssue,
   onCreated: (r) => { state.cmtOpen = r.id; state.cmtTab = 'shot'; renderDetails(); }
 });
@@ -1247,7 +1580,7 @@ async function pollBridge() {
 }
 function computeAnchors() {
   const items = [];
-  for (const m of state.models) for (const e of m.parsed.elements) items.push({ guid: e.guid, tag: e.tag, uid: e.uid, lk: e.lk, bboxMm: e.bboxMm, status: 'unchanged' });
+  for (const m of state.models) for (const e of m.parsed.elements) items.push({ guid: e.guid, tag: e.tag, uid: e.uid, lk: e.lk, tf: e.tf, bboxMm: e.bboxMm, status: 'unchanged' });
   return pickAnchors(items, 40);
 }
 function payload(el) {
@@ -1314,7 +1647,7 @@ function reportRows() {
       rows.push({ g, id: '', kind: i.kind, status: 'Resolved', dist: i.distMm, grid: g.grid, storey: g.storey, a: i.a, b: i.b, comment: groupCommentText(g, r.comment), assignee: r.assignee, point: i.pointMm, test: i.testName });
       continue;
     }
-    for (const c of g.clashes) {
+    for (const c of shownClashes(g)) {
       const ea = elOf(c.a), eb = elOf(c.b);
       rows.push({
         g, id: c.id, kind: c.kind, status: c.rec.status, dist: c.distMm, grid: c.grid, storey: c.storey, test: c.testName,
@@ -1326,7 +1659,7 @@ function reportRows() {
   }
   return rows;
 }
-const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '');
+const stamp = () => fileStamp();
 
 function exportExcel() {
   if (!state.view.length) { toast('No clashes to export (run the tests, check the filters).', 'warn'); return; }
@@ -1342,9 +1675,10 @@ function exportExcel() {
     ...state.models.map((m) => [`File (${m.disc})`, m.name]),
     ['Groups', state.view.length], ['Clashes', rows.length],
     ...STATUSES.map((s) => [s, rows.filter((r) => r.status === s).length]),
-    ...KINDS.map((k) => [k, rows.filter((r) => r.kind === k).length])];
+    ...KINDS.map((k) => [k, rows.filter((r) => r.kind === k).length]),
+    ...Object.keys(OV).flatMap((dim) => [[], [OV[dim].head, 'Groups', 'Clashes'], ...overviewOf(dim).rows.filter((r) => !pickOf(dim) || r[0] === pickOf(dim))])];
   const blob = buildXlsx([
-    { name: 'Summary', rows: sum, widths: [22, 60] },
+    { name: 'Summary', rows: sum, widths: [60, 60, 12] },
     { name: 'Issues', rows: issueRows(comments.threads().filter((c) => c.target?.kind === 'clash')), widths: [6, 40, 10, 18, 11, 18, 16, 50, 40, 22, 11, 26, 16, 24, 60], freeze: true, filter: true },
     { name: 'Clashes', rows: data, widths: [8, 8, 22, 12, 10, 12, 10, 16, 12, 60, 9, 12, 45, 22, 30, 9, 12, 45, 22, 30, 12, 12, 12, 24, 24], freeze: true, filter: true }
   ]);

@@ -16,6 +16,10 @@ for f in tests/*.test.mjs; do node --test $f; done
 | `detail.test.mjs` | detail level Coarse / Medium / Fine |
 | `project-page.test.mjs` | Project window: models, people, activity |
 | `viseye.test.mjs` | eye and Only of a model row leave out helpers (Rooms, Spaces) |
+| `clash-models.test.mjs` | Clash: which models a file holds and their discipline |
+| `scope.test.mjs` | Compare one model, several models or the whole project |
+| `shape-diff.test.mjs` | moved openings and elements drawn again (Replaced) |
+| `fixes.test.mjs` | fixes of the 2.14.1 test round |
 
 `tests/fixtures/csharp-writer-v2.mcsnap.json.gz` is a snapshot file written by the Revit add-in's writer; the tests read it back to check that web and add-in agree on the format.
 Browser tests (layout shift, themes, undo, clash) need a Revit snapshot or the models of `examples/Substation/` and are not part of this repository.

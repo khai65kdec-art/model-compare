@@ -2,7 +2,14 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
-## [1.5.0] - one-file installer, same picture in Revit and web, compact screen (add-in 2.14.0)
+## [1.5.0] - more accurate Compare, reviewed ticks, Unload, one-file installer (add-in 2.14.2)
+- Compare finds openings that moved inside a wall or floor (both snapshots need 3D shapes), and shows an element drawn again in the same place as one change, Replaced.
+- Tick the changes you have reviewed (key R); counter, next one, Hide.
+- Compare one model, several models or the whole project; a clicked change gets a Section Box.
+- Unload a model you do not need now, Reload brings it back.
+- Clash: every open model on its own discipline, overview by models, level and type; no more false clashes in turned buildings.
+- An issue made in Clash opens in View and Compare (it was an empty screen and a slow computer).
+- An unloaded link is left out of a snapshot instead of being shown as deleted; Jump warns when the open model is not the one of the web page.
 - Jump to Revit looks from the same side as the web, also from an issue.
 - Show in Web always boxes the element you picked, not an old or much larger Section Box.
 - Section Box arrows and cuts always follow the mouse.
@@ -11,14 +18,67 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release is tagg
 - Project window (Settings > Project): models, people and activity.
 - Compact screen, and detail level Coarse / Medium / Fine for heavy models.
 - Compare: snapshots with different models ticked no longer show a whole building as deleted.
-- One-file installer: download `Install-ModelCompare.exe`, double-click, done.
+- One-file installer: `Install-ModelCompare.zip` holds one file, `Install-ModelCompare.exe`.
 
 Updating from 1.4.0: Revit can stay open. Refresh the page in the browser afterwards.
 
+**Compare misses less, and reviewed ticks (add-in number 2.14.2, C# as in 2.14.1)**
+- An opening moved inside a wall, floor or any other element keeps its box, area and volume, and was shown as unchanged. Compare now measures the shapes themselves when everything else is the same (snapshots with 3D shapes, and IFC). The way a surface is cut into triangles does not matter.
+- New status **Replaced**: an element deleted and drawn again in the same place (new GUID) is one change with its old and new values, not one Deleted and one Added. In the list, 3D, table by model, Locations, Excel and PDF. Colorize Revit colours it like a changed geometry.
+- A tick box per change, a counter, **✓ and next** (key R), **Next ☐** and **Hide**; column *Reviewed* in Excel. Kept in the browser.
+
+**Fixes from a review and a test round (add-in 2.14.1)**
+*Issues*
+- An issue made in Clash and opened in View or Compare gave an empty 3D view and kept the page drawing an error 60 times a second. Clash and Compare / View write the camera in different ways; both are read everywhere now, also for issues that exist already. Issues made in View or Compare can be opened in Clash.
+- When nothing of an issue is in the open model the view stays as it is and the page says which model to open. When its element moved, the page goes to the element.
+- Issues are kept in the browser's database instead of its small storage, so many pictures fit; a failed save is said loudly. Damaged records are left out, a file cannot run a script.
+- A field changed and changed back is saved. A deleted issue in an imported file is mentioned.
+*Clash*
+- Depth is measured along the element's own directions too, so touching elements of a turned building are no clash any more.
+- A clash is called resolved only when both of its models are loaded and the test still looks for it.
+- Statuses are in the browser's database. Two tests of the same pair keep separate statuses. A crash of the calculation is reported. Negative tolerances are refused. The same file added twice is said.
+*Compare, snapshots, page*
+- A damaged snapshot no longer leaves the earlier file in its place. A damaged or incomplete IFC file gets a clear message.
+- In a turned link, an old scan without 3D shapes is compared by the box in its own directions.
+- A filter on Status no longer breaks the page after a reload. An invalid pattern in Settings is refused.
+- The 3D view is drawn again after a change of the window size. Delete buttons in Snapshots are not cut off. Dark colours of the box buttons.
+- Scan times are on the clock of this computer everywhere. File names of exports use local time. Excel: Summary, Changes, Parameter details.
+- Two files with no element in common are pointed out.
+- A snapshot that was cut off is refused wherever the cut is. Delete / Keep in Snapshots stay in sight in a narrow window. The Excel date is day/month/year.
+*Add-in 2.14.1 (Reload is enough, the shell is unchanged)*
+- An unloaded link is left out of the snapshot, with a message, instead of being saved empty.
+- Names and notes (catalog.json) are replaced in one step with a .bak, and never overwritten when they could not be read.
+- Jump checks that the open model is the one of the web page and warns when the place may be wrong. A failed change in Revit is reported. A section view of another user is not touched, you get your own.
+- A snapshot folder that ends with a backslash works. The list of snapshots opens only files that changed.
+
+**Unload / Reload a model**
+- **Models ▾** above the list (Compare, View, Team view) lists every open model with **Unload**. An unloaded model stays in the list with its elements, parameters, changes and issues, but its 3D shapes leave the memory and the graphics card. **Reload** brings it back exactly as it was, without Revit or the file.
+- In Compare the old and the new version are unloaded together. A click on a change of an unloaded model shows its outline and a Reload button.
+- Clash: **Unload** under every model. Its clashes stay in the list; **Run clash tests** first reloads the models the ticked tests need, so no clash is missed. A model open in Compare / View and in Clash is unloaded in both.
+- The shapes wait on this computer's disk (in the browser's storage) and are deleted when the page is closed. When the disk is full the model simply stays loaded.
+
+**Clash overview, and models one by one**
+- After a run Clash shows an overview first, like Compare: all clashes in 3D and a table with the number of groups and clashes by **Models**, **Level** or **Type** (element types). Click a row to filter the list and the 3D view, click it again or **Clear** to take the filter off. The filters combine. It no longer jumps to the first clash.
+- Excel: the same counts are on the Summary sheet, and only the clashes that the filters show are listed.
+- A file open in Compare / View can hold several models (a comparison of several models, a Team view, a snapshot with links, several IFC files). Clash used to put all of them on one discipline: after comparing 3 models, ARC held the old version of all 3 and CST the new version of all 3. Now every model is listed on its own, with its own scan time.
+- **Add the N open models, each to its discipline**: one click fills ARC, CST and MEP. The discipline comes from the model name (ARC, CST, STR, C&S, MEP, ACMV...), else from what is in the model. Old versions are not added.
+- Each model has a list to move it to another discipline. The choice is remembered for that model.
+
+**A clicked change is boxed and easy to see**
+- Compare: a click on a change (list, Prev / Next) puts a tight **Section Box** around its old and new shape. The new shape is solid in its status colour, the old one is see-through red with a red outline, everything else is faint grey. Before, the view only zoomed there, and the coloured old shapes of other elements could cover it.
+- **Show whole model** or Esc goes back. **Box** below the list switches the Section Box off. A Section Box you made yourself stays while the element is in it. Jump to Revit still uses the padding from Settings.
+- An element without a 3D shape in its snapshot is shown as a see-through box, and the page says so.
+
+**Compare one model, several models or the whole project**
+- **Snapshots** (Compare): choose **One model**, **Several models** or **All (whole project)**. Every model, also a linked one, is compared only with its own older version: the version before the newest one, the last version up to a day, or the versions you choose in its row. A model with one version is listed and left out.
+- The results start with a table of changes per model. Click a model to see only its changes in the list, the counters and 3D (the other models turn grey); **All** goes back. Also in **Group by model**, the Summary tab and the Excel file.
+- **Several IFC files...** (arrow next to Compare, or drop several files on A or B): old and new files are paired by name and compared in one go.
+- Models copied from each other, with the same GUIDs, are no longer mixed up in one comparison.
+
 **One-file installer**
-- `Install-ModelCompare.exe`: download one file, double-click, done. No unpacking and no admin rights; the web app goes to `%LOCALAPPDATA%\ModelCompare\app`, so the download can be deleted afterwards.
+- `Install-ModelCompare.zip`: open it, double-click `Install-ModelCompare.exe`, done. No admin rights; the web app goes to `%LOCALAPPDATA%\ModelCompare\app`, so the download can be deleted afterwards.
 - It shows that it is installing, then which version was installed or updated (you close the window) and what is new since the version you had, waits when Revit has to be closed, and an older file refuses to run when a newer version is installed.
-- The zip stays: Check for Updates needs it.
+- `ModelCompare_<version>.zip` stays: Check for Updates needs it.
 
 **Show in Web**
 - **Show in Web** uses Revit's Section Box only when it was made for the picked elements. A box that still sits around something else, or that is much larger, is replaced by a box around the picked elements; **Use Revit's Section Box** switches to Revit's.

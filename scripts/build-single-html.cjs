@@ -35,7 +35,7 @@ const addText = (p, kind, text) => { files[p] = { kind, type: 'text/javascript',
 
 // ES modules (imports are resolved at runtime by the loader)
 const MODULES = [
-  'compare.js', 'bridge.js', 'layout.js', 'shell.js', 'projects.js', 'project-page.js', 'vistree.js', 'discipline-colors.js', 'history.js', 'snapshot.js', 'lod.js', 'detail-level.js', 'menus.js', 'lattice.js', 'snapcache.js', 'vendor/meshopt_simplifier.js', 'xlsx.js', 'section.js', 'drag-axis.js', 'filters.js', 'clash-engine.js', 'comments.js',
+  'compare.js', 'shape-diff.js', 'reviewed.js', 'compare-scope.js', 'bridge.js', 'layout.js', 'shell.js', 'projects.js', 'project-page.js', 'vistree.js', 'discipline-colors.js', 'history.js', 'snapshot.js', 'lod.js', 'detail-level.js', 'menus.js', 'lattice.js', 'snapcache.js', 'vendor/meshopt_simplifier.js', 'xlsx.js', 'section.js', 'drag-axis.js', 'filters.js', 'clash-engine.js', 'clash-models.js', 'park-store.js', 'model-park.js', 'record-store.js', 'comments.js',
   'three/three.module.js', 'three/three.core.js',
   'three/addons/controls/OrbitControls.js', 'three/addons/controls/TransformControls.js',
   'three/addons/lines/LineMaterial.js', 'three/addons/lines/LineSegments2.js', 'three/addons/lines/LineSegmentsGeometry.js',
@@ -61,8 +61,9 @@ addText('clash-app.js', 'module', patch('clash-app.js', readText('clash-app.js')
 ]));
 // Module workers do not start from blob: URLs on a file:// page, so the clash worker becomes a classic
 // worker with clash-engine.js inlined (its `export` keywords removed).
-addText('clash-worker.js', 'script', readText('clash-engine.js').replace(/^export /gm, '') + '\n;\n' + patch('clash-worker.js', readText('clash-worker.js'), [
+addText('clash-worker.js', 'script', [readText('clash-engine.js'), readText('park-store.js')].join('\n;\n').replace(/^export /gm, '') + '\n;\n' + patch('clash-worker.js', readText('clash-worker.js'), [
   ["import { runTest, clearCaches } from './clash-engine.js';", '', 1],
+  ["import { arrayTable, parkArrays, loadParked, dropParked } from './park-store.js';", '', 1],
 ]));
 
 // Classic IFC worker: web-ifc + ifc-core are prepended by the loader; the wasm is served from memory.

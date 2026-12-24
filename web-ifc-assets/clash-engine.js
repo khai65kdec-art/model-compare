@@ -304,17 +304,120 @@ function gridOf(T, list, R, g) {
   };
 }
 
+/**
+ * The three directions an element is built along (its thickness, length and height), or null when they are the axes of the
+ * model anyway or when it has none. A box, wall, slab or duct: the directions its faces look at. A round pipe: its run.
+ */
+function ownAxes(T) {
+  if (T.axes !== undefined) return T.axes;
+  T.axes = null;
+  const { n, t } = T, N = new Float64Array(n * 4); // unit normal + area
+  let total = 0, best = -1;
+  for (let f = 0; f < n; f++) {
+    sub(e1, t, f * 9 + 3, t, f * 9); sub(e2, t, f * 9 + 6, t, f * 9); cross(n1, e1, e2);
+    const l = Math.hypot(n1[0], n1[1], n1[2]);
+    if (!(l > 0)) continue;
+    N[f * 4] = n1[0] / l; N[f * 4 + 1] = n1[1] / l; N[f * 4 + 2] = n1[2] / l; N[f * 4 + 3] = l;
+    total += l;
+  }
+  if (!total) return null;
+  const NEAR = Math.cos(Math.PI / 180), WIDE = Math.sin(Math.PI / 180);
+  const dot = (f, d) => N[f * 4] * d[0] + N[f * 4 + 1] * d[1] + N[f * 4 + 2] * d[2];
+  /** Area that looks along d (both ways), and the mean direction of it. */
+  const facing = (d) => {
+    let area = 0; const m = [0, 0, 0];
+    for (let f = 0; f < n; f++) {
+      const c = dot(f, d);
+      if (Math.abs(c) < NEAR) continue;
+      const w = N[f * 4 + 3], s = c < 0 ? -w : w;
+      area += w; m[0] += N[f * 4] * s; m[1] += N[f * 4 + 1] * s; m[2] += N[f * 4 + 2] * s;
+    }
+    return { area, dir: unit(m) };
+  };
+  /** The largest face among those that pass (a few large triangles are tried, each with everything that looks the same way). */
+  const largest = (ok) => {
+    let top = null;
+    const tried = [];
+    for (let k = 0; k < 6; k++) {
+      best = -1;
+      for (let f = 0; f < n; f++) if (N[f * 4 + 3] > 0 && (best < 0 || N[f * 4 + 3] > N[best * 4 + 3]) && ok(f) && !tried.some((d) => Math.abs(dot(f, d)) >= NEAR)) best = f;
+      if (best < 0) break;
+      const r = facing([N[best * 4], N[best * 4 + 1], N[best * 4 + 2]]);
+      tried.push(r.dir);
+      if (!top || r.area > top.area) top = r;
+    }
+    return top;
+  };
+  const a = largest(() => true);
+  const b = largest((f) => Math.abs(dot(f, a.dir)) < WIDE);
+  let axes = null;
+  if (b) {
+    const c = unit(crossOf(a.dir, b.dir));
+    if (a.area + b.area + facing(c).area >= 0.6 * total) axes = [a.dir, b.dir, c];
+  }
+  if (!axes) { // round: the direction that (nearly) no face looks at
+    let run = null;
+    for (let f = 0; f < n && !run; f++) if (N[f * 4 + 3] > 0 && Math.abs(dot(f, a.dir)) < 0.9 && Math.abs(dot(f, a.dir)) > 0.05) {
+      const d = unit(crossOf(a.dir, [N[f * 4], N[f * 4 + 1], N[f * 4 + 2]]));
+      let side = 0;
+      for (let g = 0; g < n; g++) if (Math.abs(dot(g, d)) < WIDE) side += N[g * 4 + 3];
+      if (side >= 0.6 * total) run = d;
+      else if (f > 400) break;
+    }
+    // across the run: level and square to it, as in a model whose axes follow the pipe
+    if (run && Math.abs(run[1]) < 0.9999) { const u = unit(crossOf(run, [0, 1, 0])); axes = [run, u, unit(crossOf(run, u))]; }
+  }
+  if (axes) {
+    axes = axes.filter((d) => Math.max(Math.abs(d[0]), Math.abs(d[1]), Math.abs(d[2])) < 1 - 1.5e-8); // within 0.01 degree of a model axis: the boxes say the same
+    if (axes.length) T.axes = axes.map(sameDirection);
+  }
+  return T.axes;
+}
+const unit = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const crossOf = (a, b) => { const o = [0, 0, 0]; cross(o, a, b); return o; };
+
+// Most elements of a building share a few directions: one array per direction (within 2 mm over 100 m), so the extent of an
+// element along it is measured once however many clashes the element has.
+let directions = [];
+function sameDirection(d) {
+  const k = directions.find((x) => Math.abs(Math.abs(x[0] * d[0] + x[1] * d[1] + x[2] * d[2]) - 1) < 2e-10);
+  if (!k && directions.length < 500) directions.push(d);
+  return k || d;
+}
+function extent(T, d) {
+  const had = T.along?.get(d);
+  if (had) return had;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < T.t.length; i += 3) { const v = T.t[i] * d[0] + T.t[i + 1] * d[1] + T.t[i + 2] * d[2]; if (v < lo) lo = v; if (v > hi) hi = v; }
+  const r = [lo, hi];
+  (T.along ||= new Map()).set(d, r);
+  return r;
+}
+/**
+ * How far two elements go into each other. Along the axes of the model that is the overlap of their boxes. A box around an
+ * element that stands at an angle is much larger than the element, so there the directions of the elements themselves count
+ * too: two walls that only touch have depth 0 whatever way the building is turned.
+ */
+function depthOf(TA, TB, boxDepth) {
+  let depth = boxDepth;
+  for (const axes of [ownAxes(TA), ownAxes(TB)]) for (const d of axes || []) {
+    const a = extent(TA, d), b = extent(TB, d);
+    depth = Math.min(depth, Math.max(0, Math.min(a[1], b[1]) - Math.max(a[0], b[0])));
+  }
+  return depth;
+}
+
 const MAX_TRI_TESTS = 4e6;
 
 /**
  * Hard clash between two elements. Returns null or { depth (m), point [x,y,z] }.
- * depth ~ smallest extent of the overlap of the two element boxes: a pipe through a wall gives the
+ * depth ~ smallest extent of the overlap of the two elements (see depthOf): a pipe through a wall gives the
  * pipe diameter or the wall thickness, a beam just touching a slab gives ~0 (filtered by tolerance).
  */
 function hardPair(ma, ea, mb, eb) {
   const A = elementBox(ma, ea), B = elementBox(mb, eb);
   const R = [Math.max(A[0], B[0]), Math.max(A[1], B[1]), Math.max(A[2], B[2]), Math.min(A[3], B[3]), Math.min(A[4], B[4]), Math.min(A[5], B[5])];
-  const depth = Math.min(R[3] - R[0], R[4] - R[1], R[5] - R[2]);
+  const boxDepth = Math.min(R[3] - R[0], R[4] - R[1], R[5] - R[2]);
   const TA = elementTris(ma, ea), TB = elementTris(mb, eb);
   const la = trisIn(TA, R, 1e-6), lb = trisIn(TB, R, 1e-6);
   if (la.length && lb.length) {
@@ -336,7 +439,7 @@ function hardPair(ma, ea, mb, eb) {
       });
       if (hits >= 64 || tests > MAX_TRI_TESTS) break;
     }
-    if (hits) return { depth, point: [(R[0] + R[3]) / 2, (R[1] + R[4]) / 2, (R[2] + R[5]) / 2], surf: [sx / hits, sy / hits, sz / hits] };
+    if (hits) return { depth: depthOf(TA, TB, boxDepth), point: [(R[0] + R[3]) / 2, (R[1] + R[4]) / 2, (R[2] + R[5]) / 2], surf: [sx / hits, sy / hits, sz / hits] };
   }
   // no surface crossing: one element may sit completely inside the other
   const inside = (Bx, Tx, Ms, Es) => {
@@ -347,7 +450,7 @@ function hardPair(ma, ea, mb, eb) {
     return pointInside(cx + 1.234e-5, cy + 2.345e-5, cz + 3.456e-5, Tx);
   };
   if (inside(A, TB, ma, ea) || inside(B, TA, mb, eb)) {
-    return { depth, point: [(R[0] + R[3]) / 2, (R[1] + R[4]) / 2, (R[2] + R[5]) / 2] };
+    return { depth: depthOf(TA, TB, boxDepth), point: [(R[0] + R[3]) / 2, (R[1] + R[4]) / 2, (R[2] + R[5]) / 2] };
   }
   return null;
 }
@@ -441,7 +544,7 @@ const NEAR_MM = 5;
 function statedBox(m, el) { return el.bb || elementBox(m, el).map((v) => v * 1000); }
 const sameBox = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= NEAR_MM);
 /** "ARC_A.rvt : 43 : location Site" and "Project > ARC_A" -> "arc_a" */
-const modelName = (s) => String(s || '').split(' > ').pop().split(' : ')[0].split(' · ')[0].trim().toLowerCase().replace(/\.(rvt|ifc)$/, '');
+const modelName = (s) => String(s || '').split(/ [>\u203a] /).pop().split(' : ')[0].split(' · ')[0].trim().toLowerCase().replace(/\.(rvt|ifc)$/, '');
 
 /**
  * The same model can be in two files: a snapshot also holds the linked models, so ARC can be in the ARC file and again in the
@@ -579,4 +682,5 @@ export function runTest(models, test, progress = () => {}) {
 export function clearCaches(models) {
   for (const m of models) for (const el of m.els) { el._tris = null; }
   cached = []; cachedTris = 0;
+  directions = [];
 }

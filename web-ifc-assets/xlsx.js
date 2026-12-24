@@ -116,6 +116,12 @@ function sheetXml(sheet) {
 }
 
 /** @param {{name:string, rows:any[][], widths?:number[], freeze?:boolean, filter?:boolean}[]} sheets */
+/** "2026-12-23_1409" in local time, for the names of exported files. */
+export function fileStamp(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
+}
+
 export function buildXlsx(sheets) {
   const files = [];
   files.push({

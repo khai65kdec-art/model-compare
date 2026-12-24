@@ -19,7 +19,7 @@
     :root {
       --bg: #eef2f6; --panel: #fff; --line: #dfe5ec; --text: #142033; --muted: #66758a;
       --accent: #2563eb; --accent-soft: #e8f0ff;
-      --added: #10b981; --deleted: #ef4444; --mod_geom: #f59e0b; --mod_param: #8b5cf6; --unchanged: #94a3b8;
+      --added: #10b981; --deleted: #ef4444; --mod_geom: #f59e0b; --replaced: #db2777; --mod_param: #8b5cf6; --unchanged: #94a3b8;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; font: 13px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--text); background: var(--bg); }
@@ -140,7 +140,7 @@
     #busy .msgA, #busy .msgB { font-size: 12px; color: var(--muted); margin-top: 6px; }
     .spinner { width: 18px; height: 18px; border: 3px solid #cbd5e1; border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; display: inline-block; vertical-align: middle; margin-right: 8px; }
     @keyframes spin { to { transform: rotate(360deg); } }
-    #toast { position: fixed; right: 14px; bottom: 14px; max-width: 460px; background: #0f172a; color: #fff; padding: 10px 14px; border-radius: 10px; z-index: 60; display: none; box-shadow: 0 6px 20px rgba(0,0,0,.25); white-space: pre-line; }
+    #toast { position: fixed; right: 14px; bottom: 14px; max-width: 460px; background: #0f172a; color: #fff; padding: 10px 14px; border-radius: 10px; z-index: 9500; display: none; box-shadow: 0 6px 20px rgba(0,0,0,.25); white-space: pre-line; }
     #toast.warn { background: #92400e; } #toast.error { background: #991b1b; } #toast.success { background: #065f46; }
     #notice { display: none; background: #fff7ed; border-bottom: 1px solid #fed7aa; color: #9a3412; padding: 8px 12px; }
     dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; width: 560px; max-width: 95vw; }
@@ -290,6 +290,7 @@
             <option value="50">50 mm</option>
           </select>
         </label>
+        <button class="btn" id="btnIfcScope" title="Compare several IFC files at once, each one with its own older version">Several IFC files...</button>
       </div></span>
     </span>
     <button class="btn" id="btnSnap" title="Revit snapshots: compare versions of a (cloud) model without exporting IFC">Snapshots</button>
@@ -351,9 +352,13 @@
           <button class="stat" data-status="added" title="Added (click to show / hide)"><span><span class="dot" style="background:var(--added)"></span>Added</span><b id="cnt-added">0</b></button>
           <button class="stat" data-status="deleted" title="Deleted (click to show / hide)"><span><span class="dot" style="background:var(--deleted)"></span>Deleted</span><b id="cnt-deleted">0</b></button>
           <button class="stat" data-status="mod_geom" title="Geometry changed (click to show / hide)"><span><span class="dot" style="background:var(--mod_geom)"></span>Geometry</span><b id="cnt-mod_geom">0</b></button>
+          <button class="stat" data-status="replaced" title="Replaced: deleted and drawn again in the same place (click to show / hide)"><span><span class="dot" style="background:var(--replaced)"></span>Replaced</span><b id="cnt-replaced">0</b></button>
           <button class="stat" data-status="mod_param" title="Parameters changed (click to show / hide)"><span><span class="dot" style="background:var(--mod_param)"></span>Params</span><b id="cnt-mod_param">0</b></button>
-          <button class="stat off" data-status="unchanged" title="Unchanged (hidden in list until clicked)"><span><span class="dot" style="background:var(--unchanged)"></span></span><b id="cnt-unchanged">0</b></button>
+          <button class="stat off" data-status="unchanged" title="Unchanged (hidden in list until clicked)"><span><span class="dot" style="background:var(--unchanged)"></span>Same</span><b id="cnt-unchanged">0</b></button>
         </div>
+      </div>
+      <div class="section cmpOnly" id="byModel" hidden>
+        <table><thead><tr><th>Model</th><th title="Added">Add.</th><th title="Deleted">Del.</th><th title="Geometry changed">Geom.</th><th title="Replaced: deleted and drawn again in the same place">Repl.</th><th title="Parameters changed">Param.</th></tr></thead><tbody id="byModelRows"></tbody></table>
       </div>
       <div class="section" style="display:grid; gap:6px">
         <div class="row-flex">
@@ -362,6 +367,7 @@
             <div id="visTree" class="vt" hidden></div>
             <div class="mmEmpty">Load a model to filter it.</div>
           </div></span>
+          <span class="mm"><button class="btn small mmBtn" id="mmModels" title="Unload a model to make the page lighter, and reload it later">Models ▾</button><div class="mmPop mmModels" data-keep id="loadRows"></div></span>
         </div>
         <div class="row-flex" style="display:none">
           <select class="full" id="filterStorey"><option value="">All storeys</option></select>
@@ -373,17 +379,27 @@
             <option value="storey">Group by storey</option>
             <option value="ifcType">Group by IFC class</option>
             <option value="status" class="cmpOnly">Group by status</option>
+            <option value="model" id="groupByModel" hidden>Group by model</option>
           </select>
           <button class="btn small" id="btnSelectAll" title="Select all elements shown in the list">Select all</button>
           <button class="btn small cmpOnly" id="btnNoise" title="Parameters that changed on many elements at once">Noise</button>
         </div>
       </div>
       <div id="list"><div id="listInner"></div></div>
+      <div class="nav cmpOnly" id="rvNav">
+        <span class="rvCount" title="Changes you ticked as reviewed, out of the changes in the list"><b id="rvCount">0 / 0 done</b><i><i id="rvBar"></i></i></span>
+        <label title="Leave the reviewed changes out of the list (they stay in 3D)"><input type="checkbox" id="rvHide" /> Hide</label>
+        <button class="btn small" id="btnRvNext" title="Go to the next change that is not reviewed">Next ☐</button>
+        <button class="btn small primary" id="btnRvDone" title="Tick the selected changes as reviewed and go to the next one (key R)">✓ and next</button>
+      </div>
       <div class="nav">
         <button class="btn small" id="btnPrev" title="Previous element (↑ or P)">◀ Prev</button>
         <button class="btn small" id="btnNext" title="Next element (↓ or N)">Next ▶</button>
         <span id="navPos" class="mono" style="font-size:11px;color:var(--muted)">0 / 0</span>
-        <label style="margin-left:auto; display:inline-flex; gap:4px; align-items:center; font-size:12px" title="Prev/Next also jumps to Revit">
+        <label class="cmpOnly" style="margin-left:auto; display:inline-flex; gap:4px; align-items:center; font-size:12px" title="Clicking a change puts a Section Box around it">
+          <input type="checkbox" id="autoBox" checked /> Box
+        </label>
+        <label style="display:inline-flex; gap:4px; align-items:center; font-size:12px; white-space:nowrap" title="Prev/Next also jumps to Revit">
           <input type="checkbox" id="autoJump" /> Auto jump
         </label>
       </div>
@@ -477,6 +493,7 @@
         <span><span class="dot" style="background:var(--added)"></span>Added</span>
         <span><span class="dot" style="background:var(--deleted)"></span>Deleted</span>
         <span><span class="dot" style="background:var(--mod_geom)"></span>Geometry changed</span>
+        <span><span class="dot" style="background:var(--replaced)"></span>Replaced</span>
         <span><span class="dot" style="background:var(--mod_param)"></span>Parameters changed</span>
         <span><span class="dot" style="background:var(--unchanged)"></span>Unchanged</span>
         <span class="help">Left drag: orbit · Right: pan · Wheel: zoom · Click: select · Ctrl+Click: multi-select · Shift+drag: box select · Right-click: menu · J: Jump · F: fit selection</span>
@@ -509,7 +526,8 @@
     <div>
       <b>Parameters ignored when comparing</b><br />
       <small>One pattern per line (regular expression, case-insensitive), matched against parameter names in the form <span class="mono">Pset.Name</span>. Examples: <span class="mono">^\[Type\]</span> ignores all Type parameters, <span class="mono">\.Mark$</span>, <span class="mono">Phase</span>.</small>
-      <textarea id="setExclude" spellcheck="false"></textarea>
+      <textarea id="setExclude" spellcheck="false" aria-describedby="setExcludeErr"></textarea>
+      <div id="setExcludeErr" class="fieldErr" role="alert"></div>
     </div>
     <div class="row-flex">
       <div style="flex:1"><b>Section Box padding (mm)</b><br /><small>Added on every side around the elements when jumping to Revit.</small></div>
@@ -524,6 +542,18 @@
     </div>
   </div>
   <div class="df"><button class="btn" id="setCancel">Cancel</button><button class="btn primary" id="setSave">Save & re-compare</button></div>
+</dialog>
+
+<dialog id="ifcScope">
+  <div class="dh">Compare several IFC files</div>
+  <div class="db">
+    <small>Every file is compared only with its own older version. Export all files with the same coordinates.</small>
+    <div class="ifcBtns"><button class="btn" id="ifcPickA">Choose old files...</button><button class="btn" id="ifcPickB">Choose new files...</button></div>
+    <input type="file" id="ifcFilesA" accept=".ifc" multiple hidden /><input type="file" id="ifcFilesB" accept=".ifc" multiple hidden />
+    <div id="ifcRows" style="max-height:50vh;overflow:auto"></div>
+    <div id="ifcInfo" style="font-weight:600"></div>
+  </div>
+  <div class="df"><button class="btn" id="ifcCancel">Cancel</button><button class="btn primary" id="ifcGo" disabled>Compare</button></div>
 </dialog>
 
 <dialog id="noiseDlg">

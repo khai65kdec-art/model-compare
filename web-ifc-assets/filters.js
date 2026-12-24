@@ -28,7 +28,7 @@ const PSEUDO = {
   'Storey': (it) => it.storey,
   'GlobalId': (it) => it.guid,
   'ElementId': (it) => it.tag,
-  'Status': (it, ctx) => ctx.STATUS[it.status].label
+  'Status': (it, ctx) => ctx.STATUS[it.status]?.label ?? ''
 };
 
 export function createFilters(ctx) {
@@ -48,7 +48,7 @@ export function createFilters(ctx) {
   function loadSets() {
     try {
       const s = JSON.parse(localStorage.getItem(SETS_KEY) || '[]');
-      return Array.isArray(s) ? s : [];
+      return Array.isArray(s) ? s.filter((x) => x && typeof x === 'object').map((x) => ({ ...x, rules: (Array.isArray(x.rules) ? x.rules : []).filter((r) => r && typeof r === 'object') })) : [];
     } catch (_) { return []; }
   }
   function saveSets() {

@@ -76,17 +76,24 @@
     .slot > b { flex: none; min-width: 40px; text-align: center; font-size: 12px; padding: 1px 6px; border-radius: 5px; color: #fff; }
     .slot .ms { flex: 1; min-width: 0; }
     .slot > .btn { flex: none; }
-    .mc-openmenu { position: fixed; z-index: 90; width: 320px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.25); padding: 4px; }
+    #btnUseAll { width: 100%; margin-top: 2px; }
+    .mc-openmenu { position: fixed; z-index: 90; width: 320px; max-height: 70vh; overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.25); padding: 4px; }
     .mc-openmenu .t { padding: 6px 8px; font-size: 11px; color: var(--muted); }
     .mc-openmenu button { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 6px; padding: 6px 8px; color: inherit; font: inherit; cursor: pointer; }
     .mc-openmenu button:hover { background: var(--hover, var(--accent-soft)); }
     .mc-openmenu button b { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
-    .mc-openmenu button span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mc-openmenu button span { display: block; overflow-wrap: anywhere; }
     .slot .none { color: var(--muted); font-size: 11px; }
-    #models .m { display: grid; grid-template-columns: minmax(0,1fr) 22px; gap: 6px; align-items: center; padding: 1px 0; }
-    #models .m .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-    #models .m select { padding: 2px; border: 1px solid var(--line); border-radius: 5px; }
-    #models .m button { border: 0; background: transparent; color: var(--muted); }
+    #models .m { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 1px 6px; align-items: center; padding: 1px 0; }
+    #models .m .n { overflow-wrap: anywhere; font-weight: 600; line-height: 1.25; }
+    #models .m + .m { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 3px; }
+    #models .m .d { color: var(--muted); font-size: 11px; }
+    #models .m button { justify-self: end; }
+    #models .m select { padding: 1px; font-size: 11px; border: 1px solid var(--line); border-radius: 5px; }
+    #models .m.away .n { opacity: .55; }
+    #models .m button.ul { border: 1px solid var(--line); background: transparent; cursor: pointer; border-radius: 5px; font-size: 10px; padding: 0 6px; height: 18px; color: var(--text); margin-left: 4px; }
+    #models .m button.ul:hover, #models .m.away button.ul { border-color: var(--accent); color: var(--accent); }
+    #models .m button:not(.ul) { border: 0; background: transparent; color: var(--muted); }
     #drop { border: 1px dashed #b9c4d2; border-radius: 8px; padding: 8px; text-align: center; color: var(--muted); cursor: pointer; font-size: 12px; }
     #drop:hover, #drop.drag { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
     #tests table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -128,7 +135,9 @@
     .kv > div:nth-child(odd) { color: var(--muted); }
     .kv > div { word-break: break-word; }
     .pair { display: grid; grid-template-columns: 1fr; gap: 6px; }
-    #tests summary { cursor: pointer; list-style: revert; }
+    #tests summary, #modelsBox summary { cursor: pointer; list-style: revert; }
+    #modelsSum { color: var(--muted); font-size: 11px; margin-left: 4px; }
+    #modelsBox[open] #modelsSum { display: none; }
     .el { border-radius: 8px; padding: 6px 8px; font-size: 12px; }
     .el.a { background: #fef2f2; border: 1px solid #fecaca; }
     .el.b { background: #f0fdf4; border: 1px solid #bbf7d0; }
@@ -147,7 +156,7 @@
     #busy .bar2 { height: 6px; background: #e2e8f0; border-radius: 3px; margin-top: 10px; overflow: hidden; }
     #busy .bar2 > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
     #busyT { font-weight: 700; } #busyA { color: var(--muted); font-size: 12px; margin-top: 4px; }
-    #toast { position: fixed; right: 16px; bottom: 16px; max-width: 460px; padding: 10px 14px; border-radius: 10px; color: #fff; background: #1e293b; display: none; z-index: 60; white-space: pre-line; box-shadow: 0 6px 24px rgba(0,0,0,.2); }
+    #toast { position: fixed; right: 16px; bottom: 16px; max-width: 460px; padding: 10px 14px; border-radius: 10px; color: #fff; background: #1e293b; display: none; z-index: 9500; white-space: pre-line; box-shadow: 0 6px 24px rgba(0,0,0,.2); }
     #toast.success { background: #047857; } #toast.warn { background: #b45309; } #toast.error { background: #b91c1c; }
     #notice { display: none; background: #fef3c7; padding: 8px 12px; border-bottom: 1px solid #fcd34d; }
   </style>
@@ -180,11 +189,11 @@
   </header>
   <main id="main">
     <aside id="left">
-      <div class="section">
-        <h4>Models by discipline</h4>
-        <div id="models"></div>
+      <details class="section" id="modelsBox" open>
+        <summary><h4 style="display:inline">Models by discipline</h4> <span id="modelsSum"></span></summary>
+        <div id="models" style="margin-top:6px"></div>
         <input type="file" id="files" accept=".ifc" multiple hidden />
-      </div>
+      </details>
       <details class="section" id="tests" open>
         <summary><h4 style="display:inline">Clash tests</h4></summary>
         <table id="testTable"></table>
@@ -197,6 +206,10 @@
           <select id="fStorey"><option value="">All storeys</option></select>
           <input type="search" id="search" placeholder="Search name, ID..." style="flex:1;min-width:80px;padding:3px 6px;border:1px solid var(--line);border-radius:6px" />
         </div>
+      </div>
+      <div class="section" id="overview" hidden>
+        <div class="ovSeg" id="ovTabs" role="group" aria-label="Count clashes by"></div>
+        <table><thead><tr><th id="ovHead"></th><th title="Clash groups, as in the list below. A group can be in more than one row.">Groups</th><th title="Single clashes">Clashes</th></tr></thead><tbody id="ovRows"></tbody></table>
       </div>
       <div id="list"><div class="empty">Add the IFC files of each discipline (ARC, MEP, CST), check the discipline of each file, then click <b>Run clash tests</b>.</div></div>
     </aside>

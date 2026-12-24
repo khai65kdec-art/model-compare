@@ -2,26 +2,34 @@
 // Compares two IFC versions exported from Revit and jumps a Section Box to the changes in Revit.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { compareModels, pickAnchors, suggestNoise, STATUS_ORDER } from './compare.js';
+import { compareModels, pickAnchors, suggestNoise, hasOldShape, STATUS_ORDER } from './compare.js';
+import { reviewKey, createReviewed } from './reviewed.js';
 import { BRIDGE, bridgeHeaders, askBridgeCode } from './bridge.js';
-import { buildXlsx } from './xlsx.js';
+import { buildXlsx, fileStamp } from './xlsx.js';
 import { createSection } from './section.js';
 import { createFilters } from './filters.js';
 import { createVisTree } from './vistree.js';
+import { splitModels, partOf, cleanName } from './clash-models.js';
+import { parkModel, unparkModel, isParked, restoreRaw, sweepParked, batchBytes } from './model-park.js';
+import { cleanParked } from './park-store.js';
 import { classify, classColor, classAlpha, CLASSES, CLASS_ORDER } from './discipline-colors.js';
 import { createLocations } from './locations.js';
 import { initLayout } from './layout.js';
-import { initShell, isClashOpen } from './shell.js';
+import { initShell, isClashOpen, showMain } from './shell.js';
 import { createHistory } from './history.js';
 import { DETAIL_LEVELS, levelMesh } from './detail-level.js';
-import { initMenus } from './menus.js';
+import { initMenus, closeMenus } from './menus.js';
 import { createSnapshotManager } from './projects.js';
 import { createProjectWindow } from './project-page.js';
 import { loadRaw, saveRaw, loadFit, saveFit, cacheInfo, clearCache } from './snapcache.js';
 import { LOD_VERSION } from './lod.js';
-import { SNAPSHOT_RE, readSnapshotFile, snapshotToParsed, fmtTaken, alignLinks, geometryReady, mergeSnapshots, borrowShapes, dropRepeatedModels } from './snapshot.js';
+import { SNAPSHOT_RE, readSnapshotFile, snapshotToParsed, fmtTaken, alignLinks, geometryReady, mergeSnapshots, borrowShapes, dropRepeatedModels, mergeForCompare } from './snapshot.js';
+import { countByModel, pairFiles, labelOf } from './compare-scope.js';
 import { groupBuffers } from './lod.js';
-import { createComments, createIssueUi, injectCommentCss, barHtml, bindBar, itemHtml, threadsText, issueRows } from './comments.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { createComments, createIssueUi, injectCommentCss, barHtml, bindBar, itemHtml, threadsText, issueRows, readView } from './comments.js';
 
 // =====================================================================================
 // state
@@ -30,6 +38,7 @@ const STATUS = {
   added: { label: 'Added', color: 0x10b981, css: 'var(--added)' },
   deleted: { label: 'Deleted', color: 0xef4444, css: 'var(--deleted)' },
   mod_geom: { label: 'Geometry changed', color: 0xf59e0b, css: 'var(--mod_geom)' },
+  replaced: { label: 'Replaced', color: 0xdb2777, css: 'var(--replaced)' },
   mod_param: { label: 'Parameters changed', color: 0x8b5cf6, css: 'var(--mod_param)' },
   unchanged: { label: 'Unchanged', color: 0x94a3b8, css: 'var(--unchanged)' }
 };
@@ -43,7 +52,7 @@ const state = {
     B: { file: null, parsed: null, coordinateBase: null }
   },
   items: [],             // compare result
-  filters: new Set(['added', 'deleted', 'mod_geom', 'mod_param']),
+  filters: new Set(['added', 'deleted', 'mod_geom', 'replaced', 'mod_param']),
   rows: [],              // visible list rows ({group} | {item})
   selected: new Set(),   // item indexes
   primary: -1,
@@ -58,6 +67,10 @@ const state = {
   measuring: false,
   rightTab: 'detail',
   mode: localStorage.getItem('sgv.mode') === 'view' ? 'view' : 'compare',
+  models: [],            // changes per model (compare of several models), see countByModel
+  modelPick: '',         // the model whose changes are shown, '' = all
+  focusOn: false,        // a change was clicked: it is solid in its status colour, everything else is faint grey (Compare only)
+  modelOff: null,        // per item: 1 = belongs to another model than modelPick
   stashA: null,          // compare file A kept aside while in View mode
   detailLevel: DETAIL_LEVELS.includes(localStorage.getItem('mc.detaillevel')) ? localStorage.getItem('mc.detaillevel') : 'fine',
   colorMode: localStorage.getItem('sgv.colormode') === 'discipline' ? 'discipline' : 'original' // 3D colours: model's own / by discipline
@@ -211,11 +224,12 @@ function onResize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  needsRender = true; // a new size empties the canvas
 }
+let needsRender = true;
 new ResizeObserver(onResize).observe(viewport);
 onResize();
 
-let needsRender = true;
 controls.addEventListener('change', () => { needsRender = true; });
 let userMovedCamera = false;
 controls.addEventListener('start', () => { userMovedCamera = true; });
@@ -226,12 +240,22 @@ function refitSoon() {
     setTimeout(() => { if (!userMovedCamera && state.items.length) fitBox(sceneBounds(), 'iso'); }, ms);
   }
 }
+const goodCamera = { at: new THREE.Vector3(1, 1, 1), to: new THREE.Vector3() };
+/** A camera without a real position shows nothing and keeps the page busy for good: go back to the last good one. */
+function keepCamera() {
+  const p = camera.position, t = controls.target;
+  if (Number.isFinite(p.x + p.y + p.z + t.x + t.y + t.z)) { goodCamera.at.copy(p); goodCamera.to.copy(t); return; }
+  p.copy(goodCamera.at); t.copy(goodCamera.to);
+  camera.quaternion.identity(); camera.lookAt(t);
+  controls.update(); needsRender = true;
+}
 function loop() {
   requestAnimationFrame(loop);
   const moved = controls.update();
+  keepCamera();
   if (needsRender || moved) {
+    needsRender = false; // first: an error while drawing must not come back every frame
     renderer.render(scene, camera);
-    needsRender = false;
     hooks.afterRender?.();
   }
 }
@@ -595,10 +619,17 @@ function setColorMode(m, silent) {
   if (!silent) applyVisuals();
 }
 
+/** Its model is unloaded (Models > Unload): it stays in the list, but there is no shape to draw. */
+function itemParked(it) {
+  const p = state.sides[it.status === 'deleted' ? 'A' : 'B'].parsed;
+  return !!p?.elements[it.status === 'deleted' ? it.ia : it.ib]?.parked;
+}
+
 function applyVisuals() {
   const A = state.sides.A.parsed;
   const B = state.sides.B.parsed;
   if (!A || !B || !A.batch || !B.batch) return;
+  if (state.focusOn && !state.selected.size) { state.focusOn = false; paintFocusKey(); } // the clicked element was hidden
   for (const el of A.elements) A.batch.setVisibleAt(el.instanceId, false);
   for (const el of B.elements) B.batch.setVisibleAt(el.instanceId, false);
 
@@ -606,9 +637,18 @@ function applyVisuals() {
   const fx = state.fx;
   for (let i = 0; i < state.items.length; i++) {
     const it = state.items[i];
-    if (fx.hide[i]) continue;
+    if (fx.hide[i] || itemParked(it)) continue;
     const sel = state.selected.has(i);
     const show = state.filters.has(it.status) || sel;
+    if (state.focusOn) {
+      const side = it.status === 'deleted' ? A : B;
+      if (!sel && side === A) continue;
+      const id = side.elements[side === A ? it.ia : it.ib].instanceId;
+      side.batch.setVisibleAt(id, true);
+      if (sel) setCol(side.batch, id, it, flatColor(STATUS[it.status].color, isBoxOnly(side.elements[side === A ? it.ia : it.ib]) ? 0.02 : 1)); // the old shape is drawn in updateSelectionOverlay
+      else setCol(side.batch, id, it, flatColor(isDarkTheme() ? 0x94a3b8 : 0x64748b, fx.ghost[i] || state.visOff?.[i] ? 0.03 : clip.boxOn ? 0.12 : 0.05));
+      continue;
+    }
     if (fx.ghost[i] && !sel) {
       if (!show && it.status !== 'unchanged') continue;
       const side = it.status === 'deleted' ? A : B;
@@ -642,7 +682,7 @@ function applyVisuals() {
     }
     B.batch.setVisibleAt(el.instanceId, show);
     if (show) setCol(B.batch, el.instanceId, it, sel ? flatColor(SELECT_COLOR, 1) : flatColor(STATUS[it.status].color, 0.96));
-    if (it.status === 'mod_geom' && state.ghost && show) {
+    if (hasOldShape(it) && state.ghost && show && !A.elements[it.ia].parked) {
       const ea = A.elements[it.ia];
       A.batch.setVisibleAt(ea.instanceId, true);
       setCol(A.batch, ea.instanceId, it, flatColor(STATUS.deleted.color, 0.22));
@@ -692,6 +732,7 @@ async function buildEdges(parsed) {
       if (job !== edgeJob || !parsed.batch) return;
     }
     const el = parsed.elements[n];
+    if (el.parked) continue;
     const gid = geomOf(parsed, el);
     let local = edgeCache.get(gid); // instances of one mesh share their edges
     if (!local) {
@@ -769,6 +810,8 @@ function updateEdgeVisibility() {
 /** Is the item drawn (and pickable) in the 3D view right now? Ghosted elements are not. */
 function itemDrawn(i) {
   const it = state.items[i];
+  if (itemParked(it)) return false;
+  if (state.focusOn) return !state.fx.hide[i] && (state.selected.has(i) || (it.status !== 'deleted' && !state.fx.ghost[i]));
   if (state.fx.hide[i] || state.fx.ghost[i]) return false;
   if (state.selected.has(i)) return true;
   if (it.status === 'unchanged') {
@@ -792,13 +835,51 @@ function updateSelectionOverlay() {
     const side = it.status === 'deleted' ? 'A' : 'B';
     const parsed = state.sides[side].parsed;
     const el = parsed.elements[side === 'A' ? it.ia : it.ib];
+    if (el.parked) { overlayGroup.add(boxOutline(it)); continue; }
     const g = extractGeometry(parsed, el);
     const edges = new THREE.EdgesGeometry(g, 25);
-    g.dispose();
-    const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x0c4a6e, clippingPlanes: clip.planes }));
+    if (state.focusOn) addSolid(g, STATUS[it.status].color, isBoxOnly(el)); else g.dispose();
+    const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: state.focusOn && isDarkTheme() ? 0xfde68a : 0x0c4a6e, clippingPlanes: clip.planes }));
     line.renderOrder = 10;
     overlayGroup.add(line);
+    if (state.focusOn && state.ghost && hasOldShape(it) && !state.sides.A.parsed.elements[it.ia].parked) addOldShape(it);
   }
+}
+/** Where a selected element of an unloaded model is. */
+function boxOutline(it) {
+  const b = bboxMmToScene(it.bboxMm, new THREE.Box3()), s = b.getSize(new THREE.Vector3());
+  const box = new THREE.BoxGeometry(Math.max(s.x, 0.02), Math.max(s.y, 0.02), Math.max(s.z, 0.02));
+  const line = new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: isDarkTheme() ? 0xfde68a : 0x0c4a6e, clippingPlanes: clip.planes }));
+  box.dispose();
+  b.getCenter(line.position);
+  line.renderOrder = 10;
+  line.raycast = () => {};
+  return line;
+}
+/** Scanned without 3D shapes: only its bounding box is known. */
+const isBoxOnly = (el) => el.hasMesh === false;
+/** The clicked element, drawn before everything else, so the grey surroundings never hide it. */
+function addSolid(g, color, boxOnly) {
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, transparent: boxOnly, opacity: boxOnly ? 0.45 : 1, depthWrite: !boxOnly, clippingPlanes: clip.planes }));
+  m.renderOrder = -1;
+  m.raycast = () => {};
+  overlayGroup.add(m);
+}
+/** The old shape of a clicked change: see-through red, with a red outline that also shows inside the new shape. */
+function addOldShape(it) {
+  const parsed = state.sides.A.parsed;
+  const g = extractGeometry(parsed, parsed.elements[it.ia]);
+  const edges = new THREE.EdgesGeometry(g, 25);
+  // pushed back a little, so that faces both shapes share stay in the colour of the new one
+  const fill = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: STATUS.deleted.color, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2, clippingPlanes: clip.planes }));
+  fill.renderOrder = 8;
+  const line = new LineSegments2(new LineSegmentsGeometry().fromEdgesGeometry(edges), new LineMaterial({ color: isDarkTheme() ? 0xf87171 : 0xdc2626, linewidth: 2.5, depthTest: false, transparent: true, clippingPlanes: clip.planes }));
+  line.material.resolution.set(viewport.clientWidth || 1, viewport.clientHeight || 1);
+  line.renderOrder = 11;
+  line.frustumCulled = false;
+  edges.dispose();
+  for (const o of [fill, line]) { o.raycast = () => {}; overlayGroup.add(o); }
 }
 
 // ---------------- clipping -----------------
@@ -909,11 +990,11 @@ function setSlidersFromBox() {
 }
 
 // ---------------- camera -----------------
-function fitBox(box, dirName) {
+function fitBox(box, dirName, minRadius = 1) {
   if (box.isEmpty()) return;
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3());
-  const radius = Math.max(size.length() / 2, 1);
+  const radius = Math.max(size.length() / 2, minRadius);
   const fov = (camera.fov * Math.PI) / 180;
   const dist = radius / Math.sin(fov / 2) * 1.05;
   const dirs = {
@@ -1093,12 +1174,13 @@ async function readCoordinateBase(file) {
   }
 }
 
-async function chooseFile(side, file, preRaw) {
-  if (!file) return;
+/** @returns false when the file could not be read: the side keeps what it had, so a caller must not go on. */
+async function chooseFile(side, file, preRaw, multi) {
+  if (!file) return false;
   const isSnap = SNAPSHOT_RE.test(file.name);
   if (!isSnap && !/\.ifc$/i.test(file.name)) {
     toast('Choose an .ifc file or a Revit snapshot (.mcsnap.json.gz)', 'warn');
-    return;
+    return false;
   }
   let snapRaw = null, cacheJob = null;
   if (isSnap && preRaw) {
@@ -1125,7 +1207,7 @@ async function chooseFile(side, file, preRaw) {
       toast('Snapshot read error: ' + (/memory|allocation|Array buffer|string longer/i.test(msg)
         ? 'the browser ran out of memory. Take the snapshot with fewer linked models or without 3D shapes (Take snapshot now > What to include), close other tabs, and use 64-bit Chrome or Edge.'
         : msg), 'error', 12000);
-      return;
+      return false;
     }
   }
   if (isView()) side = 'B';
@@ -1135,16 +1217,19 @@ async function chooseFile(side, file, preRaw) {
   else disposeBatch(s.parsed);
   s.parsed = null;
   s.file = file;
+  s.multi = multi || null; // several IFC files compared together: [{ label, file }]
   s.snapRaw = snapRaw;
   s.cacheJob = cacheJob;
   if (snapRaw) s.coordinateBase = 'Revit internal coordinates';
-  else readCoordinateBase(file).then((cb) => { s.coordinateBase = cb; });
+  else readCoordinateBase(multi ? multi[0].file : file).then((cb) => { s.coordinateBase = cb; });
   $(`name${side}`).textContent = snapRaw ? `${snapRaw.model?.title || file.name} · ${fmtTaken(snapRaw.takenAt)}` : file.name;
   setSideMeta(side, snapRaw
     ? `Snapshot · ${fmtNum(snapRaw.elements.length)} elements${snapRaw.includesMesh ? ' · 3D' : ' · boxes'}${snapRaw.note ? ' · ' + snapRaw.note : ''}`
-    : `${(file.size / 1048576).toFixed(1)} MB · not read yet`);
-  if (isView()) { openView(); return; }
-  if (state.sides.A.file && state.sides.B.file) toast('Both files chosen. Click "Compare".', 'info', 3000);
+    : `${multi ? multi.length + ' files · ' : ''}${(file.size / 1048576).toFixed(1)} MB · not read yet`);
+  sweepParked(parkSides());
+  if (isView()) { openView(); return true; }
+  if (state.sides.A.file && state.sides.B.file && !multi && !preRaw) toast('Both files chosen. Click "Compare".', 'info', 3000);
+  return true;
 }
 
 /**
@@ -1199,6 +1284,75 @@ async function chooseTeam(specs, onStep) {
   return notes;
 }
 
+/**
+ * Compare several models: each one only with its own older version (Snapshots > Several models / All).
+ * @param specs [{ label, a: old File, b: new File, shapes: File with 3D or null, onlyKey, foreign }] models of the open Revit file first
+ */
+async function chooseScope(specs, onStep) {
+  if (isView()) setMode('compare', false, true);
+  const raws = new Map(), files = [...new Set(specs.flatMap((s) => [s.a, s.b, s.shapes]).filter(Boolean))];
+  for (const [i, f] of files.entries()) { // a file can hold several of the models
+    onStep?.(`Reading ${i + 1} of ${files.length}`, f.name);
+    await new Promise((r) => setTimeout(r, 20));
+    let raw = await loadRaw(f);
+    if (!raw) { raw = await readSnapshotFile(f); if (f.size > 20e6) { const r0 = raw; Promise.resolve().then(() => saveRaw(f, r0)).catch(() => {}); } }
+    raws.set(f, raw);
+  }
+  onStep?.('Putting the models together', '');
+  await new Promise((r) => setTimeout(r, 30));
+  // scans made with 3D off are drawn with the shapes of a 3D scan, the elements that did not change
+  const drawn = new Map();
+  const shaped = (f, donors) => {
+    const raw = raws.get(f);
+    if (raw.includesMesh) return raw;
+    const d = donors.map((x) => raws.get(x)).find((x) => x?.includesMesh);
+    if (!d) return raw;
+    if (!drawn.has(f)) drawn.set(f, borrowShapes(raw, d).raw);
+    return drawn.get(f);
+  };
+  const units = specs.map((s) => ({ label: s.label, onlyKey: s.onlyKey, foreign: s.foreign, a: shaped(s.a, [s.shapes, s.b]), b: shaped(s.b, [s.shapes, s.a]) }));
+  const { A, B, notes } = mergeForCompare(units);
+  for (const [side, raw] of [['A', A], ['B', B]]) {
+    const k = side.toLowerCase();
+    const f = new File([], `${raw.model?.title || 'model'} ${side === 'A' ? 'old' : 'new'}.mcsnap.json.gz`);
+    Object.defineProperty(f, 'size', { value: [...new Set(specs.map((s) => s[k]))].reduce((n, x) => n + (x.size || 0), 0) });
+    f.mcKey = 'scope|' + specs.map((s) => `${s[k].mcKey || s[k].name}#${s.onlyKey || ''}${s.shapes ? '@' + (s.shapes.mcKey || s.shapes.name) : ''}`).join('|');
+    await chooseFile(side, f, raw);
+  }
+  const bad = notes.filter((n) => !n.aligned).map((n) => n.label);
+  await runCompare();
+  if (bad.length) toast(`${bad.join(', ')}: no shared-coordinate information in the snapshots (made before add-in 2.11). The changes are right, but the model is drawn at its own origin and may not line up with the others.`, 'warn', 14000);
+}
+
+/** Compare several IFC files: pairs = [{ label, a: old File, b: new File }]. */
+async function chooseIfcPairs(pairs) {
+  if (isView()) setMode('compare', false, true);
+  for (const side of ['A', 'B']) {
+    const k = side.toLowerCase(), list = pairs.map((p) => ({ label: p.label, file: p[k] }));
+    if (list.length === 1) { await chooseFile(side, list[0].file); continue; }
+    const f = new File([], `${list.length} IFC files (${side === 'A' ? 'old' : 'new'}).ifc`);
+    Object.defineProperty(f, 'size', { value: list.reduce((n, x) => n + x.file.size, 0) });
+    await chooseFile(side, f, null, list);
+  }
+  await runCompare();
+}
+
+/** Several IFC files read one after the other into one model; every element knows the model it is from. */
+async function parseMulti(side, list, origin) {
+  const out = { schema: '', grids: [], origin, elements: [], stats: { elements: 0, triangles: 0 } };
+  for (const { label, file } of list) {
+    busy(true, `Reading ${label}...`);
+    const r = await parseInWorker(side, file, out.origin);
+    out.origin = r.origin;
+    out.schema ||= r.schema;
+    for (const g of r.grids || []) out.grids.push(g);
+    for (const el of r.elements) { el.tm = label; out.elements.push(el); }
+    out.stats.triangles += r.stats?.triangles || 0;
+  }
+  out.stats.elements = out.elements.length;
+  return out;
+}
+
 function parseInWorker(side, file, origin) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./ifc-worker.js', import.meta.url));
@@ -1229,6 +1383,7 @@ function parseInWorker(side, file, origin) {
 async function parseSide(side, origin) {
   const s = state.sides[side];
   if (s.snapRaw) {
+    await restoreRaw(s.snapRaw);
     // compare the same linked models on both sides (a link left out of one snapshot is not "all deleted")
     const other = state.sides[side === 'A' ? 'B' : 'A'];
     const al = other.snapRaw && other.snapRaw !== s.snapRaw && !isView() ? alignLinks(state.sides.A.snapRaw, state.sides.B.snapRaw) : null;
@@ -1244,6 +1399,7 @@ async function parseSide(side, origin) {
     r.skipSig = skipSig(skip);
     return r;
   }
+  if (s.multi) return parseMulti(side, s.multi, origin);
   return parseInWorker(side, s.file, origin);
 }
 
@@ -1349,10 +1505,12 @@ async function runCompare() {
     busy(false);
     const c = countByStatus();
     const boxedNote = takeBoxedNote();
-    toast(`Compare done: ${fmtNum(c.added)} added, ${fmtNum(c.deleted)} deleted, ${fmtNum(c.mod_geom)} geometry changed, ${fmtNum(c.mod_param)} parameters changed.` +
+    const shared = state.items.length - c.added - c.deleted - c.replaced, unrelated = !shared && (c.added || c.replaced) && (c.deleted || c.replaced); // replaced = paired by place, not by ID
+    toast((unrelated ? 'These two files have no element in common (by GlobalId). Are they two versions of the same model?\n' : '') + `Compare done: ${fmtNum(c.added)} added, ${fmtNum(c.deleted)} deleted, ${fmtNum(c.mod_geom)} geometry changed, ${fmtNum(c.replaced)} replaced, ${fmtNum(c.mod_param)} parameters changed.` +
+      (state.shapesSkipped ? `\nThe shapes of ${fmtNum(state.shapesSkipped)} elements were not compared, to save time: an opening moved inside one of them would be missed. Click Compare again to go on.` : '') +
       (bothSnapshotsOrIfc() ? '' : '\nOne side is a snapshot and the other an IFC file: geometry changes are not compared.') +
       (state.linkNote ? `\nNot compared, because only one of the two snapshots contains it: ${state.linkNote.join(', ')}.` : '') +
-      (state.noise.length ? `\n${state.noise.length === 1 ? 'One parameter' : `${state.noise.length} parameters`} changed on many elements at once: click "Noise" above the list to see ${state.noise.length === 1 ? 'it' : 'them'}.` : '') + boxedNote, 'success', bothSnapshotsOrIfc() && !state.linkNote && !boxedNote && !state.noise.length ? 6000 : 12000);
+      (state.noise.length ? `\n${state.noise.length === 1 ? 'One parameter' : `${state.noise.length} parameters`} changed on many elements at once: click "Noise" above the list to see ${state.noise.length === 1 ? 'it' : 'them'}.` : '') + boxedNote, unrelated ? 'warn' : 'success', !unrelated && bothSnapshotsOrIfc() && !state.linkNote && !boxedNote && !state.noise.length ? 6000 : 12000);
   } catch (err) {
     console.error(err);
     busy(false);
@@ -1413,6 +1571,96 @@ function hideAllModels() {
   }
 }
 
+// ---------------- Unload / Reload one model (model-park.js) -----------------
+/** Everything that is open, also the old version kept aside while in View. */
+function parkSides() {
+  const out = new Map();
+  for (const s of [state.sides.A, state.sides.B, state.stashA]) if (s && (s.parsed || s.snapRaw)) { const k = s.parsed || s.snapRaw; if (!out.has(k)) out.set(k, { parsed: s.parsed, raw: s.snapRaw, side: s }); }
+  return [...out.values()];
+}
+const parkTools = {
+  buildBatch,
+  swap(old, batch) {
+    scene.remove(old);
+    old.geometry.dispose();
+    old.material.dispose();
+    old.dispose();
+    batch.visible = old.visible;
+    batch.material.clippingPlanes = clip.planes;
+    scene.add(batch);
+  }
+};
+const partName = (part) => part || cleanName((state.sides.B.snapRaw || state.sides.A.snapRaw)?.model?.title || (state.sides.B.file || state.sides.A.file)?.name.replace(/\.ifc$/i, '')) || 'The model';
+const mbText = (bytes) => (bytes < 1048576 ? 'less than 1 MB' : `about ${fmtNum(Math.round(bytes / 1048576))} MB`);
+let parkBusy = false;
+/**
+ * Unloads (off) or reloads a model in View and Compare. Nothing is lost: the list, changes, issues and filters stay.
+ * @param part partOf() of its elements
+ * @param fromClash asked by the Clash page, which has already done its own copy
+ * @returns { ok, freed }
+ */
+async function setParked(part, off, fromClash) {
+  if (parkBusy) return { ok: false, freed: 0 };
+  parkBusy = true;
+  const name = partName(part);
+  const open = parkSides().filter((x) => x.parsed?.batch);
+  let freed = 0, ok = true;
+  busy(true, `${off ? 'Unloading' : 'Reloading'} ${name}...`);
+  await new Promise((r) => setTimeout(r, 20));
+  levelJob++; // work on the old batch stops
+  edgeJob++;
+  try {
+    const keys = off && !fromClash ? openFiles().filter((o) => o.part === part).map((o) => o.key) : [];
+    for (const x of open) {
+      await x.side.cacheJob; // the snapshot is still being written to the reopen cache
+      if (off) freed += await parkModel(x.parsed, x.raw, part, parkTools);
+      else await unparkModel(x.parsed, x.raw, part, parkTools);
+    }
+    if (state.detailLevel !== 'fine') { // the lighter shapes of the other models are made again
+      const size = () => open.reduce((n, x) => n + batchBytes(x.parsed.batch), 0), s0 = size();
+      await levelForNewModel();
+      freed = Math.max(0, freed - (size() - s0));
+    }
+    if (keys.length) freed += await (window.__mcShell.clash?.unload(keys) || 0);
+  } catch (err) {
+    console.error(err);
+    ok = false;
+    const why = String(err?.message || err || '');
+    toast(off ? `${name} could not be unloaded${/quota|room|disk/i.test(why + err?.name) ? ': there is no room on the disk for its shapes' : ''}. It is still loaded.`
+      : `${name} could not be reloaded: ${/memory|allocation|Array buffer/i.test(why) ? 'the browser ran out of memory. Unload another model first' : why}. ${/stored/.test(why) ? 'Open its snapshot or file again.' : ''}`, 'error', 12000);
+  }
+  if (levelBusy) levelBusy = false;
+  for (const x of open) disposeEdges(x.parsed);
+  busy(false);
+  parkBusy = false;
+  if (isView() && state.sides.B.parsed?.batch && state.items.length) buildEdges(state.sides.B.parsed);
+  if (state.items.length) applyVisuals();
+  renderLoadMenu();
+  renderByModel();
+  renderInspector();
+  if (ok && off && !fromClash) toast(`${name} is unloaded, ${mbText(freed)} freed. It stays in the list with its parameters and changes. Click Reload to see it again.`, 'success', 8000);
+  else if (ok && !off) toast(`${name} is loaded again.`, 'success', 3000);
+  return { ok, freed };
+}
+
+/** Models ▾ above the list: every model that is open, with Unload or Reload. */
+function renderLoadMenu() {
+  const rows = new Map();
+  for (const o of state.items.length ? openFiles() : []) {
+    const r = rows.get(o.part);
+    if (!r) rows.set(o.part, { name: o.model, n: o.count, off: o.parked });
+    else { r.n = Math.max(r.n, o.count); r.off ||= o.parked; }
+  }
+  const all = [...rows].sort((a, b) => a[1].name.localeCompare(b[1].name, 'en', { numeric: true })), off = all.filter(([, r]) => r.off).length;
+  $('mmModels').textContent = off ? `Models ${all.length - off}/${all.length} ▾` : 'Models ▾';
+  $('mmModels').classList.toggle('some', off > 0);
+  $('loadRows').innerHTML = all.length ? all.map(([part, r]) => `<div class="ldRow${r.off ? ' off' : ''}"><div class="ldN"><b title="${esc(r.name)}">${esc(r.name)}</b><small>${r.off ? 'Unloaded · ' : ''}${fmtNum(r.n)} elements</small></div>
+    <button class="btn small ldB" data-part="${esc(part)}" data-off="${r.off ? '' : 1}" title="${r.off ? 'Bring the shapes of this model back' : 'Free the memory this model uses. Its elements, parameters and changes stay in the list.'}">${r.off ? 'Reload' : 'Unload'}</button></div>`).join('')
+    + '<p>Unload a model you do not need now: the page gets lighter and the model stays in the list. Reload brings it back, without Revit or the file.</p>'
+    : '<div class="mmEmpty">No model open yet.</div>';
+}
+$('loadRows').addEventListener('click', (e) => { const b = e.target.closest('.ldB'); if (b) setParked(b.dataset.part, !!b.dataset.off); });
+
 function clearResults() {
   hideAllModels();
   state.noise = [];
@@ -1421,6 +1669,7 @@ function clearResults() {
   state.anchors = [];
   state.selected.clear();
   state.primary = -1;
+  groupByModel();
   vis.onNewResults();
   filters.onNewResults();
   section.onResultsChanged();
@@ -1431,6 +1680,7 @@ function clearResults() {
   renderInspector();
   updateSelectionOverlay();
   updateEdgeVisibility();
+  renderLoadMenu();
   hooks.locations?.();
   redraw();
 }
@@ -1462,11 +1712,11 @@ function setMode(mode, init, quiet) {
   if (init) return;
   const A = state.sides.A;
   if (mode === 'view') {
-    if (A.parsed && A.parsed !== B.parsed) { state.stashA = { file: A.file, parsed: A.parsed, coordinateBase: A.coordinateBase, snapRaw: A.snapRaw }; }
+    if (A.parsed && A.parsed !== B.parsed) { state.stashA = { file: A.file, parsed: A.parsed, coordinateBase: A.coordinateBase, snapRaw: A.snapRaw, multi: A.multi }; }
     clearResults();
     if (B.file && !quiet) openView();
   } else {
-    if (A.parsed === B.parsed) { A.parsed = null; A.file = null; A.snapRaw = null; }
+    if (A.parsed === B.parsed) { A.parsed = null; A.file = null; A.snapRaw = null; A.multi = null; }
     if (state.stashA) { Object.assign(A, state.stashA); state.stashA = null; }
     $('nameA').textContent = A.file ? A.file.name : 'Choose old IFC';
     clearResults();
@@ -1529,14 +1779,31 @@ function applyNoise() {
   recompare(false);
 }
 
+/** The drawn shape of an IFC element, for compareModels (a snapshot element has its own mesh). */
+function ifcShape(side, el) {
+  const batch = state.sides[side].parsed?.batch;
+  if (!batch || el._src || el.parked) return null;
+  const r = batch.getGeometryRangeAt(el.geometryId);
+  if (!r || !r.indexCount) return null;
+  const i = batch.geometry.index.array.slice(r.indexStart, r.indexStart + r.indexCount);
+  for (let k = 0; k < i.length; k++) i[k] -= r.vertexStart;
+  return { v: batch.geometry.attributes.position.array.subarray(r.vertexStart * 3, (r.vertexStart + r.vertexCount) * 3), i, off: offOf(el).map((x) => x * 1000), k: 1000 };
+}
+/** Shapes in a snapshot are rounded and lightened by the add-in by a few mm; another add-in version may do it another way. */
+function shapeFloor() {
+  const a = state.sides.A.snapRaw, b = state.sides.B.snapRaw;
+  return a && b ? (a.addinVersion === b.addinVersion ? 5 : 20) : 2;
+}
+
 function recompare(fit) {
   const A = state.sides.A.parsed;
   const B = state.sides.B.parsed;
   if (!A || !B) return;
   const prevGuid = state.primary >= 0 ? state.items[state.primary]?.guid : null;
   const tol = Number($('tolerance').value) || 5;
-  const res = compareModels(A.elements, B.elements, { toleranceMm: tol, exclude: excludeRegexes(), skipGeometry: !bothSnapshotsOrIfc() });
+  const res = compareModels(A.elements, B.elements, { toleranceMm: tol, exclude: excludeRegexes(), skipGeometry: !bothSnapshotsOrIfc(), shapeOf: ifcShape, shapeFloorMm: shapeFloor() });
   state.items = res.items;
+  state.shapesSkipped = res.shapesSkipped;
   state.duplicates = res.duplicates;
   state.noise = isView() ? [] : suggestNoise(res, A.elements, B.elements);
   showNoiseCount();
@@ -1546,8 +1813,9 @@ function recompare(fit) {
     if (it.ia >= 0) A.itemOfElement[it.ia] = i;
     if (it.ib >= 0) B.itemOfElement[it.ib] = i;
   });
-  state.anchors = pickAnchors(state.items, 40);
+  state.anchors = pickAnchors(state.items.map((it) => { const e = B.elements[it.ib]; return e ? { ...it, uid: e.uid, lk: e.lk, tf: e.tf } : it; }), 40);
   state.selected.clear();
+  groupByModel();
   vis.onNewResults();
   filters.onNewResults();
   section.onResultsChanged();
@@ -1561,6 +1829,7 @@ function recompare(fit) {
   updateCounts();
   rebuildRows();
   applyVisuals();
+  renderLoadMenu();
   renderInspector();
   if (fit) { fitBox(sceneBounds(), 'iso'); refitSoon(); }
   if (clip.boxOn) { boxFromSliders(); updateClipping(); }
@@ -1568,14 +1837,73 @@ function recompare(fit) {
 }
 
 function countByStatus() {
-  const c = { added: 0, deleted: 0, mod_geom: 0, mod_param: 0, unchanged: 0 };
+  const c = { added: 0, deleted: 0, mod_geom: 0, replaced: 0, mod_param: 0, unchanged: 0 };
   for (const it of state.items) c[it.status]++;
   return c;
 }
 
+/** The model an element is from: a model of the comparison, a linked model of the snapshot, or the model itself. */
+function modelOf(el, host) {
+  return el.tm || String(el._src?.link || '').split(' : ')[0].replace(/\.rvt$/i, '').trim() || host;
+}
+/** After a compare: which model every change belongs to, and the table of changes per model (two models or more). */
+function groupByModel() {
+  dropAutoBox();
+  const A = state.sides.A, B = state.sides.B;
+  if (!isView() && state.items.length) {
+    const host = B.snapRaw?.model?.title || B.file?.name || '';
+    for (const it of state.items) it.model = modelOf(it.ib >= 0 ? B.parsed.elements[it.ib] : A.parsed.elements[it.ia], host);
+    state.models = countByModel(state.items, B.snapRaw?.scope || B.multi?.map((m) => m.label) || [host]);
+  } else state.models = [];
+  if (state.models.length < 2) state.models = [];
+  if (!state.models.some((m) => m.name === state.modelPick)) state.modelPick = '';
+  setModelOff();
+  renderByModel();
+}
+function setModelOff() {
+  state.modelOff = state.modelPick ? Uint8Array.from(state.items, (it) => (it.model === state.modelPick ? 0 : 1)) : null;
+}
+function renderByModel() {
+  const on = state.models.length > 1;
+  $('byModel').hidden = !on;
+  $('groupByModel').hidden = !on;
+  if (!on) { if ($('groupBy').value === 'model') $('groupBy').value = ''; $('byModelRows').innerHTML = ''; return; }
+  const keys = ['added', 'deleted', 'mod_geom', 'replaced', 'mod_param'];
+  const row = (m, name, label, away) => `<tr data-model="${esc(name)}" class="${state.modelPick === name ? 'on' : ''}${away ? ' away' : ''}" tabindex="0" title="${esc(label)}${away ? ' (unloaded)' : ''}: ${fmtNum(m.added)} added, ${fmtNum(m.deleted)} deleted, ${fmtNum(m.mod_geom)} geometry changed, ${fmtNum(m.replaced)} replaced, ${fmtNum(m.mod_param)} parameters changed, ${fmtNum(m.unchanged)} unchanged">
+    <td class="nm">${esc(label)}</td>${keys.map((k) => `<td class="${m[k] ? 'c-' + k : 'c-0'}">${fmtNum(m[k])}</td>`).join('')}</tr>`;
+  const parked = new Set();
+  if (parkSides().some((x) => x.parsed?.parked?.size)) for (const it of state.items) if (itemParked(it)) parked.add(it.model);
+  $('byModelRows').innerHTML = row(countByStatus(), '', `All ${state.models.length} models`) + state.models.map((m) => row(m, m.name, m.name, parked.has(m.name))).join('');
+}
+/** Shows the changes of one model ('' = all): list, counters and locations; the other models turn grey in 3D. */
+function setModelPick(name, fit) {
+  if (name === state.modelPick) return;
+  state.modelPick = name;
+  dropAutoBox();
+  setModelOff();
+  if (state.modelOff) { for (const i of [...state.selected]) if (state.modelOff[i]) state.selected.delete(i); if (!state.selected.has(state.primary)) state.primary = state.selected.size ? [...state.selected][0] : -1; }
+  renderByModel();
+  updateCounts();
+  filters.evaluate();
+  toolCtx.onChange();
+  if (!fit) return;
+  const box = new THREE.Box3(), tmp = new THREE.Box3();
+  state.items.forEach((it, i) => { if (!state.modelOff?.[i] && !state.fx.hide[i]) box.union(bboxMmToScene(it.bboxMm, tmp)); });
+  if (!name) fitBox(sceneBounds(), 'keep'); else if (!box.isEmpty()) fitBox(box.expandByScalar(1), 'keep');
+}
+$('byModelRows').addEventListener('click', (e) => { const r = e.target.closest('tr'); if (r) setModelPick(r.dataset.model, true); });
+$('byModelRows').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const r = e.target.closest('tr');
+  if (!r) return;
+  e.preventDefault(); e.stopPropagation();
+  setModelPick(r.dataset.model, true);
+  [...$('byModelRows').children].find((x) => x.dataset.model === r.dataset.model)?.focus();
+});
+
 function updateCounts() {
-  const c = countByStatus();
-  for (const k of Object.keys(c)) $(`cnt-${k}`).textContent = fmtNum(c[k]);
+  const c = state.models.find((m) => m.name === state.modelPick) || countByStatus();
+  for (const k of STATUS_ORDER) $(`cnt-${k}`).textContent = fmtNum(c[k]);
   document.querySelectorAll('.stat').forEach((b) => b.classList.toggle('off', !state.filters.has(b.dataset.status)));
 }
 
@@ -1676,6 +2004,7 @@ function filteredItemIndexes() {
     if (!isView() && !state.filters.has(it.status)) continue;
     if (state.fx.hide[i]) continue;
     if (state.visOff && state.visOff[i]) continue; // switched off in the visibility tree
+    if (state.modelOff && state.modelOff[i]) continue; // another model than the one chosen in the table
     if (storey && it.storey !== storey) continue;
     if (cls && it.ifcType !== cls) continue;
     if (q && !(it.searchText.includes(q))) continue;
@@ -1684,8 +2013,48 @@ function filteredItemIndexes() {
   return out;
 }
 
+// ---------------- reviewed changes (reviewed.js) -----------------
+const HIDE_REVIEWED_KEY = 'mc.cmp.hidereviewed';
+const reviewed = createReviewed(localStorage);
+const reviewKeys = new WeakMap(); // item -> key, made when first needed
+function keyOf(it) {
+  if (it.status === 'unchanged') return '';
+  let k = reviewKeys.get(it);
+  if (!k) reviewKeys.set(it, k = reviewKey(it.ia >= 0 ? state.sides.A.parsed.elements[it.ia] : null, it.ib >= 0 ? state.sides.B.parsed.elements[it.ib] : null, it.geomReasons.length === 1 && it.geomReasons[0] === 'shape' ? it.shapeMm : 0));
+  return k;
+}
+const isReviewed = (i) => reviewed.has(keyOf(state.items[i]));
+/** Ticks or unticks changes and repaints the list. */
+function setReviewed(list, on) {
+  const keys = list.map((i) => keyOf(state.items[i])).filter(Boolean);
+  if (!keys.length) return;
+  if (!reviewed.set(keys, on)) toast('The ticks could not be saved: the storage of this browser is full. They are kept until the page is closed.', 'warn', 8000);
+  rebuildRows();
+}
+/** The first change after the chosen one that is not reviewed, in the order of the list; starts again at the top. */
+function nextUnreviewed(mark) {
+  const list = state.rows.filter((r) => r.item !== undefined && state.items[r.item].status !== 'unchanged').map((r) => r.item);
+  const at = list.indexOf(state.primary), order = [...list.slice(at + 1), ...list.slice(0, at + 1)];
+  if (mark) setReviewed([...state.selected], true);
+  const next = order.find((i) => !isReviewed(i));
+  if (next === undefined) { toast(list.length ? 'Every change in the list is reviewed.' : 'There are no changes in the list.', 'success'); return; }
+  selectItems([next], next, { focus: true, scrollList: true });
+  if ($('autoJump').checked) jumpToRevit();
+}
+function updateReviewBar(idx) {
+  let all = 0, done = 0;
+  for (const i of idx) if (state.items[i].status !== 'unchanged') { all++; if (isReviewed(i)) done++; }
+  $('rvCount').textContent = `${fmtNum(done)} / ${fmtNum(all)} done`;
+  $('rvBar').style.width = `${all ? (100 * done) / all : 0}%`;
+  $('btnRvNext').disabled = $('btnRvDone').disabled = !all;
+}
+
 function rebuildRows() {
-  const idx = filteredItemIndexes();
+  let idx = filteredItemIndexes();
+  if (!isView()) {
+    updateReviewBar(idx);
+    if ($('rvHide').checked) idx = idx.filter((i) => state.items[i].status === 'unchanged' || !isReviewed(i));
+  }
   const by = $('groupBy').value;
   const rows = [];
   if (!by) {
@@ -1720,7 +2089,10 @@ function renderVisibleRows() {
   const last = Math.min(state.rows.length, Math.ceil((top + h) / ROW_H) + 5);
   if (!state.rows.length) {
     listInner.innerHTML = state.items.length
-      ? '<div class="empty">No elements match the filters.</div>'
+      ? (!isView() && !$('search').value.trim() && state.items.every((it) => it.status === 'unchanged')
+        ? `<div class="empty"><b>No changes.</b><br>The two versions are the same: all ${fmtNum(state.items.length)} elements are unchanged. Click <b>Same</b> above to list them.</div>`
+        : !isView() && $('rvHide').checked && filteredItemIndexes().length ? '<div class="empty">Every change here is reviewed. Untick <b>Hide</b> below to see them.</div>'
+        : '<div class="empty">No elements match the filters.</div>')
       : isView()
         ? '<div class="empty">Click <b>Open IFC</b> at the top (or drag & drop an .ifc file onto it) to view a model.</div>'
         : '<div class="empty">Choose the old (A) and new (B) IFC files, then click <b>Compare</b>.<br><br>You can drag & drop files onto A / B.</div>';
@@ -1737,16 +2109,17 @@ function renderVisibleRows() {
     const it = state.items[row.item];
     const st = STATUS[it.status];
     const cls = (state.selected.has(row.item) ? ' sel' : '') + (state.primary === row.item ? ' primary' : '');
-    const sub = [it.ifcType.replace(/^IFC/, ''), it.storey, it.status === 'mod_geom' && it.deltaMm ? `Δ ${fmtNum(it.deltaMm.dist)} mm` : '',
-      it.status === 'mod_param' ? `${it.changedKeys.length} params` : ''].filter(Boolean).join(' · ');
-    const cm = cmtBadge(it.guid);
+    const sub = [it.ifcType.replace(/^IFC/, ''), it.storey, hasOldShape(it) && it.deltaMm ? (it.shapeMm && it.deltaMm.dist < 1 ? 'shape changed' : it.status === 'mod_geom' || it.deltaMm.dist >= 1 ? `Δ ${fmtNum(it.deltaMm.dist)} mm` : '') : '',
+      it.status === 'mod_param' || (it.status === 'replaced' && it.changedKeys.length) ? `${it.changedKeys.length} params` : ''].filter(Boolean).join(' · ');
+    const cm = cmtBadge(it);
     if (isView()) {
       html += `<div class="li${cls}" data-row="${r}" style="top:${y}px">
       <div class="t"><div class="n">${esc(it.name)}</div><div class="s">${esc([it.tag ? 'ID ' + it.tag : '', sub].filter(Boolean).join(' · '))}</div></div>${cm}</div>`;
       continue;
     }
-    html += `<div class="li${cls}" data-row="${r}" style="top:${y}px">
-      <span class="bar" style="background:${st.css}"></span>
+    const seen = it.status !== 'unchanged' && isReviewed(row.item);
+    html += `<div class="li${cls}${seen ? ' seen' : ''}" data-row="${r}" style="top:${y}px">
+      <span class="bar" style="background:${st.css}"></span>${it.status === 'unchanged' ? '' : `<label class="rv" title="Reviewed"><input type="checkbox" data-rv="${row.item}"${seen ? ' checked' : ''} aria-label="Reviewed: ${esc(it.name)}" /></label>`}
       <div class="t"><div class="n">${esc(it.name)}</div><div class="s">${esc(sub)}</div></div>${cm}
       <span class="badge" style="background:${st.css}">${esc(st.label)}</span></div>`;
   }
@@ -1755,7 +2128,13 @@ function renderVisibleRows() {
 listEl.addEventListener('scroll', () => requestAnimationFrame(renderVisibleRows));
 new ResizeObserver(() => renderVisibleRows()).observe(listEl);
 
+listInner.addEventListener('change', (e) => {
+  if (e.target.dataset.rv === undefined) return;
+  const i = Number(e.target.dataset.rv);
+  setReviewed(state.selected.size > 1 && state.selected.has(i) ? [...state.selected] : [i], e.target.checked); // one tick for everything selected
+});
 listInner.addEventListener('click', (e) => {
+  if (e.target.closest('.rv')) return;
   const rowEl = e.target.closest('.li[data-row]');
   if (!rowEl) return;
   const r = Number(rowEl.dataset.row);
@@ -1775,6 +2154,7 @@ listInner.addEventListener('click', (e) => {
   }
 });
 listInner.addEventListener('dblclick', (e) => {
+  if (e.target.closest('.rv')) return;
   if (e.target.closest('.li[data-row]')) jumpToRevit();
 });
 
@@ -1817,15 +2197,50 @@ function toggleSelect(item) {
   afterSelectionChange({});
 }
 
+// ---------------- a clicked change: Section Box around it -----------------
+const FOCUS_MAX = 40; // more elements than this are shown the usual way
+const AUTOBOX_KEY = 'mc.cmp.autobox';
+let autoBox = null; // the box made for the last clicked change
+const isAutoBox = () => !!autoBox && clip.boxOn && clip.box.equals(autoBox);
+/** A click on a change (list, Prev / Next): tight Section Box around its old and new shape, everything around it grey. */
+function focusChange() {
+  const el = selectionBox();
+  if (el.isEmpty()) return false;
+  state.focusOn = true;
+  const s = el.getSize(new THREE.Vector3()), size = Math.max(s.x, s.y, s.z);
+  // a box the user made (Cut menu, Show in Web) stays as long as the element is in it
+  const own = clip.boxOn && !clip.box.isEmpty() && !isAutoBox() && !state.storeyCut && webBoxBounds().containsBox(el);
+  if ($('autoBox').checked && !own) {
+    autoBox = el.clone().expandByScalar(Math.max(0.1 * size, Math.min(1, Math.max(0.4, 0.4 * size))));
+    setWebBox(autoBox.clone(), 0);
+  }
+  fitBox(el.expandByScalar(0.15 * size + 0.1), 'keep', 0.3);
+  return true;
+}
+/** Takes away the box of a clicked change (not a box the user made). */
+function dropAutoBox() {
+  if (isAutoBox()) {
+    clip.boxOn = false;
+    $('boxOn').checked = false;
+    updateClipping();
+    showWholeModelButton(false);
+  }
+  autoBox = null;
+  state.focusOn = false;
+}
+
 function afterSelectionChange(opt) {
-  hooks.undoSchedule?.();
+  if (!state.selected.size) state.focusOn = false;
+  const focused = opt.focus && !opt.plain && !isView() && state.selected.size && state.selected.size <= FOCUS_MAX && focusChange();
+  if (opt.focus && !focused) dropAutoBox();
+  paintFocusKey();
   applyVisuals();
   renderVisibleRows();
   updateNavPos();
   if (state.rightTab === 'detail') renderInspector();
   if ($('commentsPanel').style.display !== 'none') renderCommentsPanel();
   if (opt.scrollList) scrollRowIntoView(rowOfItem(state.primary));
-  if (opt.focus && state.selected.size) fitBox(selectionBox().expandByScalar(1.5));
+  if (opt.focus && !focused && state.selected.size) fitBox(selectionBox().expandByScalar(1.5));
 }
 
 function step(delta) {
@@ -1842,6 +2257,14 @@ function step(delta) {
 // inspector
 // =====================================================================================
 function renderInspector() {
+  renderInspectorBody();
+  const it = state.rightTab !== 'summary' && state.primary >= 0 ? state.items[state.primary] : null;
+  if (!it || !itemParked(it)) return;
+  const part = partOf(state.sides[it.status === 'deleted' ? 'A' : 'B'].parsed.elements[it.status === 'deleted' ? it.ia : it.ib]);
+  $('inspector').insertAdjacentHTML('afterbegin', `<div class="jumpResult info parkNote"><span>${esc(partName(part))} is unloaded: only the outline of this element is shown.</span><button class="btn small" data-reload="${esc(part)}">Reload</button></div>`);
+}
+$('inspector').addEventListener('click', (e) => { const b = e.target.closest('[data-reload]'); if (b) setParked(b.dataset.reload, false); });
+function renderInspectorBody() {
   const box = $('inspector');
   if (state.rightTab === 'summary') {
     box.innerHTML = renderSummary();
@@ -1866,7 +2289,8 @@ function renderInspector() {
     <tr><th>Geometry</th><th>A (old)</th><th>B (new)</th></tr>
     <tr${Math.abs(ea.area - eb.area) > 1e-3 ? ' class="chg"' : ''}><td class="k">Surface area (m²)</td><td>${fmtNum(ea.area, 3)}</td><td>${fmtNum(eb.area, 3)}</td></tr>
     <tr${Math.abs(ea.volume - eb.volume) > 1e-4 ? ' class="chg"' : ''}><td class="k">Volume (m³)</td><td>${fmtNum(ea.volume, 4)}</td><td>${fmtNum(eb.volume, 4)}</td></tr>
-    <tr><td class="k">Box size (mm)</td><td>${sizeText(ea.bboxMm)}</td><td>${sizeText(eb.bboxMm)}</td></tr>` : '';
+    <tr><td class="k">Box size (mm)</td><td>${sizeText(ea.bboxMm)}</td><td>${sizeText(eb.bboxMm)}</td></tr>
+    ${it.shapeMm ? `<tr class="chg"><td class="k">Shape</td><td colspan="2">surfaces are about ${fmtNum(it.shapeMm)} mm apart</td></tr>` : ''}` : '';
 
   const delta = it.deltaMm ? `<div>Offset</div><div class="mono">ΔX ${fmtNum(it.deltaMm.x)} · ΔY ${fmtNum(it.deltaMm.y)} · ΔZ ${fmtNum(it.deltaMm.z)} (${fmtNum(it.deltaMm.dist)} mm)</div>` : '';
   const bb = it.bboxMm;
@@ -1881,6 +2305,7 @@ function renderInspector() {
       <div class="kv">
         <div>GlobalId</div><div class="mono">${esc(it.guid)}</div>
         <div>ElementId</div><div class="mono">${esc(it.tag || '-')}</div>
+        ${it.oldGuid ? `<div>Was</div><div>deleted and drawn again<br><span class="mono">${esc(it.oldTag || it.oldGuid)}</span></div>` : ''}
         <div>IFC class</div><div>${esc(it.ifcType)}</div>
         <div>Type</div><div>${esc((eb || ea).props.Type || '-')}</div>
         <div>Storey</div><div>${esc(it.storey)}</div>
@@ -2022,7 +2447,7 @@ function renderSummary() {
   const byStorey = new Map();
   for (const it of state.items) {
     if (it.status === 'unchanged') continue;
-    if (!byStorey.has(it.storey)) byStorey.set(it.storey, { added: 0, deleted: 0, mod_geom: 0, mod_param: 0 });
+    if (!byStorey.has(it.storey)) byStorey.set(it.storey, { added: 0, deleted: 0, mod_geom: 0, replaced: 0, mod_param: 0 });
     byStorey.get(it.storey)[it.status]++;
   }
   const byClass = new Map();
@@ -2039,15 +2464,19 @@ function renderSummary() {
     <div class="card"><h4>Versions</h4><div class="kv">
       <div>A (old)</div><div>${esc(A.file?.name)}<br><small>${fmtNum(A.parsed?.stats.elements || 0)} elements · ${esc(A.coordinateBase || '?')}</small></div>
       <div>B (new)</div><div>${esc(B.file?.name)}<br><small>${fmtNum(B.parsed?.stats.elements || 0)} elements · ${esc(B.coordinateBase || '?')}</small></div>
-      <div>Dung sai</div><div>${$('tolerance').value} mm</div>
+      <div>Tolerance</div><div>${$('tolerance').value} mm</div>
     </div>${warnCoord}${dup}</div>
     <div class="card"><h4>By status</h4><div class="kv">
       ${STATUS_ORDER.map((s) => `<div>${STATUS[s].label}</div><div><b>${fmtNum(c[s])}</b></div>`).join('')}
     </div></div>
+    ${state.models.length ? `<div class="card"><h4>Changes by model</h4><table class="params byModelSum">
+      <tr><th>Model</th><th>+</th><th>−</th><th>Geom</th><th title="Replaced">Repl</th><th>Param</th></tr>
+      ${state.models.map((m) => `<tr><td class="k">${esc(m.name)}</td><td>${fmtNum(m.added)}</td><td>${fmtNum(m.deleted)}</td><td>${fmtNum(m.mod_geom)}</td><td>${fmtNum(m.replaced)}</td><td>${fmtNum(m.mod_param)}</td></tr>`).join('')}
+    </table></div>` : ''}
     <div class="card"><h4>Changes by storey</h4><table class="params">
-      <tr><th>Storey</th><th>+</th><th>−</th><th>Geom</th><th>Param</th></tr>
+      <tr><th>Storey</th><th>+</th><th>−</th><th>Geom</th><th title="Replaced">Repl</th><th>Param</th></tr>
       ${[...byStorey.entries()].sort((a, b) => a[0].localeCompare(b[0], 'en', { numeric: true })).map(([k, v]) =>
-        `<tr><td class="k">${esc(k)}</td><td>${v.added}</td><td>${v.deleted}</td><td>${v.mod_geom}</td><td>${v.mod_param}</td></tr>`).join('')}
+        `<tr><td class="k">${esc(k)}</td><td>${v.added}</td><td>${v.deleted}</td><td>${v.mod_geom}</td><td>${v.replaced}</td><td>${v.mod_param}</td></tr>`).join('')}
     </table></div>
     <div class="card"><h4>Changes by IFC class</h4><table class="params">
       ${[...byClass.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td class="k">${esc(k)}</td><td>${v}</td></tr>`).join('')}
@@ -2110,7 +2539,7 @@ function itemPayload(it) {
     tag: it.tag,
     name: it.name,
     category: it.ifcType,
-    status: it.status,
+    status: it.status === 'replaced' ? 'mod_geom' : it.status, // the add-in knows no "replaced": it colours it like a changed shape
     bboxMm: { minX: bb[0], minY: bb[1], minZ: bb[2], maxX: bb[3], maxY: bb[4], maxZ: bb[5] }
   };
 }
@@ -2152,24 +2581,31 @@ function webBoxBounds() {
 function jumpSection(list) {
   const sel = new THREE.Box3(), tmp = new THREE.Box3();
   for (const it of list) sel.union(bboxMmToScene(it.bboxMm, tmp));
-  if (clip.boxOn && !clip.box.isEmpty() && webBoxBounds().intersectsBox(sel)) return sceneBoxToSection(clip.box, clip.boxRot);
+  // the tight box of a clicked change is for the screen; Revit gets the padding from Settings
+  if (clip.boxOn && !clip.box.isEmpty() && !isAutoBox() && webBoxBounds().intersectsBox(sel)) return sceneBoxToSection(clip.box, clip.boxRot);
   if (sel.isEmpty()) return null;
   return sceneBoxToSection(sel.expandByScalar(padMetres()), 0);
 }
 
 /** The way the web looks at the model (IFC axes), so Revit shows it from the same side. */
-function viewDirection() {
-  camera.updateMatrixWorld(); // the camera may have been moved since the last frame (issue view)
-  const e = camera.matrixWorld.elements, v = (x, y, z) => ({ x, y: -z, z: y });
+function viewDirection(cam = camera) {
+  cam.updateMatrixWorld(); // the camera may have been moved since the last frame (issue view)
+  const e = cam.matrixWorld.elements, v = (x, y, z) => ({ x, y: -z, z: y });
   return { forward: v(-e[8], -e[9], -e[10]), up: v(e[4], e[5], e[6]) };
 }
 /** Jump of an issue without an element, or whose element is not in this model: the Section Box of the issue. */
 function jumpToIssue(c) {
   if (!state.items.length) { toast('Open the model of this issue first, so its place in Revit can be found.', 'warn', 6000); return; }
-  if (!c.view?.box) { toast('This issue has no element in the open model and no Section Box to jump to.', 'warn', 6000); return; }
-  const b = webBoxBounds(), p = sceneToMm(b.min), q = sceneToMm(b.max);
-  const bboxMm = { minX: Math.min(p.x, q.x), minY: Math.min(p.y, q.y), minZ: Math.min(p.z, q.z), maxX: Math.max(p.x, q.x), maxY: Math.max(p.y, q.y), maxZ: Math.max(p.z, q.z) };
-  jumpToRevit({ items: [{ name: c.target?.name || 'Issue', foreign: true, status: null, bboxMm }], section: sceneBoxToSection(clip.box, clip.boxRot) });
+  const v = readView(c.view), b = v?.box;
+  if (!b) { toast('This issue has no element in the open model and no Section Box to jump to.', 'warn', 6000); return; }
+  // from the issue itself, not from the page: the page keeps its own view when nothing of the issue is in the open model
+  const box = new THREE.Box3().setFromPoints([section.sceneFromMm(b.min), section.sceneFromMm(b.max)]);
+  const half = box.getSize(new THREE.Vector3()).multiplyScalar(0.5), r = b.rot, w = Math.abs(half.x * Math.cos(r)) + Math.abs(half.z * Math.sin(r)), d = Math.abs(half.x * Math.sin(r)) + Math.abs(half.z * Math.cos(r));
+  const m = sceneToMm(box.getCenter(new THREE.Vector3())), k = 1000;
+  const bboxMm = { minX: m.x - w * k, minY: m.y - d * k, minZ: m.z - half.y * k, maxX: m.x + w * k, maxY: m.y + d * k, maxZ: m.z + half.y * k };
+  const eye = camera.clone();
+  eye.position.copy(section.sceneFromMm(v.camera)); eye.up.set(0, 1, 0); eye.lookAt(section.sceneFromMm(v.target)); eye.updateMatrixWorld();
+  jumpToRevit({ items: [{ name: c.target?.name || 'Issue', foreign: true, status: null, bboxMm }], section: sceneBoxToSection(box, r), view: viewDirection(eye) });
 }
 
 async function jumpToRevit(place = null) {
@@ -2189,7 +2625,7 @@ async function jumpToRevit(place = null) {
     anchors: state.anchors,
     padMm: Number(state.settings.padMm) || 0,
     section: place ? place.section : jumpSection(list),
-    view: viewDirection(),
+    view: place?.view || viewDirection(),
     colorize: !!state.settings.colorOnJump,
     coordinateBase: (allDeleted ? state.sides.A.coordinateBase : state.sides.B.coordinateBase) || null,
     sourceFile: state.sides.B.file?.name || ''
@@ -2218,7 +2654,7 @@ function oldBridge() {
 
 async function colorizeInRevit() {
   if (oldBridge()) return;
-  const changed = state.items.filter((x) => x.status === 'added' || x.status === 'mod_geom' || x.status === 'mod_param');
+  const changed = state.items.filter((x) => x.status === 'added' || hasOldShape(x) || x.status === 'mod_param');
   if (!changed.length) {
     toast('No changed elements to colour.', 'warn');
     return;
@@ -2260,7 +2696,7 @@ function exportExcel() {
   const A = state.sides.A.parsed;
   const B = state.sides.B.parsed;
   const head = ['Status', 'Name', 'GlobalId', 'ElementId', 'IFC class', 'Type', 'Storey', 'Grid', 'ΔX (mm)', 'ΔY (mm)', 'ΔZ (mm)', 'Offset (mm)',
-    'Volume A (m³)', 'Volume B (m³)', 'Changed params count', 'Changed params', 'Centre X (mm)', 'Centre Y (mm)', 'Centre Z (mm)', 'Issues'];
+    'Volume A (m³)', 'Volume B (m³)', 'Changed params count', 'Changed params', 'Centre X (mm)', 'Centre Y (mm)', 'Centre Z (mm)', 'Issues', 'Reviewed'];
   const rows1 = [head];
   const rows2 = [['GlobalId', 'ElementId', 'Name', 'Status', 'Parameter', 'Value A (old)', 'Value B (new)']];
   const order = state.items.map((_, i) => i).filter((i) => state.items[i].status !== 'unchanged' && !state.fx.hide[i]);
@@ -2275,7 +2711,7 @@ function exportExcel() {
       it.deltaMm ? Math.round(it.deltaMm.dist) : '',
       ea ? ea.volume : '', eb ? eb.volume : '', it.changedKeys.length, it.changedKeys.slice(0, 12).join('; '),
       Math.round((bb[0] + bb[3]) / 2), Math.round((bb[1] + bb[4]) / 2), Math.round((bb[2] + bb[5]) / 2),
-      commentText(it.guid)
+      commentText(it), reviewed.has(keyOf(it)) ? 'Yes' : '', ...(state.models.length ? [it.model] : [])
     ]);
     if (ea && eb) {
       for (const k of it.changedKeys) {
@@ -2287,22 +2723,24 @@ function exportExcel() {
   const c = countByStatus();
   const rows0 = [
     ['IFC model compare report - Model Compare'],
-    ['Date', new Date().toLocaleString()],
+    ['Date', new Date().toLocaleString('en-GB')],
     ['File A (old)', state.sides.A.file?.name || ''],
     ['File B (new)', state.sides.B.file?.name || ''],
-    ['Dung sai (mm)', Number($('tolerance').value)],
+    ['Tolerance (mm)', Number($('tolerance').value)],
     [],
     ['Status', 'Count'],
-    ...STATUS_ORDER.map((s) => [STATUS[s].label, c[s]])
+    ...STATUS_ORDER.map((s) => [STATUS[s].label, c[s]]),
+    ...(state.models.length ? [[], ['Model', ...STATUS_ORDER.map((s) => STATUS[s].label)], ...state.models.map((m) => [m.name, ...STATUS_ORDER.map((s) => m[s])])] : [])
   ];
+  if (state.models.length) rows1[0].push('Model');
   const blob = buildXlsx([
-    { name: 'Tong hop', rows: rows0, widths: [22, 40] },
-    { name: 'Thay doi', rows: rows1, widths: [14, 50, 25, 11, 22, 40, 18, 9, 9, 9, 12, 12, 12, 10, 60, 13, 13, 11, 11, 60], freeze: true, filter: true },
-    { name: 'Chi tiet thong so', rows: rows2, widths: [25, 11, 50, 14, 45, 35, 35], freeze: true, filter: true },
+    { name: 'Summary', rows: rows0, widths: [state.models.length ? 44 : 22, state.models.length ? 18 : 40, 14, 14, 18, 12] },
+    { name: 'Changes', rows: rows1, widths: [14, 50, 25, 11, 22, 40, 18, 9, 9, 9, 12, 12, 12, 10, 60, 13, 13, 11, 11, 60, 10, 40], freeze: true, filter: true },
+    { name: 'Parameter details', rows: rows2, widths: [25, 11, 50, 14, 45, 35, 35], freeze: true, filter: true },
     { name: 'Issues', rows: issueRows(comments.threads()), widths: [6, 40, 10, 18, 11, 18, 16, 50, 40, 22, 11, 26, 16, 24, 60], freeze: true, filter: true }
   ]);
   const a = document.createElement('a');
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '');
+  const stamp = fileStamp();
   a.href = URL.createObjectURL(blob);
   a.download = `Model_Compare_${(state.sides.B.file?.name || 'model').replace(/\.ifc$/i, '')}_${stamp}.xlsx`;
   document.body.appendChild(a);
@@ -2314,14 +2752,18 @@ function exportExcel() {
 // section tool, filters, context menu, box select, saved views
 // =====================================================================================
 const toolCtx = {
-  scene, camera, renderer, controls, clip, state, $, toast, fmtNum, esc, MAX_JUMP_ITEMS,
+  scene, camera, renderer, controls, clip, state, $, toast, fmtNum, esc, STATUS, MAX_JUMP_ITEMS,
   redraw, updateClipping, sceneBounds, isIgnored,
   onIgnoreChange: () => applyVisuals(),
-  onBoxEdited: () => setSlidersFromBox(), sceneOrigin, sceneToMm, bboxMmToScene, itemDrawn, selectItems, bridgeFetch,
+  onBoxEdited: () => setSlidersFromBox(), sceneOrigin, sceneToMm, bboxMmToScene, itemDrawn, selectItems, bridgeFetch, isAutoBox: () => isAutoBox(),
   onChange: () => { rebuildRows(); applyVisuals(); renderInspector(); hooks.locations?.(); hooks.undoSchedule?.(); }
 };
 const section = createSection(toolCtx);
-toolCtx.afterEvaluate = (fx) => vis.applyTo(fx);
+toolCtx.afterEvaluate = (fx) => {
+  vis.applyTo(fx);
+  const off = state.modelOff;
+  if (off && off.length === fx.ghost.length) for (let i = 0; i < off.length; i++) if (off[i] && !fx.hide[i]) fx.ghost[i] = 1;
+};
 const filters = createFilters(toolCtx);
 // visibility tree (Model tab): model > discipline > category > type, levels; eyes + Only, presets
 const vis = createVisTree({
@@ -2349,7 +2791,7 @@ function fitVisible() {
 const locations = createLocations({
   ...toolCtx, fitBox, setSlidersFromBox, jumpToRevit, padMetres, applyVisuals, busy, STATUS,
   typeOf: (i) => filters.typeOf(i),
-  commentText: (guid) => commentText(guid),
+  commentText,
   beforeSnapshot: (w, h) => section.flushCaps(w, h)
 });
 hooks.caps = section.scheduleCaps;
@@ -2590,7 +3032,7 @@ function captureView() {
     target: sceneToMm(controls.target),
     planes: section.serialize(),
     box: clip.boxOn && !clip.box.isEmpty() ? { min: sceneToMm(clip.box.min), max: sceneToMm(clip.box.max), rot: clip.boxRot || 0 } : null,
-    statuses: [...state.filters],
+    statuses: [...state.filters], replaced: 1,
     opacity: state.opacity,
     filters: filters.serialize()
   };
@@ -2599,9 +3041,11 @@ $('viewSel').addEventListener('change', () => {
   const v = loadViews()[Number($('viewSel').value)];
   if (v) applyView(v);
 });
-function applyView(v) {
+function applyView(saved) {
+  const v = readView(saved);
   if (!v || !state.items.length) return;
   state.filters = new Set(v.statuses || [...state.filters]);
+  if (!v.replaced && state.filters.has('added') && state.filters.has('deleted')) state.filters.add('replaced'); // saved before that status existed
   state.opacity = v.opacity ?? state.opacity;
   $('opacity').value = String(Math.round(state.opacity * 100));
   updateCounts();
@@ -2651,21 +3095,23 @@ let guidToItemFor = null;
 function itemOfGuid(guid) {
   if (guidToItemFor !== state.items) {
     guidToItem = new Map(state.items.map((it, i) => [it.guid, i]));
+    state.items.forEach((it, i) => { if (it.oldGuid && !guidToItem.has(it.oldGuid)) guidToItem.set(it.oldGuid, i); });
     guidToItemFor = state.items;
   }
   return guidToItem.get(guid);
 }
-function cmtBadge(guid) {
-  const x = cmtIndex.get(guid);
+function cmtBadge(it) {
+  const x = cmtIndex.get(it.guid) || (it.oldGuid && cmtIndex.get(it.oldGuid)); // issues made before it was drawn again
   if (!x) return '';
   return `<span class="cm mcc-badge${x.open ? '' : ' done'}" title="${x.total} issue(s), ${x.open} active">💬${x.open || x.total}</span>`;
 }
-function commentText(guid) { return threadsText(comments.forGuid(guid)); }
+const issuesOf = (it) => [...new Set([...comments.forGuid(it.guid), ...(it.oldGuid ? comments.forGuid(it.oldGuid) : [])])];
+function commentText(it) { return threadsText(issuesOf(it)); }
 function modelName() { return (isView() ? state.sides.B.file?.name : state.sides.B.file?.name || state.sides.A.file?.name) || ''; }
 /** Project and model of the open snapshot, so the Project window knows where an issue belongs (nothing for an IFC). */
 function projectOfOpen() {
   const m = (state.sides.B.snapRaw || state.sides.A.snapRaw)?.model;
-  return m?.projectKey ? { project: m.projectKey, modelKey: String(m.modelKey || '').replace(/^team:/, '') } : {};
+  return m?.projectKey ? { project: m.projectKey, modelKey: String(m.modelKey || '').replace(/^(team|scope):/, '') } : {};
 }
 function targetOf(it) {
   return { kind: 'element', mode: state.mode, guid: it.guid, name: it.name, ifcType: it.ifcType, tag: it.tag || '', storey: it.storey, model: modelName(), ...projectOfOpen() };
@@ -2686,21 +3132,57 @@ function issueContext() {
   const sel = state.primary >= 0 ? state.items[state.primary] : null;
   return { target: sel ? targetOf(sel) : { kind: 'view', mode: state.mode, model: modelName(), ...projectOfOpen() }, view: captureView() };
 }
-function goToComment(c, quiet = false) {
-  const t = c.target || {};
-  const i = t.guid != null ? itemOfGuid(t.guid) : undefined;
-  if (c.view && state.items.length) applyView(c.view);
-  if (i !== undefined) {
-    state.cmtOpen = c.id;
-    selectItems([i], i, { focus: !c.view });
-    if (state.rightTab !== 'detail') document.querySelector('#right .tabs [data-tab="detail"]')?.click();
-    return true;
-  }
-  if (t.guid && !quiet) toast(`"${t.name || t.guid}" is not in the model that is open now.`, 'warn', 5000);
+/** Something of the model is in the picture (inside the Section Box and the cuts too). */
+function sceneShowsSomething(only = null) {
+  camera.updateMatrixWorld();
+  const seen = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  const b = new THREE.Box3();
+  const inPicture = (i) => { bboxMmToScene(state.items[i].bboxMm, b); return seen.intersectsBox(b) && (!clip.planes.length || section.boxTouchesRegion(b)); };
+  if (only) return only.some(inPicture);
+  for (let i = 0; i < state.items.length; i++) if (itemDrawn(i) && inPicture(i)) return true;
   return false;
 }
+/**
+ * Shows an issue in 3D, also one made in Clash. Never leaves an empty screen: when its view shows nothing of the open model,
+ * the page goes to its element, and without one the view stays as it was.
+ * @returns 'element' | 'view' | '' (nothing of it is in the open model)
+ */
+function showIssue(c, quiet = false) {
+  const t = c.target || {}, view = readView(c.view);
+  const say = (m) => { if (!quiet) toast(m, 'warn', 7000); };
+  if (!state.items.length) { say(`Open the model of this issue first${t.model ? `: ${t.model}` : ''}.`); return ''; }
+  const found = [...new Set([t.guid, t.guid2].map((g) => (g == null ? undefined : itemOfGuid(g))).filter((i) => i !== undefined))];
+  const before = captureView();
+  if (view) applyView(view);
+  if (found.length) {
+    state.cmtOpen = c.id;
+    if (found.some((i) => state.fx.hide[i] || state.fx.ghost[i])) filters.showAll(); // an issue is about something that must be seen
+    selectItems(found, found[0], { focus: !view });
+    if (view && !sceneShowsSomething(found)) { // the element is somewhere else in this version
+      clip.boxOn = false;
+      $('boxOn').checked = false;
+      section.restore([]);
+      selectItems(found, found[0], { focus: true });
+    }
+    if (state.rightTab !== 'detail') document.querySelector('#right .tabs [data-tab="detail"]')?.click();
+    return 'element';
+  }
+  const named = t.guid != null, away = `"${t.name || t.guid}" is not in the model that is open now.`;
+  if (view && !sceneShowsSomething()) {
+    if (view.filters || view.statuses) { filters.showAll(); state.filters = new Set(before.statuses); updateCounts(); applyVisuals(); }
+    if (!sceneShowsSomething()) {
+      applyView(before);
+      say(`${named ? away : 'This issue is not in the model that is open now.'} Open ${t.model || 'its model'} to see it in 3D.`);
+      return '';
+    }
+  }
+  if (!view) { say(named ? away : 'This issue has no 3D view.'); return ''; }
+  if (named) say(`${away} Showing its place.`);
+  return 'view';
+}
+function goToComment(c, quiet = false) { return showIssue(c, quiet) === 'element'; }
 function commentsCardHtml(it) {
-  const list = comments.forGuid(it.guid);
+  const list = issuesOf(it);
   const open = list.find((c) => c.id === state.cmtOpen);
   return `<div class="card" id="cmtCard"><h4 style="display:flex;align-items:center">Issues ${list.length ? `(${list.length})` : ''}
       <button class="btn small primary" id="cmtCardNew" style="margin-left:auto" title="New issue on this element, with a screenshot">+ New issue</button></h4>
@@ -2713,7 +3195,7 @@ function bindCommentsCard(it) {
   $('cmtCardNew').onclick = () => issues.openNew();
   card.querySelectorAll('.mcc-item').forEach((el) => el.addEventListener('click', () => { state.cmtOpen = el.dataset.id; state.cmtTab = 'shot'; renderInspector(); }));
   card.querySelector('[data-close]')?.addEventListener('click', () => { state.cmtOpen = null; renderInspector(); });
-  const c = comments.forGuid(it.guid).find((x) => x.id === state.cmtOpen);
+  const c = issuesOf(it).find((x) => x.id === state.cmtOpen);
   if (c) issues.bindDetail(card, c, { rerender: (tab) => { state.cmtTab = tab; renderInspector(); }, onDeleted: () => { state.cmtOpen = null; } });
 }
 function renderCommentsPanel() {
@@ -2735,7 +3217,7 @@ function renderCommentsPanel() {
     const c = comments.threads().find((x) => x.id === el.dataset.id);
     if (!c) return;
     state.cmtTab = 'shot';
-    if (!goToComment(c)) issues.openTable(c.id);
+    if (!showIssue(c)) issues.openTable(c.id);
   }));
 }
 // 3D markers: one dot above each element that has comments (orange = open, grey = all resolved)
@@ -2797,7 +3279,7 @@ const issues = createIssueUi({
   cm: comments, toast,
   newContext: issueContext,
   snapshot: snapshotForIssue,
-  onView: (c) => goToComment(c),
+  onView: (c) => !!showIssue(c),
   onJump: jumpFromIssue,
   onCreated: (r) => { state.cmtOpen = r.id; state.cmtTab = 'shot'; renderInspector(); }
 });
@@ -2821,9 +3303,59 @@ for (const side of ['A', 'B']) {
   slot.addEventListener('drop', (e) => {
     e.preventDefault();
     slot.classList.remove('drag');
-    chooseFile(side, e.dataTransfer.files[0]);
+    const ifcs = [...e.dataTransfer.files].filter((f) => /\.ifc$/i.test(f.name));
+    if (ifcs.length > 1 && !isView()) openIfcScope(side, ifcs);
+    else chooseFile(side, e.dataTransfer.files[0]);
   });
 }
+
+// ---------------- several IFC files: old and new, paired by name -----------------
+const ifcSet = { A: [], B: [], rows: [] }; // files, rows: [{ a, b, on }] indexes
+function pairIfc() { ifcSet.rows = pairFiles(ifcSet.A.map((f) => f.name), ifcSet.B.map((f) => f.name)).map((p) => ({ ...p, on: true })); renderIfcScope(); }
+const ifcReady = () => ifcSet.rows.filter((r) => r.on && r.a >= 0 && r.b >= 0);
+function renderIfcScope() {
+  const opt = (side, cur) => `<option value="-1">(no ${side === 'A' ? 'old' : 'new'} file)</option>` + ifcSet[side].map((f, i) => `<option value="${i}"${i === cur ? ' selected' : ''}>${esc(f.name)}</option>`).join('');
+  $('ifcRows').innerHTML = ifcSet.rows.length ? `<table class="ifcT"><tr><th></th><th>Old file</th><th>New file</th></tr>${ifcSet.rows.map((r, k) => {
+    const ok = r.a >= 0 && r.b >= 0;
+    return `<tr class="${ok ? '' : 'off'}"><td><input type="checkbox" data-k="${k}" aria-label="Compare this pair"${ok && r.on ? ' checked' : ''}${ok ? '' : ' disabled'}></td><td><select data-k="${k}" data-s="a" aria-label="Old file">${opt('A', r.a)}</select></td><td><select data-k="${k}" data-s="b" aria-label="New file">${opt('B', r.b)}</select></td></tr>`;
+  }).join('')}</table>` : '<div class="empty">Choose the old files and the new files. They are paired by name; ARC is never paired with MEP.</div>';
+  const n = ifcReady().length, alone = ifcSet.rows.filter((r) => r.a < 0 || r.b < 0).length;
+  $('ifcInfo').textContent = alone && ifcSet.A.length && ifcSet.B.length ? `${alone} file${alone > 1 ? 's have' : ' has'} no partner and will not be compared. Choose one in its row.` : '';
+  $('ifcGo').disabled = !n;
+  $('ifcGo').textContent = n > 1 ? `Compare ${n} models` : 'Compare';
+}
+function openIfcScope(side, files) {
+  ifcSet.A = []; ifcSet.B = [];
+  if (side) ifcSet[side] = files;
+  pairIfc();
+  closeMenus();
+  $('ifcScope').showModal();
+}
+$('btnIfcScope').addEventListener('click', () => openIfcScope());
+for (const side of ['A', 'B']) {
+  $(`ifcPick${side}`).addEventListener('click', () => $(`ifcFiles${side}`).click());
+  $(`ifcFiles${side}`).addEventListener('change', (e) => { ifcSet[side] = [...e.target.files].filter((f) => /\.ifc$/i.test(f.name)); e.target.value = ''; pairIfc(); });
+}
+$('ifcRows').addEventListener('change', (e) => {
+  const t = e.target, r = ifcSet.rows[Number(t.dataset.k)];
+  if (!r) return;
+  if (t.type === 'checkbox') r.on = t.checked;
+  else {
+    const v = Number(t.value), s = t.dataset.s;
+    if (v >= 0) for (const x of ifcSet.rows) if (x !== r && x[s] === v) x[s] = -1; // one file, one row
+    r[s] = v; r.on = true;
+    ifcSet.rows = ifcSet.rows.filter((x) => x.a >= 0 || x.b >= 0);
+    for (const [k, set] of [['a', 'A'], ['b', 'B']]) ifcSet[set].forEach((_, i) => { if (!ifcSet.rows.some((x) => x[k] === i)) ifcSet.rows.push({ a: -1, b: -1, on: true, [k]: i }); });
+  }
+  renderIfcScope();
+});
+$('ifcCancel').addEventListener('click', () => $('ifcScope').close());
+$('ifcGo').addEventListener('click', () => {
+  const used = new Set();
+  const pairs = ifcReady().map((r) => ({ label: labelOf(ifcSet.B[r.b].name, used), a: ifcSet.A[r.a], b: ifcSet.B[r.b] }));
+  $('ifcScope').close();
+  if (pairs.length) chooseIfcPairs(pairs);
+});
 
 $('btnCompare').addEventListener('click', () => (isView() ? openView() : runCompare()));
 
@@ -2841,6 +3373,7 @@ const snapMgr = createSnapshotManager({
   setMode: (m) => setMode(m, false, true),
   chooseFile,
   chooseTeam,
+  chooseScope,
   onTeamNew: (n, label) => {
     const b = $('btnSnap');
     b.textContent = n ? `Snapshots (${n} new)` : 'Snapshots';
@@ -2861,6 +3394,11 @@ $('btnClearColors').addEventListener('click', clearColorsInRevit);
 $('btnExport').addEventListener('click', exportExcel);
 $('btnPrev').addEventListener('click', () => step(-1));
 $('btnNext').addEventListener('click', () => step(1));
+$('btnRvDone').addEventListener('click', () => nextUnreviewed(true));
+$('btnRvNext').addEventListener('click', () => nextUnreviewed(false));
+$('rvHide').checked = localStorage.getItem(HIDE_REVIEWED_KEY) === '1';
+$('rvHide').addEventListener('change', (e) => { try { localStorage.setItem(HIDE_REVIEWED_KEY, e.target.checked ? '1' : '0'); } catch (_) { /* ignore */ } rebuildRows(); });
+window.addEventListener('storage', (e) => { if (e.key === reviewed.storageKey) { reviewed.reload(); if (state.items.length) rebuildRows(); } }); // another tab
 $('btnSelectAll').addEventListener('click', () => {
   const items = state.rows.filter((r) => r.item !== undefined).map((r) => r.item);
   if (!items.length) return;
@@ -2885,7 +3423,7 @@ document.querySelectorAll('[data-cam]').forEach((b) => b.addEventListener('click
 $('btnFitAll').addEventListener('click', () => fitBox(sceneBounds(), 'keep'));
 $('btnFitSel').addEventListener('click', () => { if (state.selected.size) fitBox(selectionBox().expandByScalar(1.5)); else fitVisible(); });
 $('btnMeasure').addEventListener('click', () => setMeasuring(!state.measuring));
-$('ghost').addEventListener('change', (e) => { state.ghost = e.target.checked; applyVisuals(); });
+$('ghost').addEventListener('change', (e) => { state.ghost = e.target.checked; paintFocusKey(); applyVisuals(); });
 let opacityTimer = null;
 $('detailLevel').value = state.detailLevel;
 $('detailLevel').addEventListener('change', (e) => { setDetailLevel(e.target.value); hooks.undoSchedule?.(); });
@@ -2927,13 +3465,16 @@ $('btnBoxReset').addEventListener('click', () => {
 
 // side panels: positions, sizes, dock modes, focus mode, drawers (layout.js)
 const panelLayout = initLayout();
-window.addEventListener('themechange', () => { renderer.setClearColor(clearColor(state.mode === 'view'), 1); if (state.colorMode === 'discipline') applyVisuals(); needsRender = true; });
+window.addEventListener('themechange', () => { renderer.setClearColor(clearColor(state.mode === 'view'), 1); if (state.colorMode === 'discipline' || state.focusOn) applyVisuals(); needsRender = true; });
 renderer.setClearColor(clearColor(state.mode === 'view'), 1);
 $('btnToggleLeft').addEventListener('click', () => panelLayout.toggle(1));
 
 // Clash runs in this same window (shell.js): switching tabs never reloads, and Clash can use the models open here
-/** A parsed model with per-element geometry again (the batch holds it), as plain data for the Clash page. */
-function exportParsed(parsed) {
+/**
+ * A parsed model with per-element geometry again (the batch holds it), as plain data for the Clash page.
+ * @param part id of one model in the file (splitModels), null = everything
+ */
+function exportParsed(parsed, part = null) {
   const batch = parsed.batch;
   const P = batch.geometry.attributes.position.array, N = batch.geometry.attributes.normal.array;
   const C = batch.geometry.attributes.color.array, I = batch.geometry.index.array;
@@ -2947,7 +3488,7 @@ function exportParsed(parsed) {
     out.props = el.props; // snapshot elements build their parameters on request (snapshot.js SnapElement)
     return out;
   };
-  const elements = parsed.elements.map((el) => {
+  const elements = (part == null ? parsed.elements : parsed.elements.filter((el) => partOf(el) === part)).map((el) => {
     // Clash draws the same (maybe simplified) shape as View, but calculates with the exact one: `exact` is the original
     // mesh, shared by identical elements and compact, so a huge model is not expanded into a second full-detail copy.
     const r = batch.getGeometryRangeAt(el.lodGroup ? el.lodGroup.simpleId : el.geometryId);
@@ -2964,29 +3505,47 @@ function exportParsed(parsed) {
   });
   return { schema: parsed.schema, grids: parsed.grids || [], origin: parsed.origin, elements, stats: parsed.stats };
 }
-initShell({
-  setMode: (m) => setMode(m),
-  loadedFiles: () => {
-    const out = [];
-    const seen = new Set();
-    for (const side of ['A', 'B']) {
-      const s = state.sides[side];
-      if (!s.parsed || !s.parsed.batch || !s.file || seen.has(s.parsed)) continue;
-      seen.add(s.parsed);
-      const nm = s.snapRaw ? `${s.snapRaw.model?.title || s.file.name} · ${fmtTaken(s.snapRaw.takenAt)}` : s.file.name;
+const splitDone = new WeakMap(); // parsed -> its models; the elements of an open file do not change
+function modelsIn(parsed, host) {
+  if (!splitDone.has(parsed)) splitDone.set(parsed, splitModels(parsed.elements, host));
+  return splitDone.get(parsed);
+}
+// every model on its own, also when one file holds several (links, Team view, a comparison of several models)
+function openFiles() {
+  const out = [];
+  const seen = new Set();
+  for (const side of ['A', 'B']) {
+    const s = state.sides[side];
+    if (!s.parsed || !s.parsed.batch || !s.file || seen.has(s.parsed)) continue;
+    seen.add(s.parsed);
+    const raw = s.snapRaw, host = raw ? raw.model?.title || s.file.name : s.file.name;
+    const parts = modelsIn(s.parsed, host);
+    for (const p of parts) {
+      const at = raw ? (raw.team || []).find((t) => t.label === p.name || p.name.startsWith(t.label + ' \u203a '))?.takenAt || raw.takenAt : '';
       out.push({
-        key: (s.file.name || '') + '|' + (s.file.size || 0) + '|' + (s.snapRaw?.takenAt || ''),
-        name: nm,
-        label: isView() ? 'Open in View' : side === 'A' ? 'Old (A)' : 'New (B)',
-        kind: s.snapRaw ? 'snapshot' : 'ifc',
+        key: [s.file.name || '', s.file.size || 0, raw?.takenAt || '', p.id].join('|'),
+        part: p.id, parked: isParked(s.parsed, p.id), reload: () => setParked(p.id, false),
+        name: at ? `${p.name} · ${fmtTaken(at)}` : p.name,
+        model: p.name, modelKey: p.key, disc: p.disc, count: p.count, taken: at ? fmtTaken(at) : '',
+        side: isView() ? 'view' : side,
+        kind: raw ? 'snapshot' : 'ifc',
         coordinateBase: s.coordinateBase || null,
         file: s.file,
-        get: () => exportParsed(s.parsed)
+        get: () => exportParsed(s.parsed, parts.length > 1 ? p.id : null)
       });
     }
-    return out;
   }
+  // the old version of a model that is also open in a newer one
+  const now = new Set(out.filter((o) => o.side === 'B').map((o) => o.modelKey));
+  for (const o of out) o.old = o.side === 'A' && now.has(o.modelKey);
+  return out;
+}
+initShell({
+  setMode: (m) => setMode(m),
+  loadedFiles: openFiles,
+  unload: (part) => setParked(part, true, true)
 });
+cleanParked(); // what earlier pages left on the disk
 $('btnToggleRight').addEventListener('click', () => panelLayout.toggle(2));
 
 // settings dialog
@@ -3007,7 +3566,14 @@ $('btnNoise').addEventListener('click', openNoise);
 $('nzCancel').addEventListener('click', () => $('noiseDlg').close());
 $('nzApply').addEventListener('click', applyNoise);
 $('setCancel').addEventListener('click', () => $('settings').close());
+$('setExclude').addEventListener('input', () => { $('setExcludeErr').textContent = ''; });
 $('setSave').addEventListener('click', () => {
+  const wrong = $('setExclude').value.split(/\r?\n/).map((l) => l.trim()).filter((l) => { try { new RegExp(l, 'i'); return false; } catch (_) { return true; } });
+  if (wrong.length) { // it would be ignored without a word
+    $('setExcludeErr').textContent = `Not a valid pattern: ${wrong.join('   ')}   To match a bracket or another special character, put \\ before it.`;
+    $('setExclude').focus();
+    return;
+  }
   state.settings.exclude = $('setExclude').value;
   state.settings.padMm = Math.max(0, Number($('setPad').value) || 0);
   state.settings.colorOnJump = $('setColorOnJump').checked;
@@ -3024,8 +3590,9 @@ window.addEventListener('keydown', (e) => {
   if (k === 'arrowdown' || k === 'n') { e.preventDefault(); step(1); }
   else if (k === 'arrowup' || k === 'p') { e.preventDefault(); step(-1); }
   else if (k === 'j') jumpToRevit();
+  else if (k === 'r' && !isView() && state.items.length && !e.ctrlKey && !e.metaKey && !e.altKey) nextUnreviewed(true);
   else if (k === 'f') $('btnFitSel').click();
-  else if (k === 'escape') { hideMenu(); hidePickMenu(); if (section.cancelPick()) return; if (state.measuring) setMeasuring(false); else selectItems([], -1); }
+  else if (k === 'escape') { hideMenu(); hidePickMenu(); if (section.cancelPick()) return; if (state.measuring) setMeasuring(false); else { dropAutoBox(); selectItems([], -1); } }
 });
 
 // =====================================================================================
@@ -3194,11 +3761,29 @@ function dropRevitBox() {
 const wholeBtn = document.createElement('button');
 wholeBtn.className = 'btn small primary';
 wholeBtn.textContent = 'Show whole model';
-wholeBtn.title = 'Remove the Section Box that came from Revit (the selection stays highlighted)';
+wholeBtn.title = 'Remove the Section Box around the element (the selection stays highlighted)';
 wholeBtn.style.display = 'none';
 const boxBtns = document.createElement('div');
 boxBtns.style.cssText = 'position:absolute;bottom:40px;left:50%;transform:translateX(-50%);z-index:20;display:flex;gap:8px;white-space:nowrap';
-boxBtns.append(wholeBtn, revitBoxBtn);
+const focusKey = document.createElement('span');
+focusKey.className = 'focusKey';
+boxBtns.append(focusKey, wholeBtn, revitBoxBtn);
+/** "New / Old" next to the button while a moved or reshaped element is shown. */
+function paintFocusKey() {
+  const it = state.focusOn && state.ghost ? [...state.selected].map((i) => state.items[i]).find((x) => x && hasOldShape(x)) : null;
+  focusKey.style.display = it ? 'inline-flex' : 'none';
+  if (!it) return;
+  const note = (side, i) => (isBoxOnly(state.sides[side].parsed.elements[i]) ? ' (box, no 3D in snapshot)' : '');
+  focusKey.innerHTML = `<i class="new" style="background:${STATUS[it.status].css}"></i>New${note('B', it.ib)} <i class="old"></i>Old${note('A', it.ia)}`;
+}
+paintFocusKey();
+$('autoBox').checked = localStorage.getItem(AUTOBOX_KEY) !== '0';
+$('autoBox').addEventListener('change', (e) => {
+  try { localStorage.setItem(AUTOBOX_KEY, e.target.checked ? '1' : '0'); } catch (_) { /* ignore */ }
+  const on = e.target.checked, any = state.selected.size;
+  if (!on) dropAutoBox();
+  if (any && state.selected.size <= FOCUS_MAX && !isView()) afterSelectionChange({ focus: true }); else applyVisuals();
+});
 $('viewport').appendChild(boxBtns);
 function showWholeModelButton(on) { wholeBtn.style.display = on ? 'block' : 'none'; if (!on) revitBoxBtn.style.display = 'none'; }
 wholeBtn.addEventListener('click', () => {
@@ -3206,15 +3791,18 @@ wholeBtn.addEventListener('click', () => {
   $('boxOn').checked = false;
   updateClipping();
   showWholeModelButton(false);
+  if (state.focusOn) { dropAutoBox(); paintFocusKey(); applyVisuals(); }
   if (state.selected.size) fitBox(selectionBox().expandByScalar(2));
 });
 setInterval(() => { if (wholeBtn.style.display !== 'none' && !(clip.boxOn && !clip.box.isEmpty())) showWholeModelButton(false); }, 700);
 
 function applyRevitSelection(sel) {
   if (!state.items.length) return false;
+  if (isClashOpen()) showMain(); // the element is shown here, behind the Clash window
   const { found, missing } = itemsForRevitSelection(sel.items);
   if (found.length) {
-    selectItems(found, found[0], { focus: true, scrollList: true });
+    if (found.some((i) => state.modelOff?.[i])) setModelPick(''); // picked in another model than the one chosen in the table
+    selectItems(found, found[0], { focus: true, scrollList: true, plain: true }); // its box comes from applyRevitBox
     if (state.rightTab !== 'detail') document.querySelector('#right .tabs [data-tab="detail"]')?.click();
     const label = found.length === 1 ? `"${state.items[found[0]].name || state.items[found[0]].guid}"` : `${found.length} elements`;
     applyRevitBox(sel, found, `From Revit: ${label}` + (missing.length ? `\n${missing.length} more not found in this model (new since the file was made?).` : ''), missing.length > 0);
@@ -3272,11 +3860,14 @@ function captureUndo() {
   return {
     planes: roundDeep(section.serialize()),
     box: boxState(),
+    focus: state.focusOn && state.selected.size > 0,
+    autoBox: isAutoBox(),
     statuses: [...state.filters].sort(),
     opacity: state.opacity,
     ghost: state.ghost,
     colorMode: state.colorMode,
     detailLevel: state.detailLevel,
+    model: state.modelPick,
     fx: filters.undoState(),
     vis: vis.undoState(),
     sel: [...state.selected].sort((a, b) => a - b),
@@ -3292,6 +3883,7 @@ function applyUndo(s) {
   $('ghost').checked = !!s.ghost;
   if (s.colorMode && s.colorMode !== state.colorMode) setColorMode(s.colorMode, true);
   if (s.detailLevel && s.detailLevel !== state.detailLevel) setDetailLevel(s.detailLevel);
+  if (s.model !== undefined && s.model !== state.modelPick) { state.modelPick = s.model; setModelOff(); renderByModel(); }
   updateCounts();
   vis.undoApply(s.vis);
   filters.undoApply(s.fx);
@@ -3309,9 +3901,14 @@ function applyUndo(s) {
     $('boxOn').checked = clip.boxOn;
     updateClipping();
   }
+  autoBox = s.autoBox && clip.boxOn ? clip.box.clone() : null;
+  if (autoBox) showWholeModelButton(true);
+  state.focusOn = !!s.focus;
   const n = state.items.length;
   state.selected = new Set((s.sel || []).filter((i) => i < n && !state.fx.hide[i]));
   state.primary = state.selected.has(s.primary) ? s.primary : (state.selected.size ? [...state.selected][0] : -1);
+  if (!state.selected.size) state.focusOn = false;
+  paintFocusKey();
   rebuildRows();
   applyVisuals();
   renderInspector();

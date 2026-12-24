@@ -12,8 +12,11 @@
 // Without a folder (or in a browser without the API) comments are kept in this browser only, and are copied into
 // the folder when one is connected. Export / Import of a .json file is the fallback for sharing by hand.
 
+import { createRecordStore } from './record-store.js';
+
 const SCHEMA = 'mc.comment/1';
-const LOCAL_KEY = 'mc.comments.local.v1';
+const LOCAL_KEY = 'mc.comments.local.v1'; // until 2.14.0; the records are in the database mc-comments-local now
+const TICK_KEY = 'mc.comments.tick'; // changed after every write, so the other open pages read again
 const USER_KEY = 'mc.comments.user';
 const DB_NAME = 'mc-comments';
 const SUBDIR = 'comments';
@@ -52,6 +55,43 @@ export function fmtTime(iso) {
   return `${dmy(d)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+const FIELDS = ['title', 'text', 'status', 'assignee', 'deadline', 'notify', 'target', 'view', 'deleted', 'number', 'parent', 'shot'];
+/** Only a picture made by this page: anything else in this field could run as code when it is shown. */
+export const cleanShot = (s) => (typeof s === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s) ? s : '');
+/**
+ * A record as it comes from a file (shared folder, import, storage): null when it cannot be used, else with every field of
+ * the right kind. One damaged file must not take all issues down, and a file from someone else is not trusted.
+ */
+export function cleanRecord(r) {
+  if (!r || typeof r !== 'object' || r.schema !== SCHEMA || !r.id || !r.rev || typeof r.ts !== 'string' || isNaN(new Date(r.ts))) return null;
+  const text = (v) => (v == null ? '' : typeof v === 'object' ? '' : String(v)), obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+  const o = { ...r, id: String(r.id), rev: String(r.rev), author: text(r.author) };
+  for (const k of ['title', 'text', 'assignee', 'deadline']) if (k in r) o[k] = text(r[k]);
+  if ('notify' in r) o.notify = (Array.isArray(r.notify) ? r.notify : []).map(text).filter(Boolean);
+  if ('parent' in r) o.parent = r.parent ? String(r.parent) : null;
+  if ('shot' in r) o.shot = cleanShot(r.shot);
+  if ('changed' in r) { if (Array.isArray(r.changed)) o.changed = r.changed.filter((k) => FIELDS.includes(k)); else delete o.changed; }
+  if ('target' in r) { o.target = obj(r.target); if (o.target?.clashKeys && !Array.isArray(o.target.clashKeys)) o.target = { ...o.target, clashKeys: [] }; }
+  if ('view' in r) o.view = obj(r.view);
+  return o;
+}
+
+/**
+ * The 3D view of an issue, whichever page made it: Compare / View write a point as { x, y, z }, Clash as [x, y, z].
+ * Points come back as { x, y, z } in mm. Null when there is no usable view: a camera at NaN shows nothing and never stops drawing.
+ */
+export function readView(v) {
+  const point = (p) => {
+    const [x, y, z] = Array.isArray(p) ? p : [p?.x, p?.y, p?.z];
+    return [x, y, z].every((n) => typeof n === 'number' && Number.isFinite(n)) ? { x, y, z } : null;
+  };
+  const camera = point(v?.camera), target = point(v?.target);
+  if (!camera || !target || Math.hypot(camera.x - target.x, camera.y - target.y, camera.z - target.z) < 1e-6) return null;
+  const min = point(v.box?.min), max = point(v.box?.max);
+  const planes = (Array.isArray(v.planes) ? v.planes : []).filter((d) => d && point(d.n) && point(d.p));
+  return { ...v, camera, target, planes, box: min && max ? { min, max, rot: Number(v.box.rot) || 0 } : null };
+}
+
 /**
  * @param {{ onChange?: () => void, toast?: (msg: string, tone?: string, ms?: number) => void }} opt
  */
@@ -66,24 +106,43 @@ export function createComments(opt = {}) {
     folderName: '',
     needsPermission: false,
     files: new Map(),      // file name -> record (files never change, so each is read once)
-    local: loadLocal(),    // records not written to a folder yet
+    local: loadLegacy(),   // records not written to a folder yet
     lastRefresh: 0,
     error: ''
   };
   let pollTimer = null;
   let refreshing = null;
 
-  function loadLocal() { try { return JSON.parse(localStorage.getItem(LOCAL_KEY) || '[]'); } catch (_) { return []; } }
-  let localSaved = true; // false when the browser storage is full: then the list in memory is the only complete one
-  function saveLocal() { try { localStorage.setItem(LOCAL_KEY, JSON.stringify(st.local)); localSaved = true; } catch (_) { localSaved = false; } }
-  /** Compare and Clash are two pages with one browser storage: take the other page's changes before writing, or they are lost. */
-  function syncLocal() { if (localSaved) st.local = loadLocal(); }
-  window.addEventListener('storage', (e) => {
-    if (e.key !== LOCAL_KEY || !localSaved) return;
-    syncLocal();
+  // ---------------- records of this browser -----------------
+  const store = createRecordStore('mc-comments-local', LOCAL_KEY, { toEntries: (l) => (Array.isArray(l) ? l : []).filter((r) => r && r.rev).map((r) => [r.rev, r]), fromEntries: (l) => l.map((x) => x[1]) });
+  const unsaved = new Map(); // rev -> record that is not stored yet, or could not be: only in memory
+  function loadLegacy() { try { return JSON.parse(localStorage.getItem(LOCAL_KEY) || '[]').map(cleanRecord).filter(Boolean); } catch (_) { return []; } }
+  async function readLocal() {
+    try {
+      const l = (await store.all()).map((x) => cleanRecord(x[1])).filter(Boolean), have = new Set(l.map((r) => r.rev));
+      st.local = [...l, ...[...unsaved.values()].filter((r) => !have.has(r.rev))];
+    } catch (e) { console.error(e); toast('The issues stored in this browser could not be read: ' + (e?.message || e), 'error', 10000); }
     st.lastWrite = (st.lastWrite || 0) + 1;
     onChange();
-  });
+  }
+  /** Stores new records (and drops those that are in the shared folder now). @returns false when there was no room; the person is told. */
+  async function writeLocal(add, gone = []) {
+    for (const k of gone) unsaved.delete(k);
+    const put = [...unsaved.values(), ...add]; // what failed before is tried again
+    for (const r of put) unsaved.set(r.rev, r);
+    try {
+      await store.write(put.map((r) => [r.rev, r]), gone);
+      for (const r of put) unsaved.delete(r.rev);
+      try { localStorage.setItem(TICK_KEY, `${Date.now()}-${rid()}`); } catch (_) { /* the other pages see it after a refresh */ }
+      return true;
+    } catch (e) {
+      console.error(e);
+      toast(`${put.length} issue change(s) could NOT be saved in this browser: there is no room on the disk. They are lost when the page is closed. Use Export, or connect a shared folder.`, 'error', 20000);
+      return false;
+    }
+  }
+  /** Compare and Clash are two pages with one browser storage: show the other page's changes. */
+  window.addEventListener('storage', (e) => { if (e.key === TICK_KEY) readLocal(); });
 
   // ---------------- user name -----------------
   function user() { return localStorage.getItem(USER_KEY) || ''; }
@@ -152,6 +211,7 @@ export function createComments(opt = {}) {
   }
   async function restore() {
     await null; // let the caller finish creating its UI first
+    await readLocal();
     if (!supported) { onChange(); return; }
     const h = await idbGet('dir');
     if (!h) { onChange(); return; }
@@ -180,16 +240,14 @@ export function createComments(opt = {}) {
     st.files.set(name, rec);
   }
   async function flushLocal() {
-    syncLocal();
     if (!st.dir || st.needsPermission || !st.local.length) return;
     const done = new Set();
     for (const r of [...st.local]) {
       try { await writeRecord(r); done.add(r.rev); } catch (_) { /* stays for the next time */ }
     }
     const moved = done.size;
-    syncLocal(); // something may have been added while the files were written
     st.local = st.local.filter((r) => !done.has(r.rev));
-    saveLocal();
+    if (moved) await writeLocal([], [...done]);
     if (moved) toast(`${moved} comment change(s) saved in this browser were copied to the shared folder.`, 'success', 4000);
   }
 
@@ -204,8 +262,9 @@ export function createComments(opt = {}) {
           if (h.kind !== 'file' || !name.toLowerCase().endsWith('.json') || st.files.has(name)) continue;
           try {
             const rec = JSON.parse(await (await h.getFile()).text());
-            if (rec && rec.schema === SCHEMA && rec.id && rec.rev) { st.files.set(name, rec); added++; }
-            else st.files.set(name, null);
+            const ok = cleanRecord(rec);
+            st.files.set(name, ok);
+            if (ok) added++;
           } catch (_) {
             // a file that OneDrive is still downloading can be empty or cut: try again on the next refresh
           }
@@ -353,10 +412,9 @@ export function createComments(opt = {}) {
         toast('Cannot write to the comments folder, so the change is kept in this browser for now:\n' + e.message, 'warn', 8000);
       }
     }
-    syncLocal();
     st.local.push(rec);
-    saveLocal();
     onChange();
+    await writeLocal([rec]);
     return rec;
   }
   function stamp() { return { schema: SCHEMA, rev: `${Date.now().toString(36)}-${rid()}`, ts: new Date().toISOString(), author: user() }; }
@@ -406,22 +464,28 @@ export function createComments(opt = {}) {
   async function importFile(file) {
     let data;
     try { data = JSON.parse(await file.text()); } catch (_) { toast('This is not a comments file.', 'error'); return 0; }
-    const recs = Array.isArray(data) ? data : data.records || [];
+    const recs = Array.isArray(data) ? data : Array.isArray(data?.records) ? data.records : [];
     const have = new Set(allRecords().map((r) => r.rev));
     let n = 0;
     const keep = [];
-    for (const r of recs) {
-      if (!r || r.schema !== SCHEMA || !r.id || !r.rev || have.has(r.rev)) continue;
+    let bad = 0;
+    for (const x of recs) {
+      const r = cleanRecord(x);
+      if (!r) { bad++; continue; }
+      if (have.has(r.rev)) continue;
       have.add(r.rev);
       if (st.dir && !st.needsPermission) { try { await writeRecord(r); n++; continue; } catch (_) { /* keep local */ } }
       keep.push(r); n++;
     }
-    syncLocal();
     st.local.push(...keep);
-    saveLocal();
     st.lastWrite = (st.lastWrite || 0) + 1;
     onChange();
-    toast(n ? `${n} comment change(s) imported.` : 'Nothing new in this file.', n ? 'success' : 'info');
+    const saved = !keep.length || await writeLocal(keep);
+    // issues of this file that were deleted here on purpose: they stay deleted, and that must be said
+    const alive = new Set(threads().map((c) => c.id)), roots = new Set(recs.filter((r) => r && !r.parent && r.id).map((r) => String(r.id)));
+    const gone = [...roots].filter((id) => !alive.has(id) && allRecords().some((r) => r.id === id && r.deleted)).length;
+    const skipped = (gone ? ` ${gone} issue(s) of this file were deleted here and stay deleted.` : '') + (bad ? ` ${bad} record(s) in this file are damaged and were left out.` : '');
+    if (saved) toast((n ? `${n} comment change(s) imported.` : 'Nothing new in this file.') + skipped, bad || gone ? 'warn' : n ? 'success' : 'info', bad || gone ? 8000 : undefined);
     return n;
   }
 
@@ -687,6 +751,7 @@ export function itemHtml(c, sel) {
 /**
  * Issue UI for one page.
  * ctx: { cm, toast, newContext(): { target, view, label } | null, snapshot(): dataURL|'' , onView(c), onJump?(c) }
+ * onView returns false when the place cannot be shown (its model is not open): the table then stays open.
  */
 export function createIssueUi(ctx) {
   const { cm } = ctx;
@@ -726,7 +791,7 @@ export function createIssueUi(ctx) {
       <div class="mcc-d-head"><span class="mcc-no">#${esc(c.no)}</span><input class="mcc-d-title" data-fld="title" value="${esc(c.title)}" title="Click to rename" />${statusPill(c.status)}</div>
       <div class="mcc-tabs"><button data-tab="shot" class="${tab === 'shot' ? 'on' : ''}">Screenshot</button><button data-tab="3d" class="${tab === '3d' ? 'on' : ''}">3D</button></div>
       ${tab === 'shot'
-        ? (c.shot ? `<img class="mcc-shot" src="${c.shot}" alt="Screenshot" title="Click to enlarge" />` : '<div class="mcc-noshot">No screenshot</div>')
+        ? (c.shot ? `<img class="mcc-shot" src="${esc(c.shot)}" alt="Screenshot" title="Click to enlarge" />` : '<div class="mcc-noshot">No screenshot</div>')
         : `<div class="mcc-3d"><div><b>${esc(t.kind === 'clash' ? 'Clash' : t.kind === 'view' ? 'View' : 'Element')}:</b> ${esc(targetLabel(t))}</div>
             ${t.ifcType ? `<div style="color:#64748b">${esc(t.ifcType)}${t.storey ? ' · ' + esc(t.storey) : ''}</div>` : ''}
             ${t.guid ? `<div style="color:#64748b;font-family:monospace;font-size:11px">${esc(t.guid)}${t.guid2 ? '<br>' + esc(t.guid2) : ''}</div>` : ''}
@@ -755,11 +820,10 @@ export function createIssueUi(ctx) {
     const id = c.id;
     const rerender = opt.rerender || (() => {});
     box.querySelectorAll('.mcc-tabs button').forEach((b) => b.onclick = () => {
-      if (b.dataset.tab === '3d') ctx.onView(c);
-      rerender(b.dataset.tab);
+      rerender(b.dataset.tab, b.dataset.tab === '3d' ? ctx.onView(c) !== false : true);
     });
     const img = box.querySelector('.mcc-shot');
-    if (img) img.onclick = () => { const z = document.createElement('div'); z.className = 'mcc-zoom'; z.innerHTML = `<img src="${c.shot}">`; z.onclick = () => z.remove(); document.body.appendChild(z); };
+    if (img) img.onclick = () => { const z = document.createElement('div'); z.className = 'mcc-zoom'; z.innerHTML = `<img src="${esc(c.shot)}">`; z.onclick = () => z.remove(); document.body.appendChild(z); };
     bindDate(box);
     // The panel is not drawn again while a field has the focus, so what depends on the change is updated here.
     const repaint = () => {
@@ -789,8 +853,9 @@ export function createIssueUi(ctx) {
       let v = el.value.trim();
       if (k === 'notify') v = v.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
       if (k === 'deadline') { v = parseDate(v); if (v === null) { ctx.toast?.('Type the deadline as day/month/year, for example 02/05/2026.', 'warn'); return; } }
-      if (k === 'title' && !v) { el.value = c.title; return; }
-      if (JSON.stringify(v) === JSON.stringify(k === 'notify' ? (c.notify || []) : (c[k] || ''))) return;
+      const now = cm.threads().find((x) => x.id === id) || c; // c is from when the panel was drawn: a second change must be compared with the first
+      if (k === 'title' && !v) { el.value = now.title; return; }
+      if (JSON.stringify(v) === JSON.stringify(k === 'notify' ? (now.notify || []) : (now[k] || ''))) return;
       await cm.update(id, { [k]: v });
       repaint();
       if (k === 'status' || k === 'notify') { const cur = cm.threads().find((x) => x.id === id); if (cur && (cur.notify || []).length && k === 'status') ctx.toast?.(`Status changed. Notify ${cur.notify.join(', ')}: click ✉ E-mail to send them a note.`, 'info', 5000); }
@@ -802,7 +867,7 @@ export function createIssueUi(ctx) {
     box.querySelectorAll('[data-do]').forEach((b) => b.addEventListener('click', async () => {
       const k = b.dataset.do;
       if (k === 'comment') send();
-      else if (k === 'view') ctx.onView(c);
+      else if (k === 'view') { if (ctx.onView(c) !== false) opt.onShown?.(); }
       else if (k === 'jump') ctx.onJump?.(c);
       else if (k === 'delete') { if (confirm(`Delete issue #${c.no} for everyone?`)) { await cm.update(id, { deleted: true }); opt.onDeleted?.(); } }
       else if (k === 'editdesc') {
@@ -847,12 +912,13 @@ export function createIssueUi(ctx) {
         <textarea data-n="text" placeholder="What is the problem? What should be done?">${esc(preset.text || '')}</textarea>
         ${shot ? `<label style="display:flex;gap:6px;align-items:center;margin:8px 0 4px"><input type="checkbox" data-n="useShot" checked /> Attach screenshot of the current view</label><img class="mcc-shot" src="${shot}" style="max-height:200px;object-fit:contain" />` : ''}
       </div>
-      <div class="ft"><button class="mcc-link" data-x="no">Cancel</button><button class="mcc-link pri" data-x="ok">Create issue</button></div>`;
+      <div class="ft"><span class="fieldErr" role="alert" style="margin-right:auto"></span><button class="mcc-link" data-x="no">Cancel</button><button class="mcc-link pri" data-x="ok">Create issue</button></div>`;
     document.body.appendChild(d);
     d.showModal();
     const q = (n) => d.querySelector(`[data-n="${n}"]`);
     q('title').focus();
     bindDate(d);
+    for (const ev of ['input', 'change']) d.addEventListener(ev, (e) => { if (e.target.classList.contains('bad')) { e.target.classList.remove('bad'); d.querySelector('.fieldErr').textContent = ''; } });
     return new Promise((resolve) => {
       const close = (r) => { d.close(); d.remove(); resolve(r); };
       d.querySelector('[data-x=no]').onclick = () => close(null);
@@ -860,6 +926,8 @@ export function createIssueUi(ctx) {
       d.querySelector('[data-x=ok]').onclick = async () => {
         const title = q('title').value.trim(), by = q('by').value.trim(), deadline = parseDate(q('deadline').value);
         const bad = [['title', !title], ['by', !by], ['deadline', deadline === null]].filter(([n, no]) => { q(n).classList.toggle('bad', no); return no; });
+        const say = { title: 'Type a title.', by: 'Type your name in Created by.', deadline: 'Deadline: type a date that exists, as day/month/year, for example 02/05/2026.' };
+        d.querySelector('.fieldErr').textContent = bad.length ? say[bad[0][0]] : '';
         if (bad.length) { q(bad[0][0]).focus(); return; }
         if (by !== cm.user()) cm.setUser(by);
         const r = await cm.add({
@@ -920,7 +988,8 @@ export function createIssueUi(ctx) {
     det.innerHTML = barHtml(cm).replace('mcc-bar', 'mcc-bar" style="margin:-12px -14px 10px') + detailHtml(c, { tab: ui.tab });
     bindBar(det, cm);
     bindDetail(det, c, {
-      rerender: (tab) => { ui.tab = tab; if (tab === '3d') closeTable(); else renderDet(det, cm.threads().find((x) => x.id === c.id)); },
+      onShown: closeTable,
+      rerender: (tab, shown) => { ui.tab = tab; if (tab === '3d' && shown) closeTable(); else renderDet(det, cm.threads().find((x) => x.id === c.id)); },
       onDeleted: () => { ui.sel = null; }
     });
   }

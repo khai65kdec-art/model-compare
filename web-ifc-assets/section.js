@@ -571,6 +571,11 @@ export function createSection(ctx0) {
       p.caps.geometry = new LineSegmentsGeometry();
     }
     if (out.length >= 6) p.caps.geometry.setPositions(new Float32Array(out));
+    const quiet = !!state.focusOn; // a clicked change is shown: thin grey cut lines, so its own colours stand out
+    p.caps.material.color.setHex(quiet ? 0x94a3b8 : 0xfacc15);
+    p.caps.material.linewidth = quiet ? 1 : 2.2;
+    p.caps.material.opacity = quiet ? 0.45 : 1;
+    p.caps.material.transparent = quiet;
     p.caps.material.clippingPlanes = clip.planes.filter((pl) => pl !== p.plane);
     p.caps.material.needsUpdate = true;
     p.caps.visible = p.enabled && out.length >= 6;
@@ -643,7 +648,7 @@ export function createSection(ctx0) {
   }
   function placeBoxUi(w, h) {
     makeBoxUi();
-    const on = clip.boxOn && !clip.box.isEmpty();
+    const on = clip.boxOn && !clip.box.isEmpty() && !ctx.isAutoBox?.(); // the box of a clicked change follows the clicks, it has no handles
     const all = [...boxUi.faces, boxUi.move, boxUi.rot];
     if (!on) { for (const b of all) b.style.display = 'none'; return; }
     const { c, half, q } = boxFrame();

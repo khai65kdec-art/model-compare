@@ -54,7 +54,8 @@ export async function readSnapshotFile(file, onProgress) {
   const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
 
   const bad = () => new Error('This is not a valid snapshot file (it could not be read).');
-  let buf = '', raw = null, types = null;
+  const cutOff = () => new Error('The snapshot file is incomplete (it may still be syncing, or the copy was cut off).');
+  let buf = '', raw = null, types = null, whole = false; // whole: read in one piece, without the element reader below
   const elements = [];
   // header: everything before "elements":[ (it cannot occur inside a JSON string, where quotes are escaped)
   for (;;) {
@@ -69,13 +70,15 @@ export async function readSnapshotFile(file, onProgress) {
     if (done) {
       try { raw = JSON.parse(buf); } catch (_) { throw bad(); }
       buf = '';
+      whole = true;
       break;
     }
     if (buf.length > 256e6) throw bad();
   }
   if (!raw || raw.format !== 'mcsnap') throw new Error('Not a Model Compare snapshot file.');
   if (raw.formatVersion > 2) throw new Error('This snapshot was made by a newer add-in. Update Model Compare.');
-  if (Array.isArray(raw.elements) && raw.elements.length) { elements.push(...raw.elements); }
+  if (!Array.isArray(raw.elements)) throw cutOff(); // a header alone would read as a model where everything was deleted
+  if (raw.elements.length) { elements.push(...raw.elements); }
   types = raw.types || null;
 
   const add = (txt) => {
@@ -122,7 +125,7 @@ export async function readSnapshotFile(file, onProgress) {
     buf += value;
     if (onProgress && elements.length - lastReport > 2000) { lastReport = elements.length; onProgress(total ? Math.min(1, readBytes / total) : 0, elements.length); await new Promise((r) => setTimeout(r, 0)); }
   }
-  if (!ended && depth !== 0) throw new Error('The snapshot file is incomplete (it may still be syncing, or the copy was cut off).');
+  if (!ended && !whole) throw cutOff();
   try { reader.cancel(); } catch (_) { /* ignore */ }
   raw.elements = elements;
   delete raw.types;
@@ -348,6 +351,7 @@ export function snapshotToParsed(raw, origin, skipLinks, opts = {}) {
       uid: e.uid || '',
       lk: e.lk || '',
       ...(e.tm ? { tm: e.tm, tf: !!e.tf } : null),
+      ...(e.tb ? { tb: e.tb, tbOnly: !!e.tbOnly } : null),
       name,
       ifcType: String(e.cat || 'ELEMENT').toUpperCase(),
       storey: e.level || '(No storey)',
@@ -443,12 +447,17 @@ function turner([c, s], shift, hasShapes) {
     if (!Array.isArray(b) || b.length !== 6 || !b.every(Number.isFinite)) return;
     const lo = [Math.min(b[0], b[3]), Math.min(b[1], b[4]), Math.min(b[2], b[5])];
     const d = [Math.abs(b[3] - b[0]), Math.abs(b[4] - b[1]), Math.abs(b[5] - b[2])];
+    // The box turned as a box. A scan without 3D knows nothing better, and a turned box is larger than the turned shape,
+    // so that is what the other scan is compared with (compare.js).
+    const xs = [0, d[0]].flatMap((u) => [0, d[1]].map((v) => c * (lo[0] + u) - s * (lo[1] + v) + shift[0])), ys = [0, d[0]].flatMap((u) => [0, d[1]].map((v) => s * (lo[0] + u) + c * (lo[1] + v) + shift[1]));
+    o.tb = [Math.min(...xs), Math.min(...ys), lo[2] + shift[2], Math.max(...xs), Math.max(...ys), lo[2] + d[2] + shift[2]];
     let t;
     if (o.mv && o.mi && o.mv.length >= 9) {
       t = meshes.get(o.mv);
       if (!t) meshes.set(o.mv, t = turnMesh(o.mv));
       o.mv = t.mv;
     } else {
+      o.tbOnly = true;
       // thin parts get some thickness, like in snapshotToParsed (the drawn box only)
       const k = d.map((v) => Math.max(MIN_BOX_MM, Math.round(v))), key = k.join('x');
       const draw = !hasShapes || o.nm; // without a shape in a file with 3D nothing is drawn
@@ -612,7 +621,7 @@ export function mergeSnapshots(list) {
       if (only && w.link !== only) continue;
       off.push({ ...w, link: only ? label : w.link ? `${label} \u203a ${w.link}` : label });
     }
-    if ((raw.takenAt || '') > takenAt) takenAt = raw.takenAt;
+    if ((Date.parse(raw.takenAt) || 0) > (Date.parse(takenAt) || 0)) takenAt = raw.takenAt;
     if (raw.includesMesh) includesMesh = true;
     if (i === 0) shared = raw.shared || null;
   });
@@ -628,10 +637,60 @@ export function mergeSnapshots(list) {
   return { raw, notes };
 }
 
+/**
+ * Old and new snapshots of several models as two snapshots, so Compare works on them unchanged. A model is placed the same
+ * way on both sides (as its new scan says): it is compared in its own coordinates, and a project base point that was
+ * moved in between is not a change of every element.
+ * @param units [{ label, a: old raw, b: new raw, onlyKey, foreign }] the first is the reference. onlyKey: linkKey() of the
+ *   linked model to take from the files; without it the model's own elements are taken
+ * @returns { A, B, notes: [{ label, aligned }] }
+ */
+export function mergeForCompare(units) {
+  const all = units.flatMap((u) => [u.b, u.a]);
+  const sharedOf = (u) => u.b.shared || u.a.shared || all.find((x) => x.shared && sameModel(x, u.b))?.shared || null;
+  const ref = units[0], refAt = { shared: sharedOf(ref) };
+  const place = units.map((u, i) => (i === 0 || sameModel(u.b, ref.b) ? { shift: [0, 0, 0], rotDeg: 0 } : alignShift({ shared: sharedOf(u) }, refAt)));
+  const alone = units.length === 1 && !ref.onlyKey; // one model: its elements stay as they are
+  const build = (side) => {
+    const elements = [], off = [];
+    let takenAt = '', includesMesh = false;
+    units.forEach((u, i) => {
+      const raw = u[side], al = place[i];
+      const mine = (link) => (u.onlyKey ? !!link && linkKey(link) === u.onlyKey : !link);
+      const sh = al && al.shift.some((v) => v) ? al.shift : null;
+      const turn = al && Math.abs(al.rotDeg) > TURN_MIN_DEG ? turner(al.cs, al.shift, !!raw.includesMesh) : null;
+      for (const e of dropGiantTriangles(raw.elements, raw.addinVersion)) {
+        if (!mine(e.link)) continue;
+        if (alone) { elements.push(e); continue; }
+        const o = { ...e, link: u.label, tm: u.label, tf: !!u.foreign };
+        if (!raw.includesMesh) o.nm = true;
+        if (turn) turn(o);
+        else if (sh && Array.isArray(e.bbox)) o.bbox = e.bbox.map((v, k) => v + sh[k % 3]);
+        elements.push(o);
+      }
+      for (const w of raw.offWorksets || []) if (mine(w.link)) off.push(alone ? w : { ...w, link: u.label });
+      if ((Date.parse(raw.takenAt) || 0) > (Date.parse(takenAt) || 0)) takenAt = raw.takenAt;
+      if (raw.includesMesh) includesMesh = true;
+    });
+    const raw = ref[side];
+    if (alone) return { ...raw, links: [], skippedHost: false, offWorksets: off, elements, count: elements.length };
+    const title = units.length === 1 ? ref.label : `${units.length} models`;
+    return {
+      format: 'mcsnap', formatVersion: 2, addinVersion: units.map((u) => u[side].addinVersion).sort((x, y) => versionNo(y) - versionNo(x))[0], revitVersion: raw.revitVersion,
+      model: { ...(raw.model || {}), modelKey: `scope:${raw.model?.modelKey || raw.model?.modelGuid || raw.model?.title || ''}`, title, modelName: title },
+      takenAt, takenBy: '', trigger: 'scope', note: '', units: 'mm', space: 'revit-internal', includesLinks: true, includesMesh, skippedHost: true,
+      count: elements.length, links: units.map((u) => u.label), offWorksets: off, shared: refAt.shared, scope: units.map((u) => u.label), team: units.map((u) => ({ label: u.label, takenAt: u[side].takenAt })), elements
+    };
+  };
+  return { A: build('a'), B: build('b'), notes: units.map((u, i) => ({ label: u.label, aligned: !!place[i] })) };
+}
+
 /** "2026-12-19T09:30:00+08:00" -> "19 Dec 2026 09:30" (as written, no time-zone conversion). */
+/** When a snapshot was taken, on the clock of this computer: the same moment reads the same in every window. */
 export function fmtTaken(iso) {
-  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(iso || '');
-  if (!m) return iso || '';
-  const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(m[2]) - 1];
-  return `${Number(m[3])} ${mon} ${m[1]} ${m[4]}:${m[5]}`;
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(iso || '')) return iso || '';
+  const d = new Date(iso), p = (n) => String(n).padStart(2, '0');
+  if (isNaN(d)) return iso;
+  const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
+  return `${d.getDate()} ${mon} ${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }

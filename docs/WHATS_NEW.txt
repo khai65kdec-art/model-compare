@@ -1,15 +1,28 @@
 # Shown by Install-ModelCompare.exe after installing. Short: at most 8 lines a version, one sentence each, for users.
 # Heading = version of the add-in (the number Revit shows after Reload). Newest first. The full list is CHANGELOG.md.
 
+## 2.14.2
+- Compare finds openings that moved inside a wall or floor (both snapshots need 3D shapes).
+- An element deleted and drawn again in the same place is one change, Replaced, not one deleted and one added.
+- Tick the changes you have reviewed (key R): a counter, the next one not reviewed, and Hide. Kept in this browser only.
+
+## 2.14.1
+- An issue made in Clash can be opened in View and Compare (it was an empty screen and the computer became slow), and the other way round.
+- Unload a model you do not need now (Models, above the list) to make the page lighter; Reload brings it back.
+- Clash: no more false clashes in buildings that are not parallel to the axes.
+- Clash statuses and issues with pictures are no longer lost when the browser storage is full.
+- Compare never uses another snapshot than the one you chose, and says so when a file is damaged.
+- An unloaded link is left out of a snapshot instead of being shown as deleted.
+- Jump to Revit warns when the open model is not the one of the web page.
+
 ## 2.14.0
 - Jump to Revit looks from the same side as the web, also from an issue.
 - Show in Web always boxes the element you picked, not an old or much larger Section Box.
 - Section Box arrows and cuts always follow the mouse.
-- Clash: a model that is in both files is counted once, no more thousands of false clashes.
+- Clash: every open model goes to its own discipline, and a run starts with an overview by models, level and type that filters the list.
 - Issues: who created it, who fixes it, Approve / Reject, dates as day/month/year.
-- Project window (Settings > Project): models, people and activity.
-- Compact screen, and detail level Coarse / Medium / Fine for heavy models.
-- Compare: snapshots with different models ticked no longer show a whole building as deleted.
+- Project window (Settings > Project), compact screen, detail level Coarse / Medium / Fine.
+- Compare one model, several models or the whole project; click a change to get a Section Box around it.
 
 ## 2.13.0
 - Clash on Revit snapshots follows the same rules as on IFC files.

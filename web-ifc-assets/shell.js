@@ -79,7 +79,9 @@ export function initShell(c) {
     show: showMain,
     ready: frameReady,
     // IFC files already open in Compare / View, offered in Clash as "Use an open model"
-    loadedFiles: () => { try { return cfg.loadedFiles?.() || []; } catch (_) { return []; } }
+    loadedFiles: () => { try { return cfg.loadedFiles?.() || []; } catch (_) { return []; } },
+    unload: (part) => cfg.unload?.(part), // a model unloaded in Clash is unloaded in Compare / View too
+    clash: null // set by the Clash page: { unload(keys) }
   };
   const link = document.querySelector('#modeSw a[href*="clash"]');
   if (link) link.addEventListener('click', (e) => { e.preventDefault(); openClash(); });

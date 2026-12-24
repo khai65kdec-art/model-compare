@@ -176,7 +176,9 @@ html[data-theme="dark"] #busy .bar2 { background: #2a3648; }
 html[data-theme="dark"] .spinner { border-color: #2a3648; border-top-color: var(--accent); }
 html[data-theme="dark"] #toast,
 html[data-theme="dark"] #measureInfo { background: #2a3648; }
-html[data-theme="dark"] .boxTool { background: var(--panel); }
+html[data-theme="dark"] .boxTool { background: var(--panel); color: #e2e8f0; border-color: #94a3b8; }
+.fieldErr { color: #b91c1c; font-size: 12px; }
+html[data-theme="dark"] .fieldErr { color: #fca5a5; }
 html[data-theme="dark"] .spl { background: var(--bg); }
 html[data-theme="dark"] .spl:hover, html[data-theme="dark"] .spl:focus-visible, html[data-theme="dark"] .spl.drag { background: var(--accent); }
 html[data-theme="dark"] aside.floating { border-color: #4a5a74 !important; }
@@ -270,6 +272,20 @@ html[data-theme="dark"] .oldNote { background: #3b3512; border-color: #6b5e1a; c
 .vt .vtN { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .vt .vtOnly { visibility: hidden; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 5px; font-size: 10px; padding: 0 5px; height: 18px; cursor: pointer; }
 .vt .vtRow:hover .vtOnly, .vt .vtOnly:focus { visibility: visible; }
+.mmModels { width: 300px; }
+.ldRow { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 10px; }
+.ldRow + .ldRow { border-top: 1px solid var(--line); }
+.ldN { flex: 1; min-width: 0; }
+.ldN b { display: block; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.3; }
+.ldN small { color: var(--muted); font-size: 11px; }
+.ldRow.off b { opacity: .6; }
+.mmPop.mmModels .ldB:not(#x) { border: 1px solid var(--line); background: var(--panel); padding: 3px 9px; min-width: 62px; justify-content: center; }
+.mmPop.mmModels .ldRow.off .ldB:not(#x) { border-color: var(--accent); color: var(--accent); }
+.mmModels p { margin: 6px 10px 4px; font-size: 11px; line-height: 1.4; color: var(--muted); }
+#mmModels.some { border-color: var(--accent); color: var(--accent); }
+#byModel tr.away td.nm { opacity: .55; font-style: italic; }
+.parkNote { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.parkNote span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .vt .vtEmpty { padding: 8px 10px; color: var(--muted); font-size: 12px; }
 
 /* discipline dots in the visibility tree + colour legend (same palette as discipline-colors.js, per theme) */
@@ -316,12 +332,11 @@ html[data-theme="dark"] #discLegend { background: rgba(21,28,40,.94); }
 #search { flex: 1; min-width: 0; }
 body.view-mode .mmPop .cmpOnly { display: none !important; }
 #hudTop { z-index: 12; }
-/* change counts: one row of chips */
-.stats { display: flex !important; flex-wrap: wrap; gap: 2px !important; }
+/* change counts: two rows of three chips */
+.stats { display: grid !important; grid-template-columns: repeat(3, 1fr) !important; gap: 2px !important; }
 .stat { flex: 1 1 auto; justify-content: center !important; gap: 3px; padding: 3px 2px !important; font-size: 11px !important; white-space: nowrap; }
 .stat .dot { margin-right: 2px !important; width: 7px; height: 7px; }
 .stat[data-status="unchanged"] { flex: 0 1 auto; }
-.stat[data-status="unchanged"] .dot { margin-right: 0 !important; }
 /* snapshot manager: small text stays readable (4.5:1) on selected rows, grey badges and the dark accent */
 html[data-theme="light"] #snapMgr { --muted: #4f5e74; }
 html[data-theme] #snapMgr .badge.new { background: #15803d; color: #fff; }
@@ -329,3 +344,61 @@ html[data-theme="light"] #snapMgr .chip.b i { color: #15803d; }
 html[data-theme="dark"] #snapMgr .badge:not(.grey):not(.new) { color: #0d131c; }
 html[data-theme="dark"] #snapMgr .chip.a i { color: #f87171; }
 html[data-theme="dark"] #snapMgr .chip.b i { color: #4ade80; }
+
+/* Compare several models: changes per model, IFC pairs */
+:is(#byModel, #overview) { max-height: 190px; overflow: auto; padding-top: 0 !important; --c-add: #15803d; --c-del: #b91c1c; --c-geo: #a16207; --c-rep: #be185d; --c-par: #6d28d9; --c-zero: #64748b; }
+html[data-theme="dark"] :is(#byModel, #overview) { --c-add: #4ade80; --c-del: #f87171; --c-geo: #fbbf24; --c-rep: #f472b6; --c-par: #c4b5fd; --c-zero: #94a3b8; }
+:is(#byModel, #overview)[hidden] { display: none; }
+:is(#byModel, #overview) table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; font-variant-numeric: tabular-nums; }
+:is(#byModel, #overview) th { position: sticky; top: 0; background: var(--panel); color: var(--c-zero); font-size: 11px; font-weight: 600; text-align: right; padding: 6px 4px 4px; }
+:is(#byModel, #overview) th:first-child { text-align: left; }
+:is(#byModel, #overview) th:nth-child(n+2) { width: 42px; }
+#byModel th:nth-child(n+2) { width: 37px; padding-left: 0; padding-right: 3px; }
+:is(#byModel, #overview) td { text-align: right; padding: 5px 4px; border-top: 1px solid var(--line); font-weight: 600; }
+:is(#byModel, #overview) td.nm { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+:is(#byModel, #overview) tr[data-model] { cursor: pointer; }
+:is(#byModel, #overview) tr[data-model]:hover td { background: var(--hover, rgba(100,116,139,.12)); }
+:is(#byModel, #overview) tr.on td { background: var(--accent-soft); }
+:is(#byModel, #overview) tr.on td.nm { box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; }
+:is(#byModel, #overview) tr[data-model]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:is(#byModel, #overview) .c-added { color: var(--c-add); } :is(#byModel, #overview) .c-deleted { color: var(--c-del); } :is(#byModel, #overview) .c-mod_geom { color: var(--c-geo); } :is(#byModel, #overview) .c-replaced { color: var(--c-rep); } :is(#byModel, #overview) .c-mod_param { color: var(--c-par); }
+:is(#byModel, #overview) .c-0 { color: var(--c-zero); font-weight: 400; }
+/* Clash: the same table, counts by models / level / element types */
+#overview { max-height: 230px; flex: none; }
+#overview .ovSeg { position: sticky; top: 0; z-index: 1; display: flex; gap: 2px; align-items: center; background: var(--panel); padding-top: 6px; }
+#overview .ovSeg button { border: 0; background: transparent; color: var(--c-zero); font: inherit; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 6px; cursor: pointer; }
+#overview .ovSeg button.on { background: var(--accent-soft); color: var(--accent); }
+#overview .ovSeg button.set::after { content: '\2022'; margin-left: 4px; }
+#overview .ovSeg .clr { margin-left: auto; text-decoration: underline; }
+#overview th { top: 28px; }
+#overview th:nth-child(2) { width: 54px; } #overview th:nth-child(3) { width: 58px; }
+#overview td.nm { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+.byModelSum th:nth-child(n+2), .byModelSum td:nth-child(n+2) { width: 44px; text-align: right; }
+#ifcScope { width: min(820px, 94vw); }
+#ifcScope .ifcBtns { display: flex; gap: 8px; margin: 10px 0; }
+#ifcScope .ifcT { width: 100%; border-collapse: collapse; table-layout: fixed; }
+#ifcScope .ifcT th { text-align: left; font-size: 12px; padding: 4px; } #ifcScope .ifcT th:first-child { width: 28px; }
+#ifcScope .ifcT td { padding: 4px; border-top: 1px solid var(--line); }
+#ifcScope .ifcT select { width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 5px 6px; font: inherit; }
+#ifcScope .ifcT input { width: 15px; height: 15px; }
+#ifcScope .ifcT tr.off select { opacity: .75; }
+
+/* a clicked change: which colour is new, which is old */
+.focusKey { align-items: center; gap: 5px; padding: 4px 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 12px; font-weight: 600; }
+.focusKey i { width: 11px; height: 11px; border-radius: 3px; box-sizing: border-box; }
+.focusKey i.new { background: #f59e0b; }
+.focusKey i.old { margin-left: 6px; border: 2px solid #dc2626; background: rgba(239, 68, 68, .3); }
+html[data-theme="dark"] .focusKey i.old { border-color: #f87171; }
+
+/* reviewed changes: a tick per row and one line below the list */
+.li .rv { flex: none; align-self: stretch; display: grid; place-items: center; width: 22px; margin: -4px -4px -4px -6px; cursor: pointer; }
+.li .rv input { margin: 0; width: 15px; height: 15px; cursor: pointer; accent-color: #15803d; }
+.li.seen .n { font-weight: 400; color: var(--muted); }
+.li.seen .badge { opacity: .55; }
+#rvNav { font-size: 12px; }
+#rvNav label { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
+#rvNav .btn { white-space: nowrap; }
+#rvNav .rvCount { flex: 1; min-width: 0; display: grid; gap: 3px; }
+#rvNav .rvCount b { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#rvNav .rvCount > i { display: block; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+#rvBar { display: block; height: 100%; width: 0; background: #16a34a; }
