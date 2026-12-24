@@ -23,15 +23,16 @@ const server = http.createServer((req, res) => {
   res.end(fs.readFileSync(file));
 });
 
-// where the elements are in the 3D view (px), checked by eye: look at the GIF again after a change to the layout or the camera
+// where the elements are in the 3D view (px), checked by eye: look at the GIF again after a change to the layout or the camera.
+// Everything outside the 3D view is measured in the page.
+const DUCT_BOX = [480, 290, 350, 204];
 const DUCT = [
-  { rect: [465, 275, 400, 245], label: 'Old position', at: [760, 262], to: [692, 384] },
-  { label: 'New position', at: [560, 545], to: [628, 414] },
+  { rect: DUCT_BOX, label: 'Old position (red)', at: [742, 262], to: [700, 396] },
+  { label: 'New position (orange)', at: [560, 560], to: [628, 404] },
 ];
 const CLASH = [
   { rect: [420, 175, 432, 440], label: 'Duct', at: [850, 630], to: [695, 455] },
   { label: 'Beam', at: [470, 185], to: [598, 302] },
-  { rect: [2, 660, 324, 44], label: 'The clash you clicked', at: [560, 682] },
 ];
 const steps = [];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
@@ -45,6 +46,11 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, colorScheme: 'light' });
 
   const box = async (locator) => { const b = await locator.boundingBox(); return [b.x, b.y, b.width, b.height]; };
+  const span = async (rows) => { // one frame around all rows of a list
+    const all = await rows.evaluateAll((l) => l.map((e) => e.getBoundingClientRect()).map((b) => [b.left, b.top, b.right, b.bottom]));
+    const [x, y, x2, y2] = [0, 1, 2, 3].map((k) => Math[k < 2 ? 'min' : 'max'](...all.map((b) => b[k])));
+    return [Math.max(x, 6), y, x2 - Math.max(x, 6), y2 - y];
+  };
   const step = async (title, sub, seconds, spots, crop) => {
     const image = path.join(tmp, `s${steps.length}.png`);
     await page.screenshot({ path: image });
@@ -72,17 +78,22 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   await page.waitForFunction(() => window.__mcState.items?.length, null, { timeout: 120000 });
   await page.waitForTimeout(3000);
   await step('2. Only what changed is in the list', 'The model has 32 elements, 3 of them changed.', 3.5, [
-    { rect: [2, 236, 324, 132], label: '3 changes', at: [470, 302] },
+    { rect: await span(page.locator('.li[data-row]')), label: '3 changes', at: [470, 330] },
   ], [0, 60, 640]);
 
-  const change = (text) => page.getByText(text).filter({ visible: true }).first();
-  await change('Duct:Return Air').click();
+  const duct = page.locator('.li[data-row]', { hasText: 'Duct:Return Air' });
+  await duct.click();
   await page.waitForTimeout(2500);
   const compare = await step('3. Click a change to see what moved', 'The duct is 550 mm lower than before.', 5, [
-    { rect: [2, 323, 324, 46], label: 'The change you clicked', at: [200, 470], to: [160, 376] },
+    { rect: await span(duct), label: 'The change you clicked', at: [200, 480] },
     ...DUCT,
-    { rect: [936, 282, 316, 38], label: 'How far it moved', at: [1080, 400] },
+    { rect: await box(page.locator('#right').getByText(/^ΔX/)), label: 'How far it moved', at: [1090, 400] },
   ]);
+  const done = page.locator('#left button', { hasText: 'and next' });
+  await step('4. Tick it when you have checked it', 'One click (or key R) ticks this change and opens the next one. The counter shows what is left.', 4, [
+    { rect: await box(duct.locator('input')), label: 'Its tick box', at: [480, 420] },
+    { rect: await box(done), label: 'Tick and go to the next', at: [560, 590] },
+  ], [0, 340, 675]);
   await page.click('#modeSw a[href*="clash"]');
   await page.waitForFunction(() => document.getElementById('clashFrame')?.style.visibility === 'visible');
   const clash = page.frames().find((f) => f !== page.mainFrame());
@@ -99,13 +110,15 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   await clash.click('#btnRun');
   await clash.waitForFunction(() => window.__mcClash.clashes?.length > 0, null, { timeout: 60000 });
   await page.waitForTimeout(3000);
-  await step('4. Clash: architecture, structure and MEP against each other', '10 clashes, put together in 8 groups.', 3.5, [
-    { rect: [2, 380, 324, 324], label: 'List of clash groups', at: [560, 650] },
+  await step('5. Clash: architecture, structure and MEP against each other', '10 clashes in 8 groups. Click a row of the table to see only those.', 3.5, [
+    { rect: await box(clash.locator('#left table').filter({ visible: true }).first()), label: 'How many, by models', at: [560, 330] },
   ]);
-  await clash.locator('#left').getByText(/^G007/).first().click();
+  const group = clash.locator('#left').getByText(/^G007/).first();
+  await group.click();
   await page.waitForTimeout(2000);
-  const clashStep = await step('5. Click a clash to see it in its own Section Box', 'Red and green are the two elements that clash.', 5, CLASH);
-  await step('6. Jump to Revit opens the same place in Revit', 'This button needs the Revit add-in; everything else works without it.', 4, [
+  const row = await group.evaluate((e) => { while (e.getBoundingClientRect().height < 38) e = e.parentElement; const b = e.getBoundingClientRect(); return [Math.max(b.left, 6), b.top, b.width - 6, b.height]; });
+  const clashStep = await step('6. Click a clash to see it in its own Section Box', 'Red and green are the two elements that clash.', 5, [...CLASH, { rect: row, label: 'The clash you clicked', at: [560, 672] }]);
+  await step('7. Jump to Revit opens the same place in Revit', 'This button needs the Revit add-in; everything else works without it.', 4, [
     { rect: await box(clash.locator('#btnJump')), label: 'Opens this clash in Revit', at: [1010, 160] },
   ], [740, 0, 540]);
 
@@ -113,15 +126,18 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));
   await page.waitForTimeout(1500);
   await page.getByText('Locations', { exact: true }).filter({ visible: true }).first().click();
   await page.waitForTimeout(2000);
+  const place = page.locator('#left').getByText('L03', { exact: true });
+  const card = await place.evaluate((e) => { while (!/Jump to Revit/.test(e.textContent)) e = e.parentElement; const b = e.getBoundingClientRect(); return [Math.max(b.left, 6), b.top, b.width - 6, b.height]; });
+  const go = await box(page.locator('#left button', { hasText: 'Jump to Revit' }).filter({ visible: true }).last());
   const image = path.join(tmp, 'locations.png');
   await page.screenshot({ path: image });
   await writeStill(browser, { ...compare, title: 'Compare: old and new position of a change', sub: 'The list on the left, the exact offset on the right.' }, path.join(IMG, 'compare.png'));
   await writeStill(browser, { ...clashStep, title: 'Clash: one group at a time', sub: 'Red and green are the two elements that clash.' }, path.join(IMG, 'clash.png'));
   // the marked place is the one that the 3D view shows (the duct)
   await writeStill(browser, { image, crop: [0, 50, 1000], title: 'Locations: changes grouped by place', sub: 'Each place has its own Section Box and Jump to Revit button.', spots: [
-    { rect: [6, 335, 318, 70], label: 'One place', at: [90, 500], to: [50, 414] },
-    { rect: [98, 376, 98, 24], label: 'Opens it in Revit', at: [270, 565], to: [155, 409] },
-    { rect: [465, 275, 400, 245], label: 'The same place in 3D', at: [690, 580] },
+    { rect: card, label: 'One place', at: [90, 500], to: [50, card[1] + card[3] + 8] },
+    { rect: go, label: 'Opens it in Revit', at: [270, 565], to: [go[0] + go[2] / 2, go[1] + go[3] + 8] },
+    { rect: DUCT_BOX, label: 'The same place in 3D', at: [690, 580] },
   ] }, path.join(IMG, 'locations.png'));
   await writeGif(browser, steps, path.join(IMG, 'demo.gif'));
   await browser.close();

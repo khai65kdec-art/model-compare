@@ -11,6 +11,8 @@
 
 No admin rights. For Revit 2020 to 2027 on Windows 10 or 11.
 
+**New here?** Step-by-step guide, one picture per step: [English](docs/GUIDE.md) ([PDF](docs/ModelCompare_UserGuide.pdf)) · [Tiếng Việt](docs/HUONG_DAN.md) ([PDF](docs/ModelCompare_HuongDan.pdf))
+
 **Tiếng Việt:** bấm link tải ở trên, bấm chuột phải vào file zip, chọn **Extract All**, rồi bấm đúp **Install-ModelCompare.bat** trong thư mục mới (file duy nhất nằm ngoài, thư mục `data` chứa dữ liệu). Sau đó mở Revit, vào **Add-Ins > Model Compare**; nếu Revit đang mở sẵn khi cập nhật thì bấm **Reload**.
 
 <!-- Demo slot, keep it 15 to 30 seconds and under 10 MB.
@@ -19,14 +21,14 @@ No admin rights. For Revit 2020 to 2027 on Windows 10 or 11.
                                        Compare, Jump to Revit. Use a sample model only (no project or company names),
                                        crop to 1280x720, then writeGif() in scripts/demo-frames.cjs.
      Style: dim everything except the point of the step, and give each red frame an arrow and a short label. -->
-<img src="docs/images/demo.gif" alt="Web app with the sample files: compare two versions, click a change to see the old and new position, then run a clash check" width="960">
+<img src="docs/images/demo.gif" alt="Web app with the sample files: compare two versions, click a change to see the old and new position, tick it when checked, then run a clash check" width="960">
 
-- **Jump to Revit** (the main feature): one click on a change opens a 3D view in Revit with the Section Box already around the element, found by its GUID / UniqueId.
+- **Jump to Revit** (the main feature): one click on a change opens a 3D view in Revit, seen from the same side, with the Section Box already around the element, found by its GUID / UniqueId.
 - **Reviewed ticks**: tick each change you have looked at (key R), with a counter and the next one not reviewed.
 - **Compare** one model, several models or the whole project, each with its own older version. Finds openings moved inside a wall; an element drawn again in the same place is one change, **Replaced**.
 - **Unload / Reload** a model you do not need now, to keep the page light.
 - Compare two IFC files, or two Revit **snapshots** (no IFC export needed, also for cloud models). Snapshots are kept per project and model, taken only when you press **Snapshot**.
-- **Team view**: the newest snapshot of every discipline (ARC, C&S, ME, ...) of a project opens together as one picture, lined up by shared coordinates. Everybody saves snapshots of their own model into one shared folder.
+- **Team view**: the newest snapshot of every discipline (ARC, C&S, ME, ...) of a project opens together as one picture, lined up by shared coordinates. Everyone saves snapshots of their own model into one shared folder.
 - **Show in Web**: select elements in Revit and see them in the web app, inside a Section Box around them.
 - Updates without closing Revit: **Reload** and **Check for Updates** load a new add-in version while Revit and your model stay open.
 - **Detail level**: Coarse, Medium or Fine shapes in the 3D view, so heavy models turn more smoothly. Results do not change.
@@ -54,7 +56,6 @@ No admin rights. For Revit 2020 to 2027 on Windows 10 or 11.
 
 **Prefer the full folder, or no Revit?** `ModelCompare_<version>.zip` on the [release page](../../releases/latest) has the same files: extract it into a folder that you keep and run `Install-ModelCompare.bat`, or `Start-WebApp.bat` to use the web app without Revit (http://localhost:48592/app, sample files in `examples/Substation/`). The add-in uses this zip to update itself.
 
-**Beginner guide (PDF):** [English](https://github.com/khai65kdec-art/model-compare/raw/main/docs/ModelCompare_UserGuide.pdf) · [Tiếng Việt](https://github.com/khai65kdec-art/model-compare/raw/main/docs/ModelCompare_HuongDan.pdf). Written for 1.4.0: skip its install pages and use the steps above.
 
 ## Upgrading
 Versions are `vX.Y.Z`: Z is a fix, Y adds features, X can break something (snapshots, settings). The release notes say when you have to do more than update.
@@ -71,16 +72,16 @@ Your snapshots, settings and shared issue folders stay where they are. Old snaps
 ## Try it in one minute (sample files)
 `examples/Substation/` has a small synthetic 2-storey substation (made by `examples/make-substation.py`, no real project data):
 - **Compare**: file A `Substation_MEP.ifc`, file B `Substation_MEP_rev2.ifc`. You get 3 geometry changes (a transformer, a light fitting, a duct).
-- **Clash**: open the **Clash** tab, add `Substation_ARC.ifc`, `Substation_CST.ifc`, `Substation_MEP.ifc` with **＋ > Add IFC** on their own discipline lines and press **Run clash tests**. You get 10 clashes in 8 groups.
+- **Clash**: open the **Clash** tab, add `Substation_ARC.ifc`, `Substation_CST.ifc`, `Substation_MEP.ifc` with **＋ > Add IFC file(s)** on their own discipline lines and press **Run clash tests**. You get 10 clashes in 8 groups, with a table by models, level and type.
 
-<img src="docs/images/compare.png" alt="Compare: a duct that moved down, old position in red, new position in blue, with the exact offset" width="960">
+<img src="docs/images/compare.png" alt="Compare: a duct that moved down, old position in red, new position in orange, with the exact offset" width="960">
 
 <img src="docs/images/locations.png" alt="Locations: changes grouped by place, each with Section Box and Jump to Revit" width="960">
 
 <img src="docs/images/clash.png" alt="Clash: a duct through a concrete beam, shown inside its Section Box" width="960">
 
 ### Jump to Revit
-<img src="docs/images/demo-jump-revit.gif" alt="Snapshot in Revit, compare in the web app, Jump to Revit opens a 3D view with a Section Box around the change" width="960">
+<img src="docs/images/demo-jump-revit.gif" alt="Snapshot in Revit, compare in the web app, Jump to Revit opens a 3D view with a Section Box around the changed column" width="960">
 
 Revit 2026 with a sample model: a column was moved by 2 m between two snapshots.
 
@@ -92,14 +93,15 @@ Revit 2026 with a sample model: a column was moved by 2 m between two snapshots.
 - Jump looks an element up directly by its id (not yet timed on a real project). When an element cannot be found that way (IFC without element ids), the add-in reads the whole model and links first, about 30 s or more.
 
 **What it does not do**
-- Geometry changes are found by size, position, volume and area, not by exact surface.
+- Geometry changes are found by position, size, volume and area, and by the shape itself when both snapshots have **3D shapes** (or both are IFC). Differences under 5 mm between shapes in snapshots (20 mm when they come from different add-in versions) are not shown.
+- Reviewed ticks are kept in your browser only, colleagues do not see them.
 - Comparing a snapshot with an IFC file compares data, added and deleted elements only.
 - CAD links and imports are not compared, only Revit model elements.
 - Clash needs 3D shapes: a snapshot taken with 3D shapes off finds far too many.
 - No automatic snapshot: one is taken only when you press **Snapshot**. No batch or command-line mode.
 - Windows only for the add-in; Chrome or Edge only for the web app. One Revit session at a time holds the connection (port 48591).
 
-**Not yet verified in real Revit:** Jump from Team view, rotation of models with another project north, host and links together in Revit 2025 and older, older cloud versions from Version history, and UniqueId stability across cloud versions.
+**Not yet verified in real Revit:** the new viewing direction of Jump in every Revit version, Jump from Team view, rotation of models with another project north, host and links together in Revit 2025 and older, older cloud versions from Version history, and UniqueId stability across cloud versions.
 
 ## How it works
 ```mermaid
@@ -112,7 +114,7 @@ flowchart LR
   F --> E
 ```
 
-Two parts: the web app (open source, this repository) and the Revit add-in (closed source, in the release zip). The add-in is a small loader plus a core that can be replaced while Revit is open.
+Two parts: the web app (open source, this repository) and the Revit add-in (closed source, in the download). The add-in is a small loader plus a core that can be replaced while Revit is open.
 
 ```mermaid
 flowchart LR
@@ -132,7 +134,9 @@ flowchart LR
 The web app is plain ES modules with no build step and works offline. Everything except Jump, Colorize and Snapshots works without the add-in. The add-in answers only the Model Compare page on your own PC; a copy of the page opened from disk (`ModelCompare.html`) asks once for the connection code shown in **Bridge Status**.
 
 ## Documentation
-[docs/GUIDE.md](docs/GUIDE.md) (English) · [docs/HUONG_DAN.md](docs/HUONG_DAN.md) (Tiếng Việt) · [Beginner guide (PDF)](docs/ModelCompare_UserGuide.pdf) · [PDF cho người mới](docs/ModelCompare_HuongDan.pdf) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
+- Step by step, with pictures: [English](docs/GUIDE.md) · [Tiếng Việt](docs/HUONG_DAN.md) (also as PDF: [English](docs/ModelCompare_UserGuide.pdf) · [Tiếng Việt](docs/ModelCompare_HuongDan.pdf))
+- Every feature in detail: [English](docs/GUIDE_DETAILS.md) · [Tiếng Việt](docs/HUONG_DAN_CHI_TIET.md)
+- What is new: [docs/CHANGELOG.md](docs/CHANGELOG.md)
 
 ## Tests
 `for f in tests/*.test.mjs; do node --test $f; done`, see [tests/README.md](tests/README.md).
