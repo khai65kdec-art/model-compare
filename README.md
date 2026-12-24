@@ -2,16 +2,7 @@
 
 **See what changed between two versions of a Revit model, then jump straight to it in Revit.** Compare two IFC files (or two Revit snapshots), click a changed element, and the add-in opens a 3D view with a Section Box around it. No more hunting.
 
-## [⬇ Download the installer](https://github.com/khai65kdec-art/model-compare/releases/latest/download/Install-ModelCompare.zip)
-
-1. Click the link above, open the downloaded zip and double-click **Install-ModelCompare.exe** in it.
-2. Wait for **Installed** or **Updated**, then click **Close**.
-3. Open Revit, choose **Always Load** if it asks, and click **Add-Ins > Model Compare**.
-
-One file in the zip, no admin rights. For Revit 2020 to 2027 on Windows 10 or 11.
-If Windows shows "Windows protected your PC" (the file is not code-signed yet): **More info > Run anyway**.
-
-**Tiếng Việt:** bấm link tải ở trên, mở file zip vừa tải, bấm đúp **Install-ModelCompare.exe** bên trong, thấy báo **Installed** là xong. Mở Revit, vào **Add-Ins > Model Compare**. Nếu Windows hiện bảng xanh thì bấm **More info > Run anyway**.
+**Beginner guide (PDF, English):** [download](https://github.com/khai65kdec-art/model-compare/raw/main/docs/ModelCompare_UserGuide.pdf) · **Hướng dẫn cho người mới (PDF, tiếng Việt):** [tải về](https://github.com/khai65kdec-art/model-compare/raw/main/docs/ModelCompare_HuongDan.pdf)
 
 <!-- Demo slot, keep it 15 to 30 seconds and under 10 MB.
      docs/images/demo.gif              web app with the sample files: run  node scripts/make-demo-gif.cjs
@@ -22,14 +13,10 @@ If Windows shows "Windows protected your PC" (the file is not code-signed yet): 
 <img src="docs/images/demo.gif" alt="Web app with the sample files: compare two versions, click a change to see the old and new position, then run a clash check" width="960">
 
 - **Jump to Revit** (the main feature): one click on a change opens a 3D view in Revit with the Section Box already around the element, found by its GUID / UniqueId.
-- **Reviewed ticks**: tick each change you have looked at (key R), with a counter and the next one not reviewed.
-- **Compare** one model, several models or the whole project, each with its own older version. Finds openings moved inside a wall; an element drawn again in the same place is one change, **Replaced**.
-- **Unload / Reload** a model you do not need now, to keep the page light.
 - Compare two IFC files, or two Revit **snapshots** (no IFC export needed, also for cloud models). Snapshots are kept per project and model, taken only when you press **Snapshot**.
 - **Team view**: the newest snapshot of every discipline (ARC, C&S, ME, ...) of a project opens together as one picture, lined up by shared coordinates. Everybody saves snapshots of their own model into one shared folder.
-- **Show in Web**: select elements in Revit and see them in the web app, inside a Section Box around them.
+- **Show in Web**: select elements in Revit and see them in the web app, cut by the same Section Box.
 - Updates without closing Revit: **Reload** and **Check for Updates** load a new add-in version while Revit and your model stay open.
-- **Detail level**: Coarse, Medium or Fine shapes in the 3D view, so heavy models turn more smoothly. Results do not change.
 - **Noise**: lists parameters that changed on many elements at once, so you can leave them out of a comparison.
 - Dalux-style viewer: visibility tree, colour by discipline, section cuts on X / Y / Z, filters, isolate / hide / ghost, measure, undo / redo.
 - Clash page (ARC / CST / MEP) on IFC files or Revit snapshots, team issues shared through a synced folder, Excel and PDF reports.
@@ -38,22 +25,22 @@ If Windows shows "Windows protected your PC" (the file is not code-signed yet): 
 > **Open and closed parts.** The web app in this repository (viewer, compare, clash, issues, reports) is open source under the **MIT License**.
 > The **Revit add-in is closed source**. It is not in this repository. It is free to use and is published as ready-built DLLs on the [Releases](../../releases) page, under the terms of `EULA.txt` inside each release.
 
-## Install: details
-**Needs:** Windows 10 or 11, Chrome or Edge (with WebGL), and for Jump / Section Box / Snapshots Autodesk Revit **2020 to 2027**. No admin rights, no .NET SDK, Python or Node.
+## Quickstart (3 steps)
+**Needs:** Windows 10 or 11, Chrome or Edge (with WebGL), and for Jump / Section Box / Snapshots Autodesk Revit **2020 to 2027** in its default folder. No admin rights. No .NET SDK, Python or Node: Revit brings the .NET runtime the add-in uses.
 
-- `Install-ModelCompare.exe` puts the add-in in `%APPDATA%\Autodesk\Revit\Addins` for every Revit it finds and the web app in `%LOCALAPPDATA%\ModelCompare\app`. You can delete the download afterwards.
-- If Revit must be closed first, the installer says so, waits, and then goes on by itself.
-- In Revit, **Add-Ins > Model Compare > Model Compare** opens the web app in your browser. Add two IFC files (or snapshots) and press **Compare**.
-- Do not use "Code > Download ZIP" or "Source code": they have no add-in.
+1. Download `ModelCompare_<version>.zip` from the [latest release](../../releases/latest), right-click > **Extract All** into a normal folder that you will keep (not inside the zip, not a network drive). The add-in opens the web app from that folder.
+2. Close Revit and double-click `Install-ModelCompare.bat`.
+3. Open Revit and choose **Always Load**. Click **Add-Ins > Model Compare > Model Compare**: the web app opens in your browser. Add two IFC files (or snapshots) and press **Compare**.
 
-**Windows SmartScreen, Defender or antivirus warns?** The files are not code-signed yet, so Windows may say "unknown publisher" and an antivirus may flag them by mistake.
-- Check the download first: `Get-FileHash .\Install-ModelCompare.zip` in PowerShell must give the SHA-256 in the notes of the [release](../../releases/latest).
-- If Defender removed a file, you find it in Windows Security > Virus & threat protection > Protection history. Restore it only when the hash above matched; on a company PC, or when a company security scan holds the file, ask IT to check and approve it. Please also [report it](../../issues/new/choose).
+Download the **release zip**, not "Code > Download ZIP": the source download has no add-in.
+
+**Windows SmartScreen, Defender or antivirus warns?** The DLLs are not code-signed yet, so Windows may say "unknown publisher" and an antivirus may flag them by mistake.
+- Check the download first: `Get-FileHash .\ModelCompare_<version>.zip` in PowerShell must give the value in the `.sha256` file of the release page.
+- Right-click the zip > Properties > tick **Unblock** before extracting (the installer also does this for the extracted files).
+- If Defender removed a DLL, you find it in Windows Security > Virus & threat protection > Protection history. Restore it only when the hash above matched; on a company PC ask IT first. Please also [report it](../../issues/new/choose).
 - In Revit, the "unsigned add-in" prompt appears once: choose **Always Load**.
 
-**Prefer the full folder, or no Revit?** `ModelCompare_<version>.zip` on the [release page](../../releases/latest) has the same files: extract it into a folder that you keep and run `Install-ModelCompare.bat`, or `Start-WebApp.bat` to use the web app without Revit (http://localhost:48592/app, sample files in `examples/Substation/`). The add-in also uses this zip to update itself.
-
-**Beginner guide (PDF):** [English](https://github.com/khai65kdec-art/model-compare/raw/main/docs/ModelCompare_UserGuide.pdf) · [Tiếng Việt](https://github.com/khai65kdec-art/model-compare/raw/main/docs/ModelCompare_HuongDan.pdf). Written for 1.4.0: skip its install pages and use the installer above.
+**No Revit, or just want to look first?** Download this repository (or the release zip), double-click `Start-WebApp.bat`, open http://localhost:48592/app and load the files in `examples/Substation/` (see below). Only Jump / Section Box / Snapshots need the add-in.
 
 ## Upgrading
 Versions are `vX.Y.Z`: Z is a fix, Y adds features, X can break something (snapshots, settings). The release notes say when you have to do more than update.
@@ -61,8 +48,8 @@ Versions are `vX.Y.Z`: Z is a fix, Y adds features, X can break something (snaps
 | You have | What to do |
 |---|---|
 | 1.3.0 or newer | In Revit: **Add-Ins > Model Compare > Check for Updates** (automatic updates are on unless you turned them off). |
-| 1.3.x | Revit must be closed once, because the part that Revit keeps open changed in 1.4.0. The add-in says so and installs when you close Revit. From 1.4.0 on, Revit can stay open. |
-| 1.2.0 or older | Run `Install-ModelCompare.exe` from the new zip. |
+| 1.3.x to 1.4.0 | Revit must be closed once, because the part that Revit keeps open changed. The add-in says so and installs when you close Revit. |
+| 1.2.0 or older | Download the new zip, extract it, close Revit, run `Install-ModelCompare.bat`. |
 | The old "SG Validate" add-in | Same as above; the installer removes the old one. |
 
 Your snapshots, settings and shared issue folders stay where they are. Old snapshots still open. A snapshot taken with a newer add-in may need the newer web app, so update everyone who shares a folder. To go back, run the installer of the older zip with Revit closed.
@@ -70,7 +57,7 @@ Your snapshots, settings and shared issue folders stay where they are. Old snaps
 ## Try it in one minute (sample files)
 `examples/Substation/` has a small synthetic 2-storey substation (made by `examples/make-substation.py`, no real project data):
 - **Compare**: file A `Substation_MEP.ifc`, file B `Substation_MEP_rev2.ifc`. You get 3 geometry changes (a transformer, a light fitting, a duct).
-- **Clash**: open the **Clash** tab, add `Substation_ARC.ifc`, `Substation_CST.ifc`, `Substation_MEP.ifc` with **＋ > Add IFC** on their own discipline lines and press **Run clash tests**. You get 10 clashes in 8 groups.
+- **Clash**: open the **Clash** tab, add `Substation_ARC.ifc`, `Substation_CST.ifc`, `Substation_MEP.ifc` with **+ Add IFC** in their own discipline boxes and press **Run clash tests**. You get 10 clashes in 8 groups.
 
 <img src="docs/images/compare.png" alt="Compare: a duct that moved down, old position in red, new position in blue, with the exact offset" width="960">
 
