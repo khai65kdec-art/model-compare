@@ -149,4 +149,4 @@ Each Jump result is shown in the Details panel. Add-in log: `%TEMP%\ModelCompare
 The download `Install-ModelCompare.zip` has `Install-ModelCompare.bat` and the folder `data`. The installer copies the web app to `%LOCALAPPDATA%\ModelCompare\app` and the add-in to `%APPDATA%\Autodesk\Revit\Addins\<year>`; the download can be deleted afterwards. The files below are in the full zip `ModelCompare_<version>.zip`, which Check for Updates uses:
 - `index.html`, `web-ifc-assets/`: web app (works offline).
 - `ModelCompare.html`: the same web app in one file. Double-click to open in Chrome or Edge; it can be sent to anyone. Jump to Revit works when the add-in is installed and Revit is open: open **Revit ▾**, click the status line **Revit: enter code** once and type the connection code from **Add-Ins > Model Compare > Bridge Status**.
-- `prebuilt/`: ready-built, closed-source Revit add-in. See the repository README.
+- `prebuilt/`: ready-built, closed-source Revit add-in. See the repository README and [TECHNICAL.md](TECHNICAL.md).
