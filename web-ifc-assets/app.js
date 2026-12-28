@@ -16,21 +16,23 @@ import { buildingAngles, turnedRect } from './building-angle.js';
 import { parkModel, unparkModel, isParked, restoreRaw, sweepParked, batchBytes } from './model-park.js';
 import { cleanParked } from './park-store.js';
 import { classify, classColor, classAlpha, CLASSES, CLASS_ORDER } from './discipline-colors.js';
+import { createMeasure, featureEdges, cutEdges, snapPoint, cutOpen } from './measure.js';
 import { createLocations } from './locations.js';
 import { finder } from './text-find.js';
-import { ruleLines, ruleRegex, ruleLabel, exactRule, createIgnoreUi } from './ignore-params.js';
+import { ruleLines, ruleRegex, ruleLabel, exactRule, paramsByKind, createIgnoreUi } from './ignore-params.js';
 import { chipClick } from './chips.js';
 import { openHelp } from './help.js';
 import { initLayout } from './layout.js';
 import { initShell, isClashOpen, showMain } from './shell.js';
 import { createHistory } from './history.js';
-import { DETAIL_LEVELS, levelMesh } from './detail-level.js';
+import { DETAIL_LEVELS } from './detail-level.js';
+import { addLevel } from './level-batch.js';
 import { initMenus, closeMenus } from './menus.js';
 import { createSnapshotManager } from './projects.js';
 import { createProjectWindow } from './project-page.js';
 import { loadRaw, saveRaw, loadFit, saveFit, cacheInfo, clearCache } from './snapcache.js';
 import { LOD_VERSION } from './lod.js';
-import { SNAPSHOT_RE, readSnapshotFile, snapshotToParsed, fmtTaken, alignLinks, geometryReady, mergeSnapshots, borrowShapes, dropRepeatedModels, mergeForCompare } from './snapshot.js';
+import { SNAPSHOT_RE, eachParamName, readSnapshotFile, snapshotToParsed, fmtTaken, alignLinks, geometryReady, mergeSnapshots, borrowShapes, dropRepeatedModels, mergeForCompare } from './snapshot.js';
 import { countByModel, pairFiles, labelOf } from './compare-scope.js';
 import { keepOf, teamParts } from './team-models.js';
 import { groupBuffers } from './lod.js';
@@ -121,7 +123,7 @@ function placeToast() {
   const t = $('toast');
   t.style.bottom = '';
   if (t.style.display !== 'block') return;
-  for (const b of [$('btnRemoveCut'), document.querySelector('#snapMgr.open .smFt')]) { // and not on Compare in the Snapshots window
+  for (const b of [$('btnRemoveCut'), $('btnRemoveMeasure'), document.querySelector('#snapMgr.open .smFt')]) { // and not on Compare in the Snapshots window
     if (!b || b.style.display === 'none') continue;
     const m = t.getBoundingClientRect(), r = b.getBoundingClientRect();
     if (r.width && m.left < r.right + 6 && m.right > r.left - 6 && m.top < r.bottom + 6 && m.bottom > r.top - 6) t.style.bottom = `${Math.round(innerHeight - r.top + 8)}px`;
@@ -176,8 +178,6 @@ scene.add(fill);
 
 const overlayGroup = new THREE.Group();
 scene.add(overlayGroup);
-const measureGroup = new THREE.Group();
-scene.add(measureGroup);
 
 // Clipping (section box 6 planes + any number of cut planes), shared by every material
 const clip = {
@@ -361,46 +361,9 @@ function baseGeomId(parsed, el) {
 }
 const levelReady = (parsed) => state.detailLevel === 'fine' || !!parsed.levelIds?.[state.detailLevel];
 async function makeLevel(parsed, level, stillWanted) {
-  await geometryReady;
   const batch = parsed.batch;
-  const made = [];
-  const seen = new Set();
-  let nVert = 0, nIdx = 0, t0 = performance.now();
-  for (const el of parsed.elements) {
-    if (seen.has(el.geometryId)) continue;
-    seen.add(el.geometryId);
-    if (performance.now() - t0 > 60) {
-      await new Promise((r) => setTimeout(r, 0));
-      if (!stillWanted() || parsed.batch !== batch) return false;
-      t0 = performance.now();
-    }
-    // read the arrays again after every pause: full-detail shapes can be added or moved meanwhile
-    const r = batch.getGeometryRangeAt(el.geometryId), at = batch.geometry.attributes;
-    if (!r || r.indexCount <= 36) continue;
-    const a = r.vertexStart * 3, b = (r.vertexStart + r.vertexCount) * 3;
-    const indices = batch.geometry.index.array.slice(r.indexStart, r.indexStart + r.indexCount);
-    for (let i = 0; i < indices.length; i++) indices[i] -= r.vertexStart;
-    const m = levelMesh({ positions: at.position.array.slice(a, b), colors: at.color.array.slice(a, b), indices }, level, el.lodGroup);
-    if (!m) continue;
-    made.push([el.geometryId, m]);
-    nVert += m.positions.length / 3;
-    nIdx += m.indices.length;
-  }
-  if (!stillWanted() || parsed.batch !== batch) return false;
-  const ids = new Map();
-  if (made.length) {
-    new ArrayBuffer((batch.geometry.attributes.position.count + nVert) * 18 + (batch.geometry.index.count + nIdx) * 4); // fails here, before the drawn model is touched, when memory is short
-    // grown by exactly what is added, so the room kept for full-detail shapes stays free
-    batch.setGeometrySize(batch.geometry.attributes.position.count + nVert, batch.geometry.index.count + nIdx);
-    for (const [fineId, m] of made) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
-      g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3, true));
-      g.setAttribute('color', new THREE.BufferAttribute(m.colors, 3, true));
-      g.setIndex(new THREE.BufferAttribute(m.indices, 1));
-      ids.set(fineId, batch.addGeometry(g));
-    }
-  }
+  const ids = await addLevel(batch, parsed.elements, level, () => stillWanted() && parsed.batch === batch);
+  if (!ids) return false;
   (parsed.levelIds ||= {})[level] = ids;
   return true;
 }
@@ -431,7 +394,7 @@ function rememberLevel(level) {
   state.detailLevel = DETAIL_LEVELS.includes(level) ? level : 'fine';
   try { localStorage.setItem('mc.detaillevel', state.detailLevel); } catch (_) { /* ignore */ }
   $('detailLevel').value = state.detailLevel;
-  if (state.measuring) $('measureInfo').textContent = measureStart();
+  if (state.measuring) paintMeasure();
 }
 async function setDetailLevel(level) {
   rememberLevel(level);
@@ -1173,11 +1136,8 @@ renderer.domElement.addEventListener('pointerup', (e) => {
     section.onModelClick(pick(e, { anyFace: true }));
     return;
   }
+  if (state.measuring) { measureClick(e); return; }
   const hit = pick(e);
-  if (state.measuring) {
-    if (hit) addMeasurePoint(hit.point);
-    return;
-  }
   if (!hit) {
     hidePickMenu();
     if (!e.ctrlKey) selectItems([], -1);
@@ -1250,43 +1210,113 @@ renderer.domElement.addEventListener('wheel', (e) => {
 }, { capture: true, passive: true });
 
 // ---------------- measure -----------------
-const measureStart = () => 'Measure: click the 1st point on the model' + (state.detailLevel === 'fine' ? '' : ' (simplified shapes: set Detail to Fine for exact sizes)');
-let measurePts = [];
-function addMeasurePoint(p) {
-  measurePts.push(p.clone());
-  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 12), new THREE.MeshBasicMaterial({ color: 0x0891b2, depthTest: false }));
-  dot.position.copy(p);
-  dot.renderOrder = 20;
-  measureGroup.add(dot);
-  if (measurePts.length === 2) {
-    const [a, b] = measurePts;
-    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineBasicMaterial({ color: 0x0891b2, depthTest: false }));
-    line.renderOrder = 20;
-    measureGroup.add(line);
-    const d = a.distanceTo(b) * 1000;
-    const dx = Math.abs(b.x - a.x) * 1000, dy = Math.abs(b.z - a.z) * 1000, dz = Math.abs(b.y - a.y) * 1000;
-    $('measureInfo').textContent = `Distance: ${fmtNum(d)} mm  (ΔX ${fmtNum(dx)} · ΔY ${fmtNum(dy)} · ΔZ ${fmtNum(dz)})  · click to measure again`;
-    measurePts = [];
-  } else {
-    if (measureGroup.children.length > 1 && measurePts.length === 1) {
-      // starting a new measurement: clear the previous one
-      const keep = measureGroup.children[measureGroup.children.length - 1];
-      for (const c of [...measureGroup.children]) if (c !== keep) { measureGroup.remove(c); c.geometry.dispose(); c.material.dispose(); }
-    }
-    $('measureInfo').textContent = 'Click the 2nd point...';
+/** The edges of an element (its own coordinates), kept for the ones used last. */
+const edgeCache = new Map();
+function edgesOf(batch, id) {
+  const r = batch.getGeometryRangeAt(id);
+  if (!r || r.indexCount > 180000) return [];
+  const key = `${batch.uuid}|${id}|${r.indexStart}|${r.indexCount}`;
+  let e = edgeCache.get(key);
+  if (!e) {
+    e = featureEdges(batch.geometry.attributes.position.array, batch.geometry.index.array, r.indexStart, r.indexCount);
+    if (edgeCache.size > 40) edgeCache.delete(edgeCache.keys().next().value);
+    edgeCache.set(key, e);
   }
-  redraw();
+  return e;
+}
+/** The point under the mouse for Measure: on a surface or on a cut, caught by the corners and edges of that element. */
+function measurePick(e) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  const mouse = [e.clientX - rect.left, e.clientY - rect.top];
+  pointer.set((mouse[0] / rect.width) * 2 - 1, -(mouse[1] / rect.height) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  const ray = raycaster.ray, objs = [];
+  for (const side of ['A', 'B']) { const p = state.sides[side].parsed; if (p?.batch && !objs.includes(p.batch)) objs.push(p.batch); }
+  const seen = (h) => {
+    const side = h.object === state.sides.B.parsed?.batch ? 'B' : 'A', item = state.sides[side].parsed.itemOfElement?.[state.sides[side].parsed.byInstance[h.batchId]];
+    if (item == null || (side === 'A' && state.items[item].status !== 'deleted') || !itemDrawn(item)) return null;
+    return { ignored: isIgnored(side, state.items[item]) };
+  };
+  const hits = raycaster.intersectObjects(objs, false).map((h) => ({ h, s: seen(h) })).filter((x) => x.s);
+  const first = hits.find((x) => x.s.ignored || !isClipped(x.h.point));
+  // the cut the ray comes through: the solid part of an element is open there, and that surface is what is seen
+  let enter = 0, plane = null;
+  for (const pl of clip.planes) {
+    const down = pl.normal.dot(ray.direction);
+    if (down <= 1e-9) continue;
+    const t = -pl.distanceToPoint(ray.origin) / down;
+    if (t > enter) { enter = t; plane = pl; }
+  }
+  let hit = first?.h || null, cut = null;
+  if (plane && (!hit || hit.distance > enter)) {
+    const p = ray.at(enter, new THREE.Vector3());
+    if (!isClipped(p)) {
+      const by = new Map();
+      for (const { h, s } of hits) { if (s.ignored) continue; const k = `${h.object.uuid}|${h.batchId}`; if (!by.has(k)) by.set(k, { h, at: [] }); by.get(k).at.push(h.distance); }
+      for (const x of by.values()) if (cutOpen(x.at, enter)) { cut = { point: p, object: x.h.object, batchId: x.h.batchId }; break; }
+    }
+  }
+  if (cut) hit = cut;
+  if (!hit) return null;
+  const batch = hit.object, parsed = batch === state.sides.B.parsed?.batch ? state.sides.B.parsed : state.sides.A.parsed;
+  const off = parsed.elements[parsed.byInstance[hit.batchId]].off || [0, 0, 0], gid = batch.getGeometryIdAt(hit.batchId);
+  const normal = cut ? plane.normal.clone() : hit.face.normal.clone().normalize();
+  if (normal.dot(ray.direction) > 0) normal.negate(); // towards the camera
+  const local = [hit.point.x - off[0], hit.point.y - off[1], hit.point.z - off[2]];
+  let edges;
+  if (cut) {
+    const r = batch.getGeometryRangeAt(gid), n = plane.normal;
+    edges = r.indexCount > 180000 ? [] : cutEdges(batch.geometry.attributes.position.array, batch.geometry.index.array, r.indexStart, r.indexCount, n.toArray(), plane.constant + n.x * off[0] + n.y * off[1] + n.z * off[2]);
+  } else edges = edgesOf(batch, gid);
+  const q = new THREE.Vector3(), free = !cut && first.s.ignored;
+  const toScreen = (x, y, z) => { q.set(x + off[0], y + off[1], z + off[2]).project(camera); return q.z > 1 ? null : [(q.x + 1) / 2 * rect.width, (1 - q.y) / 2 * rect.height]; };
+  const s = snapPoint(edges, local, normal.toArray(), toScreen, mouse, (p) => free || !isClipped(q.set(p[0] + off[0], p[1] + off[1], p[2] + off[2])));
+  return { point: new THREE.Vector3(s.point[0] + off[0], s.point[1] + off[1], s.point[2] + off[2]), normal, kind: s.kind, edge: s.edge && s.edge.map((x, i) => x + off[i % 3]) };
+}
+
+const measureOf = new WeakMap(); // the open model -> its measurements, so they are back after a switch between View and Compare
+let measureText = '';
+const measure = createMeasure({
+  scene, camera, renderer, container: $('center'), redraw, fmtNum,
+  toMm: (p) => { const m = sceneToMm(p); return [m.x, m.y, m.z].map((x) => Math.round(x * 1000) / 1000); },
+  fromMm: (m) => { const [ox, oy, oz] = sceneOrigin(); return new THREE.Vector3(m[0] / 1000 - ox, m[2] / 1000 - oy, -m[1] / 1000 - oz); },
+  pick: measurePick,
+  busy: () => section.busy() || section.pickingFace,
+  onChange: (removed) => { if (removed) { measureText = ''; keepMeasures(); hooks.undoSchedule?.(); } paintMeasure(); }
+});
+function keepMeasures() {
+  const p = state.items.length ? state.sides.B.parsed : null;
+  if (p) measureOf.set(p, measure.get());
+  $('btnRemoveMeasure').style.display = measure.count ? 'inline-flex' : 'none';
+}
+/** Other results are on the screen: the measurements of that model, or none. */
+function syncMeasures() {
+  measureText = '';
+  const p = state.items.length ? state.sides.B.parsed : null;
+  measure.refresh((p && measureOf.get(p)) || []);
+  keepMeasures();
+  paintMeasure();
+}
+function paintMeasure() {
+  const on = { corner: ' · on a corner', edge: ' · on an edge' }[measure.hoverKind] || '';
+  $('measureInfo').textContent = measure.started ? `Click the end point${on}`
+    : measureText ? `${measureText} · click for the next one · Ctrl+Z: undo · Esc: stop`
+      : `Measure: click the start point${on}` + (state.detailLevel === 'fine' ? '' : ' (simplified shapes: set Detail to Fine for exact sizes)');
+}
+function measureClick(e) {
+  const done = measure.click(e);
+  measureText = done ? done.text : '';
+  if (done) keepMeasures();
+  paintMeasure();
 }
 function setMeasuring(on) {
   state.measuring = on;
+  measureText = '';
+  if (on) { hidePickMenu(); section.cancelPick(); }
+  measure.setOn(on);
   $('btnMeasure').classList.toggle('on', on);
   $('measureInfo').style.display = on ? 'block' : 'none';
-  $('measureInfo').textContent = measureStart();
-  if (!on) {
-    for (const c of [...measureGroup.children]) { measureGroup.remove(c); c.geometry.dispose(); c.material.dispose(); }
-    measurePts = [];
-    redraw();
-  }
+  paintMeasure();
 }
 
 // =====================================================================================
@@ -1865,6 +1895,7 @@ function clearResults() {
   vis.onNewResults();
   filters.onNewResults();
   section.onResultsChanged();
+  syncMeasures();
   hooks.undoReset?.();
   fillFilterOptions();
   updateCounts();
@@ -1938,12 +1969,14 @@ function setMode(mode, init, quiet) {
 
 const excludeLines = () => ruleLines(state.settings.exclude);
 const excludeRegexes = () => excludeLines().map(ruleRegex);
-/** Every parameter of the open models, with the counts of the last comparison (none in View: nothing was compared). */
+/** Every parameter of the open models, with the counts of the last comparison (none in View: nothing was compared), and the kinds of element that have it. */
 function knownParams() {
-  if (!isView() && state.params?.size) return state.params;
-  const all = new Map();
-  for (const side of ['A', 'B']) for (const el of state.sides[side].parsed?.elements || []) for (const k in el.props) if (!all.has(k)) all.set(k, null);
-  return all;
+  const els = ['A', 'B'].flatMap((side) => (isView() && side === 'A' ? [] : [state.sides[side].parsed?.elements || []])).flat();
+  const kinds = paramsByKind(els, eachParamName);
+  if (!isView() && state.params?.size) return { params: state.params, kinds };
+  const params = new Map();
+  for (const names of kinds.values()) for (const n of names) params.set(n, null);
+  return { params, kinds };
 }
 
 function showNoiseCount() {
@@ -2032,6 +2065,7 @@ function recompare(fit) {
   filters.onNewResults();
   section.onResultsChanged();
   state.primary = -1;
+  syncMeasures();
   hooks.undoReset?.();
   if (prevGuid) {
     const i = state.items.findIndex((x) => x.guid === prevGuid);
@@ -3079,7 +3113,7 @@ hooks.caps = section.scheduleCaps;
 hooks.locations = () => locations.build();
 $('btnPdf').addEventListener('click', () => locations.exportPdf());
 hooks.clipChanged = () => { section.updateRemoveBtn(); section.scheduleCaps(); hooks.markers?.(); };
-hooks.afterRender = () => { section.updateOverlay(); placePickMenu(); };
+hooks.afterRender = () => { measure.place(); section.updateOverlay(); placePickMenu(); };
 
 // ---------------- click popup (Dalux-style): Hide / Isolate / Cut -----------------
 const pickMenu = $('pickMenu');
@@ -3425,7 +3459,9 @@ function snapshotForIssue() {
   const w = Math.min(960, src.width), h = Math.round(src.height * w / src.width);
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
-  cv.getContext('2d').drawImage(src, 0, 0, w, h);
+  const c2 = cv.getContext('2d');
+  c2.drawImage(src, 0, 0, w, h);
+  measure.paint(c2, w / (src.clientWidth || w));
   return cv.toDataURL('image/jpeg', 0.72);
 }
 function issueContext() {
@@ -3739,11 +3775,17 @@ function fitInBox() {
   fitBox(box, 'keep');
   return true;
 }
-$('btnMeasure').addEventListener('click', () => setMeasuring(!state.measuring));
+$('btnMeasure').addEventListener('click', () => { setMeasuring(!state.measuring); $('btnMeasure').blur(); }); // blur: Enter would press it again
+$('btnRemoveMeasure').addEventListener('click', () => { measure.clear(); measureText = ''; keepMeasures(); paintMeasure(); });
 $('ghost').addEventListener('change', (e) => { state.ghost = e.target.checked; paintFocusKey(); applyVisuals(); });
 let opacityTimer = null;
 $('detailLevel').value = state.detailLevel;
 $('detailLevel').addEventListener('change', (e) => { setDetailLevel(e.target.value); hooks.undoSchedule?.(); });
+// Clash has the same choice: what was chosen there counts here too
+window.addEventListener('mc-shown', () => {
+  const level = localStorage.getItem('mc.detaillevel');
+  if (DETAIL_LEVELS.includes(level) && level !== state.detailLevel) { setDetailLevel(level); hooks.undoSchedule?.(); }
+});
 $('colorMode').value = state.colorMode;
 $('colorMode').addEventListener('change', (e) => { setColorMode(e.target.value); hooks.undoSchedule?.(); });
 $('opacity').addEventListener('input', (e) => {
@@ -3921,6 +3963,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'j') jumpToRevit();
   else if (k === 'r' && !isView() && state.items.length && !e.ctrlKey && !e.metaKey && !e.altKey) nextUnreviewed(true);
   else if (k === 'f') $('btnFitSel').click();
+  else if (k === 'enter' && !state.measuring && measure.count && (e.target === document.body || e.target === renderer.domElement)) setMeasuring(true); // as in Dalux: one more
   else if (k === 'escape') { hideMenu(); hidePickMenu(); if (section.cancelPick()) return; if (state.measuring) setMeasuring(false); else { const boxed = isAutoBox() || state.focusOn; dropAutoBox(); selectItems([], -1); if (boxed) backOut(); } }
 });
 
@@ -4201,6 +4244,7 @@ function captureUndo() {
     model: state.modelPick,
     fx: filters.undoState(),
     vis: vis.undoState(),
+    measures: measure.get(),
     sel: [...state.selected].sort((a, b) => a - b),
     primary: state.primary
   };
@@ -4217,6 +4261,10 @@ function applyUndo(s) {
   if (s.model !== undefined && s.model !== state.modelPick) { state.modelPick = s.model; setModelOff(); renderByModel(); }
   updateCounts();
   vis.undoApply(s.vis);
+  measure.set(s.measures);
+  measureText = '';
+  keepMeasures();
+  paintMeasure();
   filters.undoApply(s.fx);
   if (JSON.stringify(roundDeep(section.serialize())) !== JSON.stringify(s.planes)) section.restore(s.planes);
   if (JSON.stringify(boxState()) !== JSON.stringify(s.box)) {
@@ -4261,6 +4309,7 @@ const undoHist = createHistory({
 hooks.undoReset = () => undoHist.reset();
 hooks.undoSchedule = () => undoHist.schedule();
 const doUndo = (redo) => {
+  if (!redo && measure.cancelStart()) { paintMeasure(); return; } // first the point that was just clicked
   const ok = redo ? undoHist.redo() : undoHist.undo();
   if (!ok) toast(redo ? 'Nothing to redo.' : 'Nothing to undo.', 'info', 1500);
 };

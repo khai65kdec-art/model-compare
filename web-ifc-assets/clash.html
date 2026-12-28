@@ -127,6 +127,7 @@
     .hud > * { pointer-events: auto; }
     .hud .box { background: rgba(255,255,255,.95); border: 1px solid var(--line); border-radius: 8px; padding: 3px; display: flex; gap: 3px; align-items: center; font-size: 12px; }
     .hud .box .btn { border: 0; }
+    #detailLevel { border: 1px solid var(--line); border-radius: 7px; padding: 3px 4px; background: #fff; }
     .hud label { display: inline-flex; gap: 4px; align-items: center; padding: 0 6px; white-space: nowrap; }
     #legend { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; display: flex; gap: 12px; align-items: center; padding: 0 10px; background: rgba(255,255,255,.95); border-top: 1px solid var(--line); font-size: 11px; z-index: 3; }
     #legend .help { margin-left: auto; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -221,6 +222,7 @@
         <div class="box">
           <button class="btn" id="btnFit">Fit all</button>
           <button class="btn" id="btnFitClash" title="Zoom to the clash (F)">Fit clash</button>
+          <select id="detailLevel" title="Detail level of the 3D view, the same choice as in Compare and View. Medium and Coarse are lighter, simplified shapes. The clashes are always calculated with the full shapes, and the two items of the chosen clash are drawn at Fine."><option value="coarse">Detail: Coarse</option><option value="medium">Detail: Medium</option><option value="fine" selected>Detail: Fine</option></select>
           <label><input type="checkbox" id="optBox" checked /> Section box</label>
           <button class="btn" id="btnBoxReset" title="Put the Section Box back to the original clash box" disabled>Reset box</button>
           <label><input type="checkbox" id="optDim" checked /> Dim others</label>

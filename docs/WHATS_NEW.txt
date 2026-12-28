@@ -1,6 +1,12 @@
 # Shown by Install-ModelCompare.bat after installing. Short: at most 8 lines a version, one sentence each, for users.
 # Heading = version of the add-in (the number Revit shows after Reload). Newest first. The full list is CHANGELOG.md.
 
+## 2.14.9
+- Measure: a blue ring marks the start, a red ring the end, with the length between them.
+- Measure: corners and edges catch the mouse. Measurements stay until you remove them.
+- Clash has Detail too: choose Coarse or Medium to turn a heavy model more smoothly.
+- Settings: the parameters that Compare should skip are in groups, such as Walls or Pipe Fittings.
+
 ## 2.14.8
 - Team view: tick the models you want before opening. Every linked model has its own row.
 - A model that is not ticked is not loaded, so a large project opens lighter.

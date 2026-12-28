@@ -166,6 +166,21 @@ export class SnapElement {
   }
   set props(v) { this._props = v; }
 }
+/**
+ * Calls fn with the name of every parameter of an element, without putting `props` together (for all elements at once).
+ * `seen` keeps the type parameters already read; give the same Set for elements that go together.
+ */
+export function eachParamName(el, seen, fn) {
+  const e = el._src;
+  if (!e || el._props) { for (const k in el.props) fn(k); return; }
+  if (e.p) for (const k in e.p) if (!NOISE_PARAMS.has(k)) fn(k);
+  if (e.tp && !seen.has(e.tp)) { seen.add(e.tp); for (const k in e.tp) if (!NOISE_PARAMS.has(k)) fn(k); }
+  if (e.type) fn('Type');
+  if (e.family) fn('Family');
+  if (e.phase) fn('Phase');
+  if (e.workset) fn('Workset');
+  if (e.link) fn('Linked model');
+}
 const MIN_BOX_MM = 20;
 // draw very thin elements at least this thick so they can be seen and picked
 export const TRI_BUDGET = 8e6; // default triangles drawn per model (the app passes one that suits the graphics card)

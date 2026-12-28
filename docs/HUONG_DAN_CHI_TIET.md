@@ -39,7 +39,7 @@ Nút ít dùng nằm trong menu. Bấm Esc hoặc bấm ra ngoài để đóng m
 - **Revit ▾:** trạng thái kết nối, Colorize Revit, Clear colours. **Export ▾:** Excel report, PDF report. **Nút bánh răng (⚙):** Settings, Help and shortcuts (phím ?), Panel layout, Focus (H), ẩn/hiện panel, nền sáng/tối.
 - **Danh sách:** bấm ô số đếm để chỉ xem loại thay đổi đó, bấm lại để xem tất cả. Ctrl+Click để thêm hoặc bớt một loại. **Filter ▾** mở cây model, bộ môn, category, type và tầng.
 - **Trên khung 3D:** **3D view ▾**, Fit, Measure, **Detail**, **Cut ▾**, **Display ▾** (vị trí cũ, cấu kiện không đổi, màu), **Views ▾**, undo / redo.
-- **Detail** (Coarse / Medium / Fine): chọn mức nhẹ hơn để xoay model nặng cho mượt. Kết quả Compare, Clash và Jump không đổi. Khi đo hãy để Fine. Medium và Coarse là hình giản lược từ Fine, không phải mức Coarse / Medium của Revit.
+- **Detail** (Coarse / Medium / Fine, có ở Compare, View và Clash): chọn mức nhẹ hơn để xoay model nặng cho mượt. Kết quả Compare, Clash và Jump không đổi. Khi đo hãy để Fine. Medium và Coarse là hình giản lược từ Fine, không phải mức Coarse / Medium của Revit.
 
 ## So sánh phiên bản Revit bằng snapshot (không cần xuất IFC)
 
@@ -111,8 +111,9 @@ Mỗi người chụp snapshot của **model mình** vào cùng một thư mục
 
 ## Đo khoảng cách
 1. Bấm **Measure** phía trên khung 3D.
-2. Bấm hai điểm trên model.
-3. Bấm Esc để thôi đo.
+2. Bấm điểm đầu (vòng xanh dương), rồi bấm điểm cuối (vòng đỏ). Lại gần góc hoặc cạnh thì điểm tự bắt vào đó.
+3. Bấm tiếp để đo thêm. Bấm Esc để thôi đo, các số đo vẫn còn. Phím Enter để đo tiếp.
+4. Xóa một số đo: để chuột lên con số rồi bấm ✕. Xóa hết: bấm **Remove measurements**.
 
 ## Tick thay đổi đã xem
 - Ở Compare, mỗi thay đổi có một ô tick. Dưới danh sách có số đã xem trên tổng số. **✓ and next** (phím R) tick cái đang chọn rồi sang cái chưa xem kế tiếp; **Skip** chỉ chuyển sang, không tick. Chọn nhiều dòng rồi tick một dòng thì tick hết.
@@ -132,7 +133,7 @@ Mỗi người chụp snapshot của **model mình** vào cùng một thư mục
 - F: phóng tới cấu kiện đang chọn. Esc: bỏ chọn và thấy lại cả model. **?**: bảng hướng dẫn ngắn và phím tắt.
 - **Revit ▾ > Colorize Revit**: tô các cấu kiện thay đổi trong view đó (xanh: thêm, cam: đổi hình học, tím: đổi thông số). **Clear colours** để bỏ.
 - **Export ▾ > Excel report**: 3 sheet gồm tổng hợp, danh sách thay đổi (GUID, ElementId, cột **What changed**, Δ dịch chuyển) và chi tiết thông số A/B.
-- **⚙ > Settings**: **Not counted as a change** (không tính là thay đổi): bấm **+ Add parameter**, tìm rồi tick thông số muốn Compare bỏ qua; bấm ✕ trên thẻ để so sánh lại (nút **Ignore...** ở danh sách Changes gợi ý sẵn; quy tắc tự viết nằm trong **Advanced**), khoảng đệm Section Box, tô màu mỗi lần Jump.
+- **⚙ > Settings**: **Not counted as a change** (không tính là thay đổi): bấm **+ Add parameter**, mở nhóm (Walls, Pipe Fittings...) hoặc gõ để tìm, rồi tick thông số muốn Compare bỏ qua; bấm ✕ trên thẻ để so sánh lại (nút **Ignore...** ở danh sách Changes gợi ý sẵn; quy tắc tự viết nằm trong **Advanced**), khoảng đệm Section Box, tô màu mỗi lần Jump.
 
 ## Cách tìm cấu kiện trong Revit
 1. Theo IFC GUID (tham số IfcGUID hoặc GUID mà Revit tạo khi xuất), trong model đang mở và các file link.

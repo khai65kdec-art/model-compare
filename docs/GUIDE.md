@@ -4,7 +4,7 @@ See what changed in a Revit model between two moments, then jump to that exact p
 
 Tiếng Việt: [HUONG_DAN.md](HUONG_DAN.md) · PDF: [ModelCompare_UserGuide.pdf](ModelCompare_UserGuide.pdf) · More depth: [detailed guide](GUIDE_DETAILS.md)
 
-For version 1.8.0 (Revit shows 2.14.8).
+For version 1.9.0 (Revit shows 2.14.9).
 
 ## 1. Install
 
@@ -96,7 +96,21 @@ For example architecture and structure in one picture, without opening each file
 
 <img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/team-2-open.png" alt="Click Open ... together. The models appear in one picture." width="620">
 
-## 5. Check for clashes
+## 5. Measure a distance
+
+Works in Compare and View.
+
+**Step 1.** Above the 3D view, click **Measure**.
+
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/measure-1-button.png" alt="Above the 3D view, click Measure." width="620">
+
+**Step 2.** Click the start point (blue ring), then the end point (red ring). The length is shown between them.
+
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/measure-2-points.png" alt="Click the start point , then the end point . The length is shown between them." width="620">
+
+**Step 3.** Press **Esc** to stop. **Remove measurements** removes them all.
+
+## 6. Check for clashes
 
 Find where the disciplines run into each other.
 
@@ -116,7 +130,7 @@ Find where the disciplines run into each other.
 
 <img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/clash-4-group.png" alt="Click a line to see the two elements that clash." width="620">
 
-## 6. Update
+## 7. Update
 
 No need to download it again.
 

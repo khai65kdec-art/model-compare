@@ -19,6 +19,8 @@ import { axisOnScreen, dragAlong } from './drag-axis.js';
 import { finder } from './text-find.js';
 import { openHelp } from './help.js';
 import { chipClick, CHIP_HELP } from './chips.js';
+import { DETAIL_LEVELS } from './detail-level.js';
+import { addLevel } from './level-batch.js';
 
 const DISCS = ['ARC', 'CST', 'MEP', 'Other'];
 const STATUSES = ['New', 'Active', 'Approved', 'Resolved'];
@@ -30,6 +32,7 @@ const KIND_HELP = {
 };
 const TESTS_KEY = 'mc.clash.tests.v1';
 const DB_KEY = 'mc.clash.db.v1';
+const LEVEL_KEY = 'mc.detaillevel'; // the same choice as in Compare / View
 const DISC_KEY = 'mc.clash.disc.v1'; // discipline the user chose for a model, by model name
 const COL_A = 0xef4444, COL_B = 0x22c55e;
 
@@ -255,6 +258,51 @@ function buildBatch(parsed) {
   return batch;
 }
 
+// ---- Detail level (Coarse / Medium / Fine), as in Compare / View. Only the drawing: the clash worker has its own exact
+// shapes, and el.geometryId stays the Fine shape. The two items of the chosen clash are always drawn at Fine: with
+// simplified shapes a real clash could look like a gap.
+const savedLevel = () => { try { const l = localStorage.getItem(LEVEL_KEY); return DETAIL_LEVELS.includes(l) ? l : 'fine'; } catch (_) { return 'fine'; } };
+let detailLevel = savedLevel();
+let levelJob = 0;
+function rememberLevel(level) {
+  detailLevel = level;
+  $('detailLevel').value = level;
+  try { localStorage.setItem(LEVEL_KEY, level); } catch (_) { /* ignore */ }
+}
+/** Makes the lighter shapes where they are missing. applyVisuals() draws them. False when another choice came in between. */
+async function prepareLevel() {
+  const job = ++levelJob, level = detailLevel;
+  if (level === 'fine') return true;
+  try {
+    for (const m of [...state.models]) {
+      const b = m.batch;
+      if (!b || b.levelIds?.[level]) continue;
+      const title = `Preparing the detail level: ${m.model || m.name}`;
+      busy(true, title, '', 0);
+      await new Promise((r) => setTimeout(r, 20));
+      const ids = await addLevel(b, m.parsed.elements, level, () => job === levelJob && m.batch === b, {
+        fromDrawn: true,
+        progress: (p) => busy(true, title, '', p),
+        beforeGrow: () => setDimmed(b, false) // its draw groups belong to the old geometry; applyVisuals() dims again
+      });
+      if (ids) (b.levelIds ||= {})[level] = ids;
+      else if (job !== levelJob) return false;
+    }
+  } catch (err) {
+    console.error(err);
+    if (job !== levelJob) return false;
+    rememberLevel('fine');
+    toast('This detail level could not be prepared (not enough memory). The models are shown at Fine.', 'warn', 8000);
+  }
+  return true;
+}
+async function setDetailLevel(level) {
+  rememberLevel(DETAIL_LEVELS.includes(level) ? level : 'fine');
+  if (!(await prepareLevel())) return; // the newer choice finishes the work
+  busy(false);
+  applyVisuals();
+}
+
 /** Who the element is, so the engine sees when two files hold the same one (a snapshot also holds the linked models). */
 const clashId = (e) => ({ id: e.guid && !e.guid.startsWith('NO_GUID') ? e.guid : e.uid || '', src: e.props?.['Linked model'] || '', bb: e.bboxMm });
 
@@ -470,6 +518,7 @@ async function addFiles(files, disc) {
         : `Could not read ${file.name}: ${msg}`, 'error', 12000);
     }
   }
+  await prepareLevel();
   busy(false);
   renderModels();
   applyVisuals();
@@ -509,6 +558,7 @@ async function useOpenModels(list) {
   const kinds = new Set(state.models.map((m) => (m.coordinateBase === 'Revit internal coordinates' ? 'snap' : 'ifc')));
   if (kinds.size > 1) notes.push({ text: 'A Revit snapshot and IFC files are mixed. Their coordinates differ, so they may not line up. Use IFC files for all disciplines, or snapshots for all.', tone: 'warn' });
   const tone = ['error', 'warn', 'info'].find((t) => notes.some((n) => n.tone === t));
+  await prepareLevel();
   if (tone) toast(notes.map((n) => n.text).join('\n'), tone, 12000);
   busy(false);
   renderModels();
@@ -588,7 +638,10 @@ function showOpenMenu(btn, disc) {
   openMenuEl = m;
 }
 document.addEventListener('click', (e) => { if (openMenuEl && !openMenuEl.contains(e.target) && !e.target.closest('[data-use]')) closeOpenMenu(); });
-window.addEventListener('mc-shown', () => renderModels());
+window.addEventListener('mc-shown', () => {
+  renderModels();
+  if (savedLevel() !== detailLevel) setDetailLevel(savedLevel()); // changed in Compare / View
+});
 
 function removeModel(id) {
   const k = state.models.findIndex((m) => m.id === id);
@@ -620,7 +673,9 @@ async function unloadHere(m) {
   const workerKey = await newParkKey(), key = await newParkKey();
   const g = m.batch.geometry, arrays = [g.attributes.position.array, g.attributes.normal.array, g.attributes.color.array, g.index.array];
   const ranges = m.parsed.elements.map((e) => m.batch.getGeometryRangeAt(e.geometryId)).map((r) => [r.vertexStart, r.vertexCount, r.indexStart, r.indexCount]);
-  await parkArrays(key, arrays);
+  // the Fine shapes come first in the batch; the lighter ones of a detail level are made again after Reload
+  const nv = ranges.reduce((n, r) => Math.max(n, r[0] + r[1]), 0), ni = ranges.reduce((n, r) => Math.max(n, r[2] + r[3]), 0);
+  await parkArrays(key, arrays.map((a, i) => a.subarray(0, i < 3 ? nv * 3 : ni)));
   let freed;
   try { freed = await workerMove({ type: 'park', id: m.id, key: workerKey }); } catch (err) { dropParked(key).catch(() => {}); throw err; }
   for (const a of arrays) freed += 2 * a.byteLength; // the page's copy and the graphics card's
@@ -667,6 +722,7 @@ async function setUnloaded(list, off) {
     toast(off ? `${names} could not be unloaded${/quota|room|disk/i.test(why + err?.name) ? ': there is no room on the disk for its shapes' : ''}. It is still loaded.`
       : `${names} could not be reloaded: ${/memory|allocation|Array buffer/i.test(why) ? 'the browser ran out of memory. Unload another model first' : why}.${/stored/.test(why) ? ' Remove it and add it again.' : ''}`, 'error', 12000);
   }
+  await prepareLevel(); // a reloaded model has only its Fine shapes
   busy(false);
   parkBusy = false;
   renderModels();
@@ -1382,9 +1438,11 @@ function applyVisuals() {
     const b = m.batch;
     if (!b) continue;
     setDimmed(b, dim && !only);
-    const sa = hiA.get(m.id), sb = hiB.get(m.id);
+    const sa = hiA.get(m.id), sb = hiB.get(m.id), light = b.levelIds?.[detailLevel];
     m.parsed.elements.forEach((el, i) => {
       const isA = sa?.has(i), isB = sb?.has(i);
+      const shape = g && (isA || isB) ? el.geometryId : light?.get(el.geometryId) ?? el.geometryId;
+      if (b.getGeometryIdAt(el.instanceId) !== shape) b.setGeometryIdAt(el.instanceId, shape);
       if (isA || isB) {
         const cur = c && ((isA && c.a.m === m.id && c.a.e === i) || (isB && c.b.m === m.id && c.b.e === i));
         b.setVisibleAt(el.instanceId, true);
@@ -1988,6 +2046,8 @@ $('optBox').onchange = () => setSectionBox($('optBox').checked ? secBox.cur : nu
 $('btnBoxReset').onclick = resetSectionBox;
 $('optDim').onchange = applyVisuals;
 $('optOnly').onchange = applyVisuals;
+$('detailLevel').value = detailLevel;
+$('detailLevel').onchange = (e) => setDetailLevel(e.target.value);
 $('search').addEventListener('input', applyFilters);
 $('fTest').onchange = applyFilters;
 $('fStorey').onchange = applyFilters;

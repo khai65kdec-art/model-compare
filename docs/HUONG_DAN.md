@@ -4,7 +4,7 @@ Xem model Revit đã đổi gì giữa hai lần, rồi nhảy đúng tới ch�
 
 English: [GUIDE.md](GUIDE.md) · Bản PDF: [ModelCompare_HuongDan.pdf](ModelCompare_HuongDan.pdf) · Cần kỹ hơn: [hướng dẫn chi tiết](HUONG_DAN_CHI_TIET.md)
 
-Cho phiên bản 1.8.0 (trong Revit hiện 2.14.8).
+Cho phiên bản 1.9.0 (trong Revit hiện 2.14.9).
 
 ## 1. Cài đặt
 
@@ -96,7 +96,21 @@ Ví dụ kiến trúc và kết cấu chung một hình, không cần mở từn
 
 <img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/team-2-open.png" alt="Bấm Open ... together, các model hiện chung một hình." width="620">
 
-## 5. Kiểm tra va chạm
+## 5. Đo khoảng cách
+
+Có ở trang Compare và View.
+
+**Bước 1.** Trên khung 3D, bấm **Measure**.
+
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/measure-1-button.png" alt="Trên khung 3D, bấm Measure." width="620">
+
+**Bước 2.** Bấm điểm đầu (vòng xanh), rồi bấm điểm cuối (vòng đỏ). Số đo hiện ở giữa.
+
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/measure-2-points.png" alt="Bấm điểm đầu , rồi bấm điểm cuối . Số đo hiện ở giữa." width="620">
+
+**Bước 3.** Bấm **Esc** để thôi đo. Muốn xóa hết số đo thì bấm **Remove measurements**.
+
+## 6. Kiểm tra va chạm
 
 Tìm chỗ các bộ môn đâm vào nhau.
 
@@ -116,7 +130,7 @@ Tìm chỗ các bộ môn đâm vào nhau.
 
 <img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/clash-4-group.png" alt="Bấm một dòng để xem hai cấu kiện đâm nhau." width="620">
 
-## 6. Cập nhật bản mới
+## 7. Cập nhật bản mới
 
 Không cần tải lại từ đầu.
 

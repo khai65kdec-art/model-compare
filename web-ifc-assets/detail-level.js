@@ -111,7 +111,7 @@ function flat(parts, pos) {
  * @param mesh { positions (metres), colors (0-255), indices } as drawn at Fine
  * @param level 'medium' | 'coarse'
  * @param group optional lod.js group of a snapshot mesh (its original shape, to recognise dense lattices)
- * @returns { positions, normals, colors, indices } or null when the Fine shape should be used at this level too
+ * @returns { positions, normals, colors, indices, panel? (made from the group, in its coordinates) } or null when the Fine shape should be used at this level too
  */
 export function levelMesh(mesh, level, group) {
   const rule = RULES[level];
@@ -119,7 +119,7 @@ export function levelMesh(mesh, level, group) {
   if (!rule || nTri <= MIN_TRIS) return null;
   if (level === 'coarse' && group && !group.panel && group.fullTris >= PANEL_MIN_TRIS) {
     const panel = latticeProxy(group.mv, group.mi);
-    if (panel && panel.mi.length / 3 < nTri) return groupBuffers({ rgb: group.rgb, panel }, false);
+    if (panel && panel.mi.length / 3 < nTri) return { ...groupBuffers({ rgb: group.rgb, panel }, false), panel: true };
   }
   // merge equal corners first, or every face of a flat-shaded mesh would be a loose piece
   // (compact list: left-over duplicate corners would make the simplifier treat every corner as a seam and keep it)

@@ -25,6 +25,7 @@ for f in tests/*.test.mjs; do node --test $f; done
 | `first-user.test.mjs` | 2.14.6: clash point, search without accents, counters as filters, review ticks alone and in the whole project |
 | `open-points.test.mjs` | 2.14.5: grids and levels in snapshots, structural walls, direction of a turned building |
 | `ifc.test.mjs` | reading an IFC file: units, rooms, storeys, curved grid lines (`ifc-node.cjs` runs the reader in Node) |
+| `measure.test.mjs` | Measure: visible edges, corners that catch the mouse, points on a cut |
 | `xlsx.test.mjs` | Excel files within the limits of Excel |
 
 `tests/fixtures/csharp-writer-v2.mcsnap.json.gz` is a snapshot file written by the Revit add-in's writer; the tests read it back to check that web and add-in agree on the format.

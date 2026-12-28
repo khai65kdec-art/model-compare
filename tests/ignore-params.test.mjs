@@ -1,7 +1,8 @@
 // node --test tests/ignore-params.test.mjs : rules of "Not counted as a change" (Settings) and the counts shown next to them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ruleLines, ruleRegex, ruleLabel, exactRule, exactName, ruleState, groupParams } from '../web-ifc-assets/ignore-params.js';
+import { ruleLines, ruleRegex, ruleLabel, exactRule, exactName, ruleState, groupParams, paramsByKind, kindLabel } from '../web-ifc-assets/ignore-params.js';
+import { eachParamName, SnapElement } from '../web-ifc-assets/snapshot.js';
 import { compareModels } from '../web-ifc-assets/compare.js';
 
 const NAMES = ['Mark', 'Type Mark', '[Type] Cost', 'Cost', 'Cost (USD)', 'Tầng^2 $x', 'Comments', 'a.b', 'axb'];
@@ -43,6 +44,17 @@ test('ignored parameters keep their counts, but are no change', () => {
   assert.deepEqual(r.params.get('Phase'), { having: 40, changed: 40 });
   assert.equal(r.items.filter((i) => i.status === 'mod_param').length, 1);
   assert.equal(r.having.has('Phase'), false);
-  const g = groupParams(r.params);
-  assert.deepEqual([g.many.map((p) => p.name), g.rest.map((p) => p.name)], [['Phase'], ['IfcClass', 'Mark', 'Name', 'Storey']]);
+  const g = groupParams(r.params).groups;
+  assert.deepEqual(g.map((x) => [x.key, x.params.map((p) => p.name)]), [['!many', ['Phase']], ['!common', ['Phase', 'Mark', 'IfcClass', 'Name', 'Storey']]]);
+});
+test('groups by kind of element: shared ones once, formulas last, changed first', () => {
+  const tp = { '[Type] Width': 1, '[Type] Edited by': 'me' };
+  const el = (ifcType, p, t) => Object.assign(new SnapElement({ p, tp: t, workset: 'W' }), { ifcType });
+  const els = [el('PIPE FITTINGS', { '-C/2': 1, Angle: 2, Mark: 1 }, tp), el('PIPE FITTINGS', { Radius: 1, Mark: 1 }, tp), el('DUCT FITTINGS', { Angle: 1, Mark: 1 }, tp), el('WALLS', { Mark: 1 }), el('FLOORS', { Mark: 1 }), { ifcType: 'IFCFLOWTERMINAL', props: { ObjectType: 1 } }];
+  const kinds = paramsByKind(els, eachParamName), params = new Map();
+  for (const l of kinds.values()) for (const n of l) params.set(n, n === 'Radius' ? { having: 90, changed: 2 } : null);
+  const g = Object.fromEntries(groupParams(params, kinds).groups.map((x) => [x.key, x.params.map((p) => p.name)]));
+  assert.deepEqual(g, { '!common': ['Mark', 'Workset'], 'Duct Fittings': ['Angle', '[Type] Width'], 'Flow Terminal': ['ObjectType'], 'Pipe Fittings': ['Radius', 'Angle', '[Type] Width', '-C/2'] });
+  for (const e of els) { const n = []; eachParamName(e, new Set(), (k) => n.push(k)); assert.deepEqual(n, Object.keys(e.props)); }
+  assert.deepEqual(['IFCWALLSTANDARDCASE', 'IFCWALL', 'IFCBUILDINGELEMENTPROXY', 'AIR TERMINALS'].map(kindLabel), ['Wall', 'Wall', 'Building Element Proxy', 'Air Terminals']);
 });

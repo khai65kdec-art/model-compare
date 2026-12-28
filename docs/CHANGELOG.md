@@ -2,6 +2,14 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
+## [1.9.0] - measure from point to point, Detail in Clash, parameters in groups (add-in 2.14.9)
+- Settings > **Not counted as a change**: the parameters are in groups, one for each kind of element (Walls, Pipe Fittings...). Click a group to open it. Search looks in all groups.
+- **Clash has Detail: Coarse / Medium / Fine too**, the same choice as in Compare and View. Only the picture gets lighter: clashes are calculated with the full shapes, and the two items of the chosen clash are always drawn at Fine.
+- **Measure shows its points.** A blue ring marks the start, a red ring the end, a green line with the length joins them. They keep their size at any zoom and are never hidden by the model. Before, the points were 12 cm balls that could not be seen on a whole building, and the line could be covered by the model.
+- The length follows the mouse before the second click. Corners and edges catch the mouse, also on a cut surface; a click on a cut now measures on the cut, not behind it.
+- Any number of measurements stay after Esc. Hold the mouse on a length and click the cross to remove one, or use **Remove measurements**. Ctrl+Z removes the last one, Enter measures again.
+- The picture guides (EN, VI, PDF) have a new part: measure a distance.
+
 ## [1.8.0] - choose what to open in Team view (add-in 2.14.8)
 - **Team view: choose the models before opening.** The list has a row for every model, also for each linked model inside one snapshot, with **All** and **None**. What is not ticked is not loaded into the page. A model that is in several snapshots has one row.
 - The picture guides (EN, VI, PDF) have a new part: see several models together.

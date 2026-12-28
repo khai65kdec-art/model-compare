@@ -111,7 +111,17 @@
     #legend > span { white-space: nowrap; }
     @media (max-width: 1750px) { .brand small, .brand b { display: none; } .brand { padding-right: 4px; } .file-slot { min-width: 140px; max-width: 190px; } }
     @media (max-width: 1500px) { #legend .help { display: none; } header .btn { padding: 5px 8px; } }
-    #measureInfo { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 6px 14px; border-radius: 99px; z-index: 6; display: none; }
+    #measureInfo { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 6px 14px; border-radius: 99px; z-index: 6; display: none; pointer-events: none; max-width: calc(100% - 24px); text-align: center; }
+    #cutHint[style*="block"] ~ #measureInfo { bottom: 62px; }
+    #btnRemoveMeasure[style*="flex"] ~ #measureInfo { bottom: 74px; } /* never on the buttons at the right, also in a narrow view */
+    #btnRemoveCut[style*="flex"] ~ #btnRemoveMeasure[style*="flex"] ~ #measureInfo { bottom: 110px; }
+    #btnRemoveMeasure { position: absolute; right: 10px; bottom: 34px; display: none; align-items: center; gap: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+    #btnRemoveCut[style*="flex"] ~ #btnRemoveMeasure { bottom: 70px; }
+    .msLabel { position: absolute; left: 0; top: 0; z-index: 4; display: none; padding: 1px 7px; border-radius: 4px; background: #1b7f45; color: #fff; font-size: 12px; font-weight: 600; line-height: 18px; white-space: nowrap; box-shadow: 0 0 0 1px rgba(255,255,255,.75), 0 1px 4px rgba(0,0,0,.3); cursor: default; }
+    .msLabel.live { pointer-events: none; }
+    .msLabel button { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); width: 20px; height: 20px; padding: 0; border: 1px solid #94a3b8; border-radius: 50%; background: #fff; color: #334155; font-size: 11px; line-height: 1; cursor: pointer; visibility: hidden; }
+    .msLabel:hover button, .msLabel button:focus-visible { visibility: visible; }
+    .msLabel button:hover { background: #dc2626; border-color: #dc2626; color: #fff; }
 
     /* inspector */
     #inspector { flex: 1; overflow-y: auto; padding: 10px; }
@@ -420,7 +430,7 @@
             <button class="btn" id="btnFitSel" title="Zoom to selection (key F)">Fit selection</button>
           </div></span>
           <button class="btn" id="btnFitAll" title="Fit all">Fit</button>
-          <button class="btn" id="btnMeasure" title="Measure distance between 2 points">📏 Measure</button>
+          <button class="btn" id="btnMeasure" title="Measure the distance between 2 points. Esc: stop, Enter: measure again">📏 Measure</button>
           <select id="detailLevel" title="Detail level of the 3D view. Medium and Coarse are lighter, simplified shapes made from Fine, not Revit's own Coarse / Medium. Compare and Clash results do not change."><option value="coarse">Detail: Coarse</option><option value="medium">Detail: Medium</option><option value="fine" selected>Detail: Fine</option></select>
           <span class="mm" data-mark="btnCut btnSection"><button class="btn mmBtn" id="mmCut">✂ Cut ▾</button><div class="mmPop">
             <button class="btn" id="btnCut" title="Cut: click a face of the model to cut there">✂ Cut by face</button>
@@ -489,6 +499,7 @@
         <button id="pickClose" title="Close">✕</button>
         <div id="pickDrop"></div>
       </div>
+      <button class="btn" id="btnRemoveMeasure" title="Remove all measurements">📏 Remove measurements</button>
       <div id="measureInfo"></div>
       <div id="legend">
         <span><span class="dot" style="background:var(--added)"></span>Added</span>

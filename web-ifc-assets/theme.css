@@ -166,6 +166,7 @@ html[data-theme="dark"] .hud .box { background: rgba(21,28,40,.94); color: var(-
 html[data-theme="dark"] #notice,
 html[data-theme="dark"] .fxNote { background: #3b2a12; border-color: #6b4a1a; color: #fbbf77; }
 html[data-theme="dark"] #secIgnore .chip { background: #3b3512; border-color: #6b5e1a; color: #fde68a; }
+html[data-theme="dark"] .hud .btn.on { color: #93c5fd; }
 html[data-theme="dark"] #btnCut.on, html[data-theme="dark"] #hudSection .btn.small.on { background: #3b3512; color: #fde68a; border-color: #6b5e1a; }
 html[data-theme="dark"] .jumpResult.ok { background: #0f2a22; border-color: #1f5a46; }
 html[data-theme="dark"] .jumpResult.bad { background: #331a1d; border-color: #6b2a31; }
@@ -318,6 +319,12 @@ html[data-theme="dark"] #discLegend { background: rgba(21,28,40,.94); }
 #igSearch { width: 100%; box-sizing: border-box; }
 #igList { margin-top: 4px; height: min(280px, 34vh); overflow: auto; }
 .igHead { margin: 8px 0 2px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.igGroup { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--text); padding: 8px 2px; font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
+.igGroup:hover { background: var(--accent-soft); }
+.igGroup i { flex: none; width: 14px; font-style: normal; color: var(--muted); text-align: center; }
+.igGroup span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.igGroup small { flex: none; font-weight: 400; }
+.igRow.in { padding-left: 24px; }
 .igRow { display: flex; align-items: center; gap: 8px; padding: 5px 2px; font-size: 13px; cursor: pointer; }
 .igRow > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .igRow > small { flex: none; }

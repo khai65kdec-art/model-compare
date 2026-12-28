@@ -204,7 +204,10 @@ export function createLocations(ctx) {
     ctx.camera.aspect = w / h;
     ctx.camera.updateProjectionMatrix();
     ctx.beforeSnapshot?.(w, h);
+    const own = ctx.scene.getObjectByName('measure'); // measurements made on the screen do not belong in the report
+    if (own) own.visible = false;
     r.render(ctx.scene, ctx.camera);
+    if (own) own.visible = true;
     const url = r.domElement.toDataURL('image/jpeg', 0.85);
     r.setSize(old.x, old.y, false);
     ctx.camera.aspect = oldAspect;

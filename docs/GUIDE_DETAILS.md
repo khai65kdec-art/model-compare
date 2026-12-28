@@ -38,7 +38,7 @@ A snapshot is a small file (`.mcsnap.json.gz`) that the add-in writes from the m
 Notes:
 - **Grid names** (for example E-2) show in Locations, Clash and the reports. Take a new snapshot first: snapshots from before add-in 2.14.5 have no grids.
 - **Undo / redo** in the 3D view: Ctrl+Z, Ctrl+Y (or Ctrl+Shift+Z) or the ↶ ↷ buttons, up to 10 steps per model: cuts, Section Box, hide / isolate / ghost / colours, the Model tree, filters and the selection (not the camera).
-- **Detail** (next to Measure): Coarse, Medium or Fine. Lighter shapes make a heavy model turn more smoothly. Compare, Clash and Jump results do not change. Use Fine to measure. Medium and Coarse are simplified from Fine, not Revit's own levels.
+- **Detail** (above the 3D view, in Compare, View and Clash): Coarse, Medium or Fine. Lighter shapes make a heavy model turn more smoothly. Compare, Clash and Jump results do not change. Use Fine to measure. Medium and Coarse are simplified from Fine, not Revit's own levels.
 - The 3D view shows a simplified shape of each element (a coarse mesh from Revit). Elements with more than 4000 triangles, or when `includeMesh` is false, are drawn as boxes. Details are in Revit. Very large snapshots (hundreds of MB) open with a progress bar; when a model has more triangles than the graphics card draws smoothly (about 8 million), its meshes are simplified step by step with their shape kept, never replaced by boxes. Selected or isolated elements, and what is inside a Section Box (up to 3,000 elements), are shown in full detail, and Clash uses the full-detail shapes.
 - Linked Revit models that are loaded are included (set `"includeLinks": false` to leave them out). A link whose file version did not change since an earlier snapshot is taken over from that snapshot after a check of about 120 elements (`"reuseLinks": false` reads everything again); the open model is always read in full. Volume and area come from Revit's computed parameters, or from the element's solids when the category has none.
 - To compare against an older version of a cloud model: in Revit open Version history, open the older version (it opens detached), click **Take snapshot now** on the web page (or **Snapshot** in Revit), then close it. Revit cannot do this step for you.
@@ -137,12 +137,12 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 - ↓/↑ or N/P: next/previous element. Tick **Auto jump** to make Revit follow.
 - Ctrl+Click: multi-select. Shift+Click in the list: select a range. **Shift+drag** in 3D: box select (add Ctrl to add to the selection).
 - F: zoom to selection. Esc: clear the selection and see the whole model. **?**: short help with all keys.
-- **Measure** (above the 3D view): click it, click two points. Esc stops.
+- **Measure** (above the 3D view): click it, click the start point (blue ring), then the end point (red ring). Corners and edges catch the mouse. Click on to measure more. Esc stops and the measurements stay, Enter measures again. To remove one, hold the mouse on its length and click ✕; **Remove measurements** removes all.
 - **Summary** (tab on the right): changes counted by kind and storey.
 - Search works without accents.
 - **Revit ▾ > Colorize Revit** colours changed elements in the SG view (green added, orange geometry, purple parameters). **Clear colours** removes them.
 - **Export ▾ > Excel report**: summary, list of changes (GUID, ElementId, **What changed**, offsets) and parameter details A/B.
-- **⚙ > Settings**: **Not counted as a change**: click **+ Add parameter**, search and tick the parameters that Compare should skip; ✕ on a tag compares it again (the **Ignore...** button in the Changes list proposes some; own rules are under **Advanced**), Section Box padding, colour on every Jump.
+- **⚙ > Settings**: **Not counted as a change**: click **+ Add parameter**, open a group (Walls, Pipe Fittings...) or search, and tick the parameters that Compare should skip; ✕ on a tag compares it again (the **Ignore...** button in the Changes list proposes some; own rules are under **Advanced**), Section Box padding, colour on every Jump.
 
 ## How elements are found in Revit
 1. By IFC GUID (IfcGUID parameter or the GUID Revit computes on export), in the open model and then in loaded links.

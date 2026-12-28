@@ -19,11 +19,11 @@ const PAGES = {
         'A counter above the list (Added, Deleted...) shows only that kind. Click it again to see all changes.',
         '<b>Filter</b> above the list switches models, disciplines and levels off. The tab <b>Filters</b> has rules, for example Category = Doors.',
         '<b>Locations</b> groups the changes that are close together.',
-        '<b>Measure</b>: click it, then two points. Press <kbd>Esc</kbd> to stop.'
+        '<b>Measure</b>: click it, then the start point (blue) and the end point (red). Corners and edges catch the mouse. Measure as often as you like, <kbd>Esc</kbd> stops. To remove one, hold the mouse on its length and click ✕.'
       ]]
     ],
     keys: [['↓ or N', 'Next change or element'], ['↑ or P', 'Previous'], ['R', 'Tick as reviewed, go to the next change'], ['J', 'Jump to Revit'], ['F', 'Zoom to what is selected'],
-      ['H', 'Hide or show both panels'], ['Ctrl + Z, Ctrl + Y', 'Undo, redo'], ['Esc', 'Stop measuring, clear the selection'], ['Ctrl + Click', 'Select one more'], ['Shift + drag', 'Select with a rectangle'], ['?', 'This window']]
+      ['H', 'Hide or show both panels'], ['Ctrl + Z, Ctrl + Y', 'Undo, redo'], ['Enter', 'Measure again'], ['Esc', 'Stop measuring, clear the selection'], ['Ctrl + Click', 'Select one more'], ['Shift + drag', 'Select with a rectangle'], ['?', 'This window']]
   },
   clash: {
     title: 'Clash',
