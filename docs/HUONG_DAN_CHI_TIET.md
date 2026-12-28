@@ -1,6 +1,6 @@
 # Model Compare: hướng dẫn chi tiết
 
-Cho phiên bản 1.5.0 (trong Revit hiện add-in 2.14.2). Có gì mới: [CHANGELOG.md](CHANGELOG.md).
+Cho phiên bản 1.6.0 (trong Revit hiện add-in 2.14.6). Có gì mới: [CHANGELOG.md](CHANGELOG.md).
 
 Mới dùng lần đầu? Xem [hướng dẫn từng bước có hình](HUONG_DAN.md) trước.
 

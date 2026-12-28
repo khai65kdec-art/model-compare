@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
-## [Unreleased] - fixes of two test rounds (add-in 2.14.6)
+## [1.6.0] - more reliable Compare and Clash, easier first use (add-in 2.14.6)
 Found by testing architecture, structure and MEP models, by a code review, and by someone who used the app for the first time.
 
 *2.14.6, wrong results*

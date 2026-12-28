@@ -1,6 +1,6 @@
 # Model Compare: detailed guide
 
-For version 1.5.0 (Revit shows add-in 2.14.2). What is new: [CHANGELOG.md](CHANGELOG.md).
+For version 1.6.0 (Revit shows add-in 2.14.6). What is new: [CHANGELOG.md](CHANGELOG.md).
 
 First time? Start with the [step-by-step guide with pictures](GUIDE.md).
 
