@@ -35,7 +35,7 @@ const addText = (p, kind, text) => { files[p] = { kind, type: 'text/javascript',
 
 // ES modules (imports are resolved at runtime by the loader)
 const MODULES = [
-  'compare.js', 'shape-diff.js', 'reviewed.js', 'compare-scope.js', 'bridge.js', 'layout.js', 'shell.js', 'projects.js', 'project-page.js', 'vistree.js', 'discipline-colors.js', 'history.js', 'snapshot.js', 'lod.js', 'detail-level.js', 'menus.js', 'lattice.js', 'snapcache.js', 'vendor/meshopt_simplifier.js', 'xlsx.js', 'pdf-font.js', 'grid-label.js', 'link-levels.js', 'structure-walls.js', 'building-angle.js', 'storey-levels.js', 'section.js', 'drag-axis.js', 'filters.js', 'clash-engine.js', 'clash-models.js', 'park-store.js', 'model-park.js', 'record-store.js', 'comments.js', 'text-find.js', 'chips.js', 'help.js',
+  'compare.js', 'shape-diff.js', 'reviewed.js', 'compare-scope.js', 'bridge.js', 'layout.js', 'shell.js', 'projects.js', 'project-page.js', 'vistree.js', 'discipline-colors.js', 'history.js', 'snapshot.js', 'lod.js', 'detail-level.js', 'menus.js', 'lattice.js', 'snapcache.js', 'vendor/meshopt_simplifier.js', 'xlsx.js', 'pdf-font.js', 'grid-label.js', 'link-levels.js', 'structure-walls.js', 'building-angle.js', 'storey-levels.js', 'section.js', 'drag-axis.js', 'filters.js', 'clash-engine.js', 'clash-models.js', 'park-store.js', 'model-park.js', 'record-store.js', 'comments.js', 'text-find.js', 'ignore-params.js', 'chips.js', 'help.js',
   'three/three.module.js', 'three/three.core.js',
   'three/addons/controls/OrbitControls.js', 'three/addons/controls/TransformControls.js',
   'three/addons/lines/LineMaterial.js', 'three/addons/lines/LineSegments2.js', 'three/addons/lines/LineSegmentsGeometry.js',

@@ -1,6 +1,6 @@
 # Model Compare: hướng dẫn chi tiết
 
-Cho phiên bản 1.6.0 (trong Revit hiện add-in 2.14.6). Có gì mới: [CHANGELOG.md](CHANGELOG.md).
+Cho phiên bản 1.7.0 (trong Revit hiện add-in 2.14.7). Có gì mới: [CHANGELOG.md](CHANGELOG.md).
 
 Mới dùng lần đầu? Xem [hướng dẫn từng bước có hình](HUONG_DAN.md) trước.
 
@@ -36,7 +36,7 @@ Chọn cấu kiện trong Revit, bấm **Show in Web**. Web đặt hộp ôm đ�
 ## Các nút nằm ở đâu
 Nút ít dùng nằm trong menu. Bấm Esc hoặc bấm ra ngoài để đóng menu.
 - **Hàng trên cùng:** Compare / View / Clash, file A và B, **Compare** (mũi tên **▾** bên cạnh có Tolerance và **Several IFC files...** để so nhiều cặp IFC một lúc), **Snapshots**, **Jump to Revit**.
-- **Revit ▾:** trạng thái kết nối, Colorize Revit, Clear colours. **Export ▾:** Excel report, PDF report. **⋯:** Settings, Help and shortcuts (phím ?), Panel layout, Focus (H), ẩn/hiện panel, nền sáng/tối.
+- **Revit ▾:** trạng thái kết nối, Colorize Revit, Clear colours. **Export ▾:** Excel report, PDF report. **Nút bánh răng (⚙):** Settings, Help and shortcuts (phím ?), Panel layout, Focus (H), ẩn/hiện panel, nền sáng/tối.
 - **Danh sách:** bấm ô số đếm để chỉ xem loại thay đổi đó, bấm lại để xem tất cả. Ctrl+Click để thêm hoặc bớt một loại. **Filter ▾** mở cây model, bộ môn, category, type và tầng.
 - **Trên khung 3D:** **3D view ▾**, Fit, Measure, **Detail**, **Cut ▾**, **Display ▾** (vị trí cũ, cấu kiện không đổi, màu), **Views ▾**, undo / redo.
 - **Detail** (Coarse / Medium / Fine): chọn mức nhẹ hơn để xoay model nặng cho mượt. Kết quả Compare, Clash và Jump không đổi. Khi đo hãy để Fine. Medium và Coarse là hình giản lược từ Fine, không phải mức Coarse / Medium của Revit.
@@ -47,11 +47,14 @@ Snapshot là một file nhỏ (`.mcsnap.json.gz`) do add-in ghi từ model đang
 
 1. Mở model trong Revit, trên web bấm **Snapshots > Take snapshot now** (có thể gõ ghi chú trước). Bấm nút **Snapshot** trên tab Add-Ins trong Revit cũng được, kết quả như nhau. Add-in không tự chụp: chỉ chụp khi bạn bấm. Từ add-in 2.8.0 file nằm ở `Documents\Model Compare\Snapshots\<dự án>\<model>`. Muốn đổi thư mục (ví dụ thư mục OneDrive dùng chung) sửa `%APPDATA%\ModelCompare\settings.json`.
 2. Trên web bấm **Snapshots**: chọn dự án (cột trái), model (cột giữa), rồi bấm **A** cho bản cũ và **B** cho bản mới, hoặc bấm **Latest vs previous**, rồi bấm **Compare**. A và B luôn là hai phiên bản của cùng một model. Muốn so nhiều model hoặc cả dự án: chọn **Several models** hoặc **All (whole project)** ở hàng Compare phía trên; mỗi model chỉ so với bản cũ của chính nó, kết quả có bảng thay đổi theo model, bấm một model để chỉ xem model đó. Trong hộp thoại có tìm kiếm, sắp xếp, đổi tên, ghi chú và xoá (chuyển vào `_deleted`). Bấm **Take snapshot now**: snapshot chạy nền, Revit vẫn dùng được; hộp thoại hiện %, đang đọc model/link nào, thời gian còn lại (ước tính) và nút **Cancel**. Trước khi chụp có bảng **What to include**: dòng đầu là model đang mở (bỏ tick nếu chỉ muốn lấy link), bỏ tick các link không cần (link chưa tải trong Revit, hoặc không có quyền truy cập, thì không chọn được), tắt **3D shapes** để chụp nhanh hơn (chỉ hộp). Lựa chọn được nhớ theo từng model và dùng cho cả nút Snapshot trong Revit. Add-in không tự chụp: chỉ chụp khi bạn bấm. Cũng có thể kéo thả file snapshot vào ô A / B.
+   Nếu A mới hơn B, web sẽ báo: bấm **Swap A and B** để đổi lại. Đóng trang rồi mở lại, bấm **Open the last one again** là mở lại đúng các snapshot lần trước (không dùng cho file IFC).
 Trong 3D có **Undo / Redo**: Ctrl+Z, Ctrl+Y (hoặc Ctrl+Shift+Z), hoặc 2 nút ↶ ↷, nhớ tối đa 10 bước mỗi model (mặt cắt, Section Box, hide/isolate/màu, cây Model, bộ lọc, chọn đối tượng; không gồm camera).
 3. **Filter ▾** ở panel trái có cây hiển thị giống Dalux: Model (file chính, từng link) > Bộ môn > Category > Type, và Levels. Bấm con mắt để bật/tắt, bật nhiều mục cùng lúc được (ví dụ Pipes + Ducts), **Only** để chỉ hiện mục đó, lưu preset theo tên; lựa chọn được nhớ theo từng model.
 4. Danh sách, bộ lọc, mặt cắt, issue và báo cáo dùng như với IFC. **Jump to Revit** mở section box quanh đúng phần tử (tìm theo UniqueId).
 
-Lưu ý: 3D trên web là hình khối đơn giản hoá lấy từ Revit (phần tử quá nhiều tam giác thì vẽ bằng hộp). Snapshot rất lớn (hàng trăm MB) vẫn mở được, có thanh tiến độ khi đọc. Nếu model nặng hơn mức card đồ hoạ vẽ mượt (khoảng 8 triệu tam giác), hình 3D được giản lược dần nhưng vẫn giữ hình dạng, không biến thành hộp. Cấu kiện đang chọn hoặc isolate hiện đủ chi tiết, và Clash luôn dùng hình đủ chi tiết. Snapshot gồm cả các model link đã tải. Muốn so với phiên bản cloud cũ, mở nó từ Version history trong Revit (mở dạng detached), bấm **Take snapshot now** trên web (hoặc **Snapshot** trong Revit) rồi đóng.
+**Tên trục lưới** (ví dụ E-2) hiện trong Locations, Clash và báo cáo. Cần chụp snapshot mới: snapshot chụp bằng add-in trước 2.14.5 không có trục lưới.
+
+Lưu ý: 3D trên web là hình khối đơn giản hoá lấy từ Revit (phần tử quá nhiều tam giác thì vẽ bằng hộp). Snapshot rất lớn (hàng trăm MB) vẫn mở được, có thanh tiến độ khi đọc. Nếu model nặng hơn mức card đồ hoạ vẽ mượt (khoảng 8 triệu tam giác), hình 3D được giản lược dần nhưng vẫn giữ hình dạng, không biến thành hộp. Cấu kiện đang chọn, đang isolate hoặc nằm trong Section Box (tối đa 3.000 cấu kiện) hiện đủ chi tiết, và Clash luôn dùng hình đủ chi tiết. Snapshot gồm cả các model link đã tải. Muốn so với phiên bản cloud cũ, mở nó từ Version history trong Revit (mở dạng detached), bấm **Take snapshot now** trên web (hoặc **Snapshot** trong Revit) rồi đóng.
 
 ## Kiểm tra va chạm (trang Clash)
 1. Bấm **Clash** ở góc trên bên trái app. Clash mở ngay trong cùng cửa sổ, model đang mở ở Compare / View vẫn giữ nguyên; nút **Add the N open models, each to its discipline** đưa từng model đang mở vào đúng bộ môn của nó. Muốn chọn từng model thì bấm **＋** ở dòng bộ môn. Web đoán bộ môn theo tên model; nếu sai, đổi bằng ô chọn cạnh tên model, web nhớ cho lần sau.
@@ -88,7 +91,7 @@ Mỗi người chụp snapshot của **model mình** vào cùng một thư mục
 2. **Chụp snapshot** như bình thường. Mỗi model nằm trong thư mục con riêng, mỗi lần chụp là một file mới nên không ai ghi đè ai.
 3. **Snapshots > chọn project > Team view:** tick các model cần xem, bấm **Open n together**. Bản mới nhất của từng model hiện chung trong View, Model tree có một mục cho mỗi model. Model đang mở trong Revit được đặt đầu tiên; **Jump to Revit** dùng được từ model này. Với phần tử của bộ môn khác, Revit đặt Section Box đúng vị trí (không chọn được phần tử vì nó không có trong model của bạn).
 4. Khi đồng nghiệp lưu bản mới, nút **Snapshots** hiện *(n new)* và model được đánh dấu *New*. Mở lại Team view để lấy bản mới.
-5. **Toạ độ:** các model được căn theo toạ độ chung (shared coordinates), cần snapshot từ add-in 2.11.0 trở lên. Trong Revit hãy Acquire / Publish Coordinates để mọi model dùng cùng toạ độ chung và cùng hướng Project North. Model chưa có thông tin này sẽ nằm ở gốc riêng của nó và web sẽ báo; model khác hướng Project North chỉ được dịch chuyển, không được xoay, và web cũng báo.
+5. **Toạ độ:** các model được căn theo toạ độ chung (shared coordinates), cần snapshot từ add-in 2.11.0 trở lên. Trong Revit hãy Acquire / Publish Coordinates để mọi model dùng cùng toạ độ chung và cùng hướng Project North. Model chưa có thông tin này sẽ nằm ở gốc riêng của nó và web sẽ báo; model khác hướng Project North được dịch chuyển và xoay về đúng chỗ.
 
 ## Locations: xem thay đổi theo chỗ
 1. Bấm tab **Locations** bên trái. Các thay đổi nằm gần nhau được gom thành một chỗ: L01, L02...
@@ -129,7 +132,7 @@ Mỗi người chụp snapshot của **model mình** vào cùng một thư mục
 - F: phóng tới cấu kiện đang chọn. Esc: bỏ chọn và thấy lại cả model. **?**: bảng hướng dẫn ngắn và phím tắt.
 - **Revit ▾ > Colorize Revit**: tô các cấu kiện thay đổi trong view đó (xanh: thêm, cam: đổi hình học, tím: đổi thông số). **Clear colours** để bỏ.
 - **Export ▾ > Excel report**: 3 sheet gồm tổng hợp, danh sách thay đổi (GUID, ElementId, cột **What changed**, Δ dịch chuyển) và chi tiết thông số A/B.
-- **⋯ > Settings**: thông số bỏ qua khi so sánh (mỗi dòng một tên, gõ một phần tên cũng được; nút **Ignore...** ở danh sách Changes gợi ý sẵn), khoảng đệm Section Box, tô màu mỗi lần Jump.
+- **⚙ > Settings**: **Not counted as a change** (không tính là thay đổi): bấm **+ Add parameter**, tìm rồi tick thông số muốn Compare bỏ qua; bấm ✕ trên thẻ để so sánh lại (nút **Ignore...** ở danh sách Changes gợi ý sẵn; quy tắc tự viết nằm trong **Advanced**), khoảng đệm Section Box, tô màu mỗi lần Jump.
 
 ## Cách tìm cấu kiện trong Revit
 1. Theo IFC GUID (tham số IfcGUID hoặc GUID mà Revit tạo khi xuất), trong model đang mở và các file link.

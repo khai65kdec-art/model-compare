@@ -1,6 +1,12 @@
 # Shown by Install-ModelCompare.bat after installing. Short: at most 8 lines a version, one sentence each, for users.
 # Heading = version of the add-in (the number Revit shows after Reload). Newest first. The full list is CHANGELOG.md.
 
+## 2.14.7
+- Stairs and other thin parts keep their shape in very large models.
+- What is inside a Section Box is drawn in full detail.
+- Settings: pick the parameters that Compare should skip from a list, no typing.
+- The button with three dots is now a gear.
+
 ## 2.14.6
 - Clash: the yellow dot, X / Y / Z and the Excel list are now where the two elements really meet.
 - Going from View back to Compare brings your comparison back. Before, the numbers could be wrong.

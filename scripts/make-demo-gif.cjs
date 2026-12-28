@@ -32,7 +32,7 @@ const DUCT = [
 ];
 const CLASH = [
   { rect: [420, 175, 432, 440], label: 'Duct', at: [850, 630], to: [695, 455] },
-  { label: 'Beam', at: [470, 185], to: [598, 302] },
+  { label: 'Beam', at: [790, 215], to: [672, 322] },
 ];
 const steps = [];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-demo-'));

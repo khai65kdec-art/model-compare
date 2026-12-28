@@ -305,6 +305,26 @@ html[data-theme="dark"] #discLegend { background: rgba(21,28,40,.94); }
 #discLegend.on { display: flex; }
 #discLegend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: -2px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.3); }
 
+/* Settings: parameters that are not counted as a change (ignore-params.js). Colours come from tokens, so each theme has its own */
+#igTags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; max-height: 104px; overflow: auto; }
+.igTag { display: inline-flex; align-items: center; max-width: 100%; border-radius: 14px; background: var(--accent-soft); color: var(--text); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.igTag > span { padding: 4px 0 4px 11px; }
+.igTag small, .igRow small { font-weight: 400; }
+.igTag button { border: 0; background: transparent; color: var(--muted); padding: 4px 10px 4px 7px; font: inherit; cursor: pointer; }
+.igTag button:hover { color: var(--text); }
+#igAdd { border: 1px dashed var(--accent); border-radius: 14px; background: transparent; color: var(--accent); padding: 4px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+#igAdd:hover { background: var(--accent-soft); }
+#igPick { margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; }
+#igSearch { width: 100%; box-sizing: border-box; }
+#igList { margin-top: 4px; height: min(280px, 34vh); overflow: auto; }
+.igHead { margin: 8px 0 2px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.igRow { display: flex; align-items: center; gap: 8px; padding: 5px 2px; font-size: 13px; cursor: pointer; }
+.igRow > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.igRow > small { flex: none; }
+.igRow input { flex: none; }
+#igAdv { margin-top: 10px; }
+#igAdv summary { width: max-content; font-size: 12px; color: var(--muted); cursor: pointer; }
+
 /* drop-down menus (menus.js) */
 .mm { display: inline-flex; }
 .mmPop { display: none; position: fixed; z-index: 75; flex-direction: column; align-items: stretch; gap: 2px; min-width: 210px; max-width: min(360px, calc(100vw - 16px)); overflow: auto; padding: 6px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.25); font-size: 13px; text-align: left; cursor: default; }

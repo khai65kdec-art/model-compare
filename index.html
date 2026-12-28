@@ -305,7 +305,7 @@
       <button class="btn" id="btnExport" title="Export Excel report (.xlsx)">Excel report (.xlsx)</button>
       <button class="btn" id="btnPdf" title="PDF report: summary + one page per change location with 3D pictures">PDF report</button>
     </div></span>
-    <span class="mm"><button class="btn mmBtn" id="mmMore" title="Settings, panels, theme" aria-label="More">⋯</button><div class="mmPop">
+    <span class="mm"><button class="btn mmBtn" id="mmMore" title="Settings, help, panels, theme" aria-label="Settings and more"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" style="margin:0 -2.5px" aria-hidden="true"><path d="M10.1 5.0L10.3 2.1L13.7 2.1L13.9 5.0L15.6 5.6L17.8 3.8L20.2 6.2L18.4 8.4L19.0 10.1L21.9 10.3L21.9 13.7L19.0 13.9L18.4 15.6L20.2 17.8L17.8 20.2L15.6 18.4L13.9 19.0L13.7 21.9L10.3 21.9L10.1 19.0L8.4 18.4L6.2 20.2L3.8 17.8L5.6 15.6L5.0 13.9L2.1 13.7L2.1 10.3L5.0 10.1L5.6 8.4L3.8 6.2L6.2 3.8L8.4 5.6z"/><circle cx="12" cy="12" r="3.2"/></svg></button><div class="mmPop">
       <button class="btn" id="btnSettings" title="Ignored parameters, Section Box padding">⚙ Settings</button>
       <button class="btn" id="btnLayout" title="Panel layout: one on each side, both on one side (stacked or tabs), swap sides">⊞ Panel layout...</button>
       <button class="btn" id="btnHelp" title="How to, and the keyboard shortcuts (key ?)">？ Help and shortcuts</button>
@@ -525,9 +525,18 @@
       <button class="btn" id="setProject" type="button">Open...</button>
     </div>
     <div>
-      <b>Parameters ignored when comparing</b><br />
-      <small>One name per line. A part of a name is enough: <span class="mono">Mark</span> also ignores Type Mark. A name that starts with <span class="mono">[Type]</span> is a type parameter; <span class="mono">[Type]</span> alone ignores all of them. Regular expressions work too, for example <span class="mono">^Mark$</span> for exactly Mark.</small>
-      <textarea id="setExclude" spellcheck="false" placeholder="Comments&#10;[Type] Cost"></textarea>
+      <b>Not counted as a change</b><br />
+      <small>Parameters you don't care about. Compare skips them.</small>
+      <div id="igTags"><button type="button" id="igAdd" aria-expanded="false" aria-controls="igPick">+ Add parameter</button></div>
+      <div id="igPick" hidden>
+        <input type="search" id="igSearch" placeholder="Search parameters in the open models..." aria-label="Search parameters" />
+        <div id="igList"></div>
+      </div>
+      <details id="igAdv">
+        <summary>Advanced: write your own rules</summary>
+        <small>One rule per line. A part of a name is enough: <span class="mono">Mark</span> also skips Type Mark. A name that starts with <span class="mono">[Type]</span> is a type parameter; <span class="mono">[Type]</span> alone skips all of them. Regular expressions work too: <span class="mono">^Mark$</span> is exactly Mark.</small>
+        <textarea id="setExclude" spellcheck="false" aria-label="Rules, one per line" placeholder="Comments&#10;[Type] Cost"></textarea>
+      </details>
     </div>
     <div class="row-flex">
       <div style="flex:1"><b>Section Box padding (mm)</b><br /><small>Added on every side around the elements when jumping to Revit.</small><div id="setPadErr" class="fieldErr" role="alert"></div></div>

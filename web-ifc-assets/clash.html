@@ -52,6 +52,7 @@
     .btn.green { background: #059669; border-color: #059669; color: #fff; }
     .btn:disabled { opacity: .5; cursor: default; }
     .btn.small { padding: 2px 7px; font-size: 12px; }
+    @media (max-width: 1500px) { header .btn { padding: 5px 8px; } } /* same as index.html: the header buttons stay in place */
     .spacer { flex: 1; }
     .field { display: flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 7px; padding: 3px 7px; background: #f7f9fb; }
     .field select { border: 0; background: transparent; font-weight: 600; }
@@ -181,7 +182,7 @@
       <button class="btn" id="btnExcel" title="Excel report of the clashes shown in the list">Excel report (.xlsx)</button>
       <button class="btn" id="btnPdf" title="PDF report: one block per clash group with a 3D picture">PDF report</button>
     </div></span>
-    <span class="mm"><button class="btn mmBtn" id="mmMore" title="Panels, theme" aria-label="More">⋯</button><div class="mmPop">
+    <span class="mm"><button class="btn mmBtn" id="mmMore" title="Panels, help, theme" aria-label="Panels, help and theme"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" style="margin:0 -2.5px" aria-hidden="true"><path d="M10.1 5.0L10.3 2.1L13.7 2.1L13.9 5.0L15.6 5.6L17.8 3.8L20.2 6.2L18.4 8.4L19.0 10.1L21.9 10.3L21.9 13.7L19.0 13.9L18.4 15.6L20.2 17.8L17.8 20.2L15.6 18.4L13.9 19.0L13.7 21.9L10.3 21.9L10.1 19.0L8.4 18.4L6.2 20.2L3.8 17.8L5.6 15.6L5.0 13.9L2.1 13.7L2.1 10.3L5.0 10.1L5.6 8.4L3.8 6.2L6.2 3.8L8.4 5.6z"/><circle cx="12" cy="12" r="3.2"/></svg></button><div class="mmPop">
       <button class="btn" id="btnLayout" title="Panel layout: one on each side, both on one side (stacked or tabs), swap sides">⊞ Panel layout...</button>
       <button class="btn" id="btnFocus" title="Hide both panels, viewport fills the window (key H)">⛶ Focus (H)</button>
       <button class="btn" id="btnHelp" title="How to, and the keyboard shortcuts (key ?)">？ Help and shortcuts</button>

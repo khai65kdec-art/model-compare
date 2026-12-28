@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
+## [1.7.0] - stairs keep their shape, pick parameters from a list (add-in 2.14.7)
+- The **⋯** button in the header is now a gear. The menu behind it is the same.
+- Settings > **Not counted as a change**: pick the parameters that Compare skips from a list with search, instead of typing names. Saved rules keep working and are under **Advanced**.
+- On screens narrower than 1500 px the header buttons no longer move a few pixels between Compare and Clash.
+- Stairs and other thin parts keep their shape in very large models. They could look like a twisted ramp; the snapshot itself was right. Elements inside a Section Box are drawn in full. The first opening of an old snapshot takes a little longer once.
+
 ## [1.6.0] - more reliable Compare and Clash, easier first use (add-in 2.14.6)
 Found by testing architecture, structure and MEP models, by a code review, and by someone who used the app for the first time.
 

@@ -1,6 +1,6 @@
 # Model Compare: detailed guide
 
-For version 1.6.0 (Revit shows add-in 2.14.6). What is new: [CHANGELOG.md](CHANGELOG.md).
+For version 1.7.0 (Revit shows add-in 2.14.7). What is new: [CHANGELOG.md](CHANGELOG.md).
 
 First time? Start with the [step-by-step guide with pictures](GUIDE.md).
 
@@ -22,7 +22,7 @@ First time? Start with the [step-by-step guide with pictures](GUIDE.md).
 ## Where the buttons are
 Buttons that are used less often are inside menus. A menu closes with Esc or a click outside.
 - **Top row:** Compare / View / Clash, the files A and B, **Compare** (the arrow **▾** next to it has the Tolerance and **Several IFC files...**), **Snapshots**, **Jump to Revit**.
-- **Revit ▾:** connection status, Colorize Revit, Clear colours. **Export ▾:** Excel report, PDF report. **⋯:** Settings, Help and shortcuts (key ?), Panel layout, Focus (H), show / hide the panels, light / dark theme.
+- **Revit ▾:** connection status, Colorize Revit, Clear colours. **Export ▾:** Excel report, PDF report. **Gear button (⚙):** Settings, Help and shortcuts (key ?), Panel layout, Focus (H), show / hide the panels, light / dark theme.
 - **List:** click a counter to see only that kind of change, click it again to see all. Ctrl+Click adds or removes one kind. **Filter ▾** opens the tree of models, disciplines, categories, types and levels.
 - **Above the 3D view:** **3D view ▾** (3D, top, front, right, fit selection), Fit, Measure, **Detail**, **Cut ▾**, **Display ▾** (old position, unchanged elements, colours), **Views ▾**, undo / redo.
 
@@ -32,12 +32,14 @@ A snapshot is a small file (`.mcsnap.json.gz`) that the add-in writes from the m
 
 1. With the model open in Revit, click **Snapshots > Take snapshot now** on the web page (optionally type a note first). If the model has links, choose what to include and click **Start snapshot**. The snapshot runs in the background with progress and a **Cancel** button. The **Snapshot** button on the Add-Ins tab in Revit does the same. Nothing is saved automatically: only when you click. Files go to `Documents\Model Compare\Snapshots\<model name>`. To use another folder (for example a shared OneDrive folder) edit `%APPDATA%\ModelCompare\settings.json`: `{ "snapshotDir": "D:\\Snapshots", "keep": 50, "includeMesh": true, "maxTriangles": 4000, "includeLinks": true }`.
 2. In the web app click **Snapshots**. Choose the project (left), the model (middle), then click **A** on the older version and **B** on the newer one, or click **Latest vs previous**. Click **Compare**. To compare more, choose **Several models** or **All (whole project)** at the top: every model is compared only with its own older version, and the results start with a table of changes per model. A and B are always versions of the same model. Search, sort, rename, notes and delete are in the same dialog; **Open folder...** reads a snapshot folder without Revit. Since add-in 2.8.0 files go to `Documents\Model Compare\Snapshots\<project>\<model>`. You can also drop snapshot files on the A / B boxes.
+   If A is newer than B, the page warns you: click **Swap A and B**. After you close the page, **Open the last one again** on the empty page opens your last snapshots with one click (not for IFC files).
 3. The lists, filters, cuts, issues and reports work as with IFC. **Jump to Revit** opens the Section Box around the exact element (found by its Revit UniqueId).
 
 Notes:
+- **Grid names** (for example E-2) show in Locations, Clash and the reports. Take a new snapshot first: snapshots from before add-in 2.14.5 have no grids.
 - **Undo / redo** in the 3D view: Ctrl+Z, Ctrl+Y (or Ctrl+Shift+Z) or the ↶ ↷ buttons, up to 10 steps per model: cuts, Section Box, hide / isolate / ghost / colours, the Model tree, filters and the selection (not the camera).
 - **Detail** (next to Measure): Coarse, Medium or Fine. Lighter shapes make a heavy model turn more smoothly. Compare, Clash and Jump results do not change. Use Fine to measure. Medium and Coarse are simplified from Fine, not Revit's own levels.
-- The 3D view shows a simplified shape of each element (a coarse mesh from Revit). Elements with more than 4000 triangles, or when `includeMesh` is false, are drawn as boxes. Details are in Revit. Very large snapshots (hundreds of MB) open with a progress bar; when a model has more triangles than the graphics card draws smoothly (about 8 million), its meshes are simplified step by step with their shape kept, never replaced by boxes. Selected or isolated elements are shown in full detail, and Clash uses the full-detail shapes.
+- The 3D view shows a simplified shape of each element (a coarse mesh from Revit). Elements with more than 4000 triangles, or when `includeMesh` is false, are drawn as boxes. Details are in Revit. Very large snapshots (hundreds of MB) open with a progress bar; when a model has more triangles than the graphics card draws smoothly (about 8 million), its meshes are simplified step by step with their shape kept, never replaced by boxes. Selected or isolated elements, and what is inside a Section Box (up to 3,000 elements), are shown in full detail, and Clash uses the full-detail shapes.
 - Linked Revit models that are loaded are included (set `"includeLinks": false` to leave them out). A link whose file version did not change since an earlier snapshot is taken over from that snapshot after a check of about 120 elements (`"reuseLinks": false` reads everything again); the open model is always read in full. Volume and area come from Revit's computed parameters, or from the element's solids when the category has none.
 - To compare against an older version of a cloud model: in Revit open Version history, open the older version (it opens detached), click **Take snapshot now** on the web page (or **Snapshot** in Revit), then close it. Revit cannot do this step for you.
 - Geometry changes are detected from the position box, from volume / area, and, when those are the same, from the shape itself, so an opening moved inside a wall is found (list: *shape changed*). Both versions need **3D shapes** for that: an element scanned as a box is compared by its box, volume and area only. Shapes in a snapshot are exact to a few mm: a difference under 5 mm (20 mm when the two snapshots come from different add-in versions) is not shown.
@@ -50,7 +52,7 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 2. **Take snapshots** as usual (*Take snapshot now* on the web page, or **Snapshot** in Revit). Each model goes into its own sub-folder and every snapshot is a new file, so nobody overwrites anybody. The project and the model are told apart by the project and model information inside Revit.
 3. **Snapshots > pick the project > Team view.** Tick the models to show and click **Open n together**. The latest snapshot of each model opens in View as one picture; the Model tree has one entry per model. The model open in Revit is first, and **Jump to Revit** works from it. For an element of another model, Revit places the Section Box at its position (the element itself is not in your Revit model).
 4. When a colleague saves a newer snapshot, **Snapshots** shows *(n new)* and the model is marked *New*. Open the Team view again to get it.
-5. **Coordinates.** Models are lined up by their shared coordinates (needs snapshots from add-in 2.11.0 or newer). Acquire or publish coordinates in Revit so every model uses the same shared coordinates and the same project north. A model without that information is drawn at its own origin and the web says so; a model with another project north is shifted but not turned, and the web says so too.
+5. **Coordinates.** Models are lined up by their shared coordinates (needs snapshots from add-in 2.11.0 or newer). Acquire or publish coordinates in Revit so every model uses the same shared coordinates and the same project north. A model without that information is drawn at its own origin and the web says so; a model with another project north is shifted and turned into place.
 
 ## View mode (one model, no compare)
 - Click **View** at the top left (next to **Compare**), then **Open IFC** (or drag & drop an .ifc file). The model is shown in its own colours.
@@ -140,7 +142,7 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 - Search works without accents.
 - **Revit ▾ > Colorize Revit** colours changed elements in the SG view (green added, orange geometry, purple parameters). **Clear colours** removes them.
 - **Export ▾ > Excel report**: summary, list of changes (GUID, ElementId, **What changed**, offsets) and parameter details A/B.
-- **⋯ > Settings**: parameters ignored when comparing (one name per line, a part of the name is enough; the **Ignore...** button in the Changes list proposes them), Section Box padding, colour on every Jump.
+- **⚙ > Settings**: **Not counted as a change**: click **+ Add parameter**, search and tick the parameters that Compare should skip; ✕ on a tag compares it again (the **Ignore...** button in the Changes list proposes some; own rules are under **Advanced**), Section Box padding, colour on every Jump.
 
 ## How elements are found in Revit
 1. By IFC GUID (IfcGUID parameter or the GUID Revit computes on export), in the open model and then in loaded links.

@@ -201,6 +201,13 @@ export function compareModels(elsA, elsB, opts = {}) {
   const ib = indexByGuid(elsB);
   const items = [];
   const having = new Map(); // parameter -> compared elements that have it
+  const params = new Map(); // the same with the ignored ones, for Settings: parameter -> { having, changed }
+  const count = (k, changed) => {
+    let c = params.get(k);
+    if (!c) params.set(k, c = { having: 0, changed: 0 });
+    c.having++;
+    if (changed) c.changed++;
+  };
 
   const push = (guid, status, a, b, extra = {}) => {
     const ea = a >= 0 ? elsA[a] : null;
@@ -278,14 +285,19 @@ export function compareModels(elsA, elsB, opts = {}) {
     const pa = ea.props, pb = eb.props; // once per element: a snapshot element puts its parameters together on every request
     const keys = new Set([...Object.keys(pa), ...Object.keys(pb)]);
     for (const k of keys) {
-      if (excluded(k)) continue;
       if (NEW_KEYS.has(k) && (pa[k] === undefined || pb[k] === undefined)) continue;
+      const changed = !sameValue(pa[k], pb[k]);
+      count(k, changed);
+      if (excluded(k)) continue;
       having.set(k, (having.get(k) || 0) + 1);
-      if (!sameValue(pa[k], pb[k])) changedKeys.push(k);
+      if (changed) changedKeys.push(k);
     }
+    count('IfcClass', ea.ifcType !== eb.ifcType);
     if (ea.ifcType !== eb.ifcType && !excluded('IfcClass')) changedKeys.unshift('IfcClass');
     // a room has a parameter Name of its own: that one is compared above
+    if (pa.Name === undefined && pb.Name === undefined) count('Name', ea.name !== eb.name);
     if (ea.name !== eb.name && !excluded('Name') && pa.Name === undefined && pb.Name === undefined) changedKeys.unshift('Name');
+    if (!ea._src && !eb._src && pa.Storey === undefined && pb.Storey === undefined) count('Storey', ea.storey !== eb.storey);
     if (ea.storey !== eb.storey && !ea._src && !eb._src && !excluded('Storey') && !changedKeys.includes('Storey')) { // a snapshot has the level as a parameter
       having.set('Storey', (having.get('Storey') || 0) + 1);
       changedKeys.push('Storey');
@@ -301,7 +313,7 @@ export function compareModels(elsA, elsB, opts = {}) {
     byText(x.storey, y.storey) ||
     byText(x.name, y.name));
 
-  return { items, having, shapesSkipped: ctx.skipped, shapesMissing: ctx.noShape, shapesTooBig: ctx.tooBig, duplicates: { A: ia.duplicates, B: ib.duplicates } };
+  return { items, having, params, shapesSkipped: ctx.skipped, shapesMissing: ctx.noShape, shapesTooBig: ctx.tooBig, duplicates: { A: ia.duplicates, B: ib.duplicates } };
 }
 
 /** Values that the add-in writes since 2.14.3. A snapshot of an older add-in does not have them: that is not a change. */

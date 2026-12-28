@@ -18,6 +18,7 @@ import { cleanParked } from './park-store.js';
 import { classify, classColor, classAlpha, CLASSES, CLASS_ORDER } from './discipline-colors.js';
 import { createLocations } from './locations.js';
 import { finder } from './text-find.js';
+import { ruleLines, ruleRegex, ruleLabel, exactRule, createIgnoreUi } from './ignore-params.js';
 import { chipClick } from './chips.js';
 import { openHelp } from './help.js';
 import { initLayout } from './layout.js';
@@ -483,14 +484,17 @@ function updateDetail() {
   };
   for (const i of state.selected) add(i);
   let vis = 0;
-  for (let i = 0; i < state.items.length && vis <= DETAIL_VISIBLE_MAX; i++) if (itemDrawn(i)) vis++;
-  if (vis <= DETAIL_VISIBLE_MAX) for (let i = 0; i < state.items.length; i++) if (itemDrawn(i)) add(i);
+  const near = (i) => itemDrawn(i) && !cutAway(state.items[i]);
+  for (let i = 0; i < state.items.length && vis <= DETAIL_VISIBLE_MAX; i++) if (near(i)) vis++;
+  if (vis <= DETAIL_VISIBLE_MAX) for (let i = 0; i < state.items.length; i++) if (near(i)) add(i);
+  let changed = false; // the drawn shapes changed, so their edge lines have to follow
   for (const [parsed, wantK] of want) {
     const batch = parsed.batch;
     for (const e of [...parsed.detailOn]) {
       if (wantK.has(e)) continue;
       batch.setGeometryIdAt(parsed.elements[e].instanceId, parsed.elements[e].lodGroup.simpleId);
       parsed.detailOn.delete(e);
+      changed = true;
     }
     for (const e of wantK) {
       if (parsed.detailOn.has(e)) continue;
@@ -504,8 +508,28 @@ function updateDetail() {
       }
       batch.setGeometryIdAt(el.instanceId, id);
       parsed.detailOn.add(e);
+      changed = true;
     }
   }
+  if (changed) edgesFollow();
+}
+/** True when the section box or a cut hides the whole element. */
+const cutBox = new THREE.Box3(), cutPt = new THREE.Vector3();
+function cutAway(it) {
+  if (!clip.planes.length || !it?.bboxMm || clip.ignoreClasses.has(it.ifcType) || clip.ignoreSides.size) return false;
+  const b = bboxMmToScene(it.bboxMm, cutBox);
+  return clip.planes.some((pl) => pl.distanceToPoint(cutPt.set(pl.normal.x > 0 ? b.max.x : b.min.x, pl.normal.y > 0 ? b.max.y : b.min.y, pl.normal.z > 0 ? b.max.z : b.min.z)) < 0);
+}
+let edgesTimer = 0;
+function edgesFollow() {
+  clearTimeout(edgesTimer);
+  edgesTimer = setTimeout(() => { for (const p of openModels()) if (p.edges || edgesFor === p) buildEdges(p); }, 500);
+}
+// A section box or cut leaves few elements in sight: draw those in full once it stops moving.
+let detailTimer = 0;
+function detailAfterCut() {
+  clearTimeout(detailTimer);
+  detailTimer = setTimeout(() => { if (openModels().some((p) => p.lodCount)) { updateDetail(); hooks.caps?.(); redraw(); } }, 250);
 }
 function addDetailGeometry(parsed, g) {
   const batch = parsed.batch;
@@ -737,8 +761,7 @@ function disposeEdges(parsed) {
 }
 async function buildEdges(parsed) {
   const job = ++edgeJob;
-  edgesFor = parsed;
-  disposeEdges(parsed);
+  edgesFor = parsed; // the lines drawn now stay until the new ones are ready
   const batch = parsed.batch;
   const srcPos = batch.geometry.attributes.position.array;
   const srcIdx = batch.geometry.index.array;
@@ -803,6 +826,7 @@ uniform sampler2D uVis;`)
   { int i = int( aInst + 0.5 ); float v = texelFetch( uVis, ivec2( i % ${W}, i / ${W} ), 0 ).r;
     if ( v < 0.5 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 ); }`);
   };
+  disposeEdges(parsed);
   const lines = new THREE.LineSegments(geo, mat);
   lines.frustumCulled = false;
   lines.renderOrder = 1;
@@ -1008,6 +1032,7 @@ function updateClipping() {
     scene.add(clip.helper);
   }
   hooks.clipChanged?.();
+  detailAfterCut();
   redraw();
 }
 
@@ -1818,6 +1843,7 @@ $('loadRows').addEventListener('click', (e) => { const b = e.target.closest('.ld
 function clearResults() {
   hideAllModels();
   state.noise = [];
+  state.params = null;
   showNoiseCount();
   state.items = [];
   state.anchors = [];
@@ -1898,15 +1924,14 @@ function setMode(mode, init, quiet) {
   }
 }
 
-function excludeLines() {
-  return String(state.settings.exclude || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-}
-/** A line is (a part of) a parameter name as the page shows it. A regular expression works too. */
-function excludeRegexes() {
-  return excludeLines().map((l) => {
-    const text = l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    try { return new RegExp(`(?:${l.replace(/^\[Type\]/, '\\[Type\\]')})|(?:${text})`, 'i'); } catch (_) { return new RegExp(text, 'i'); }
-  });
+const excludeLines = () => ruleLines(state.settings.exclude);
+const excludeRegexes = () => excludeLines().map(ruleRegex);
+/** Every parameter of the open models, with the counts of the last comparison (none in View: nothing was compared). */
+function knownParams() {
+  if (!isView() && state.params?.size) return state.params;
+  const all = new Map();
+  for (const side of ['A', 'B']) for (const el of state.sides[side].parsed?.elements || []) for (const k in el.props) if (!all.has(k)) all.set(k, null);
+  return all;
 }
 
 function showNoiseCount() {
@@ -1928,7 +1953,7 @@ function openNoise() {
       <small>${same}<span class="mono">${esc(s.from || '(empty)')} → ${esc(s.to || '(empty)')}</span></small></span></label>`;
   }).join('');
   $('nzList').innerHTML = (rows || '<div class="empty">No parameter changed on many elements at once.</div>') +
-    (lines.length ? `<div style="margin-top:10px"><b>Ignored now</b> <small>(untick to compare it again)</small></div>` + lines.map((l, k) => `<label class="nzRow"><input type="checkbox" data-ex="${k}" checked /><span class="mono">${esc(l)}</span></label>`).join('') : '');
+    (lines.length ? `<div style="margin-top:10px"><b>Ignored now</b> <small>(untick to compare it again)</small></div>` + lines.map((l, k) => `<label class="nzRow"><input type="checkbox" data-ex="${k}" checked /><span>${esc(ruleLabel(l).text)}${ruleLabel(l).note ? ` (${esc(ruleLabel(l).note)})` : ''}</span></label>`).join('') : '');
   const info = () => {
     const keys = new Set([...$('nzList').querySelectorAll('[data-nz]:checked')].map((c) => state.noise[Number(c.dataset.nz)].key));
     const gone = keys.size ? state.items.filter((it) => it.status === 'mod_param' && it.changedKeys.every((k) => keys.has(k))).length : 0;
@@ -1941,7 +1966,7 @@ function openNoise() {
 function applyNoise() {
   const lines = excludeLines().filter((_, k) => $('nzList').querySelector(`[data-ex="${k}"]`)?.checked);
   for (const c of $('nzList').querySelectorAll('[data-nz]:checked')) {
-    const re = `^${state.noise[Number(c.dataset.nz)].key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
+    const re = exactRule(state.noise[Number(c.dataset.nz)].key);
     if (!lines.includes(re)) lines.push(re);
   }
   $('noiseDlg').close();
@@ -1975,6 +2000,7 @@ function recompare(fit) {
   const tol = Number($('tolerance').value) || 5;
   const res = compareModels(A.elements, B.elements, { toleranceMm: tol, exclude: excludeRegexes(), skipGeometry: !bothSnapshotsOrIfc(), shapeOf: ifcShape, shapeFloorMm: shapeFloor() });
   state.items = res.items;
+  state.params = res.params;
   state.shapesSkipped = res.shapesSkipped;
   state.shapesMissing = res.shapesMissing;
   state.shapesTooBig = res.shapesTooBig;
@@ -3830,8 +3856,9 @@ cleanParked(); // what earlier pages left on the disk
 $('btnToggleRight').addEventListener('click', () => panelLayout.toggle(2));
 
 // settings dialog
+const ignoreUi = createIgnoreUi({ $, esc, fmtNum, params: knownParams });
 $('btnSettings').addEventListener('click', () => {
-  $('setExclude').value = state.settings.exclude;
+  ignoreUi.open(state.settings.exclude);
   $('setPad').value = state.settings.padMm;
   $('setPadErr').textContent = '';
   $('setColorOnJump').checked = !!state.settings.colorOnJump;
