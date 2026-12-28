@@ -7,8 +7,9 @@
 // Pure helpers (groupSnapshots, readHeader, ...) have no DOM and are tested in Node.
 
 import { finder } from './text-find.js';
-import { previousOf, fmtTaken } from './snapshot.js';
+import { previousOf, fmtTaken, linkKey } from './snapshot.js';
 import { scanUnits, versionsFor } from './compare-scope.js';
+import { teamRows, teamPlan } from './team-models.js';
 
 // ------------------------------------------------------------------------------------------------ helpers
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -265,13 +266,20 @@ const CSS = `
 #snapMgr .it:hover .ed, #snapMgr .it.on .ed { visibility: visible; }
 #snapMgr .badge { display: inline-block; font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 9px; background: var(--accent); color: #fff; vertical-align: 1px; margin-left: 4px; }
 #snapMgr .team { margin: 8px; padding: 8px 10px; border: 1px solid var(--sm-line); border-radius: 8px; background: var(--sm-alt); }
-#snapMgr .team .th { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+#snapMgr .team .th { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-weight: 600; }
 #snapMgr .team .th .s { font-weight: 400; color: var(--muted); font-size: 11px; }
+#snapMgr .team .ta { display: flex; align-items: center; gap: 8px; margin-top: 4px; color: var(--muted); font-size: 11px; }
+#snapMgr .team .ta span { flex: 1; }
+#snapMgr .team .lk { border: 0; background: none; padding: 2px 4px; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; border-radius: 4px; }
+#snapMgr .team .lk:disabled { color: var(--muted); opacity: .6; cursor: default; }
+#snapMgr .team .lk:focus-visible { outline: 2px solid var(--accent); }
+#snapMgr .team .tl { max-height: min(340px, 34vh); overflow: auto; } /* many links: the button stays in sight */
+#snapMgr .team label.tr.off .tn { color: var(--muted); }
 #snapMgr .team label.tr { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 6px; align-items: start; padding: 4px 0; cursor: pointer; }
 #snapMgr .team label.tr .tn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#snapMgr .team label.tr .ts { grid-column: 2; overflow-wrap: anywhere; color: var(--muted); font-size: 11px; margin-top: -2px; }
+#snapMgr .team label.tr .ts { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; margin-top: -2px; }
 #snapMgr .team input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--accent, #2563eb); margin: 2px 0 0; }
-#snapMgr .team .tb { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+#snapMgr .team .tb { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin-top: 6px; }
 #snapMgr .badge.new { background: #16a34a; }
 #snapMgr .badge.grey { background: var(--sm-alt); color: var(--muted); border: 1px solid var(--sm-line); }
 #snapMgr .ib { border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 6px; padding: 1px 6px; cursor: pointer; font: inherit; }
@@ -341,7 +349,7 @@ export function createSnapshotManager(o) {
   const saveSel = () => { try { localStorage.setItem(SEL_KEY, JSON.stringify({ pk: S.pk, mk: S.mk })); } catch (_) { /* ignore */ } };
 
   // ---------------------------------------------------------------- team view: latest version of every model of a project
-  const TEAM_OFF = 'mc.team.off.v1', TEAM_SEEN = 'mc.team.seen.v1', TEAM_PIN = 'mc.team.pin.v1';
+  const TEAM_OFF = 'mc.team.off.v2', TEAM_SEEN = 'mc.team.seen.v1', TEAM_PIN = 'mc.team.pin.v1';
   const jget = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || '') || d; } catch (_) { return d; } };
   const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* ignore */ } };
   S.teamOff = jget(TEAM_OFF, {}); // 'project|model' -> true when left out of the team view
@@ -430,40 +438,12 @@ export function createSnapshotManager(o) {
     }
   }
 
-  const cleanLink = (n) => String(n || '').replace(/\s*\(\d+\)\s*$/, '');
-  const linkTitle = (n) => cleanLink(n).split(' : ')[0].replace(/\.rvt$/i, '').trim() || cleanLink(n);
-  /**
-   * What the team view can show for a project: for every model its own elements (from the newest scan that included them)
-   * and every linked model that was scanned on its own (the newest scan with that link). A link that the newest
-   * full scan already holds is not listed again; a link shown from another file is dropped from the model's own scan.
-   * [{ key, label, sub, model, v, onlyLink, dropLinks, isCurrent }]
-   */
-  function teamEntries(P) {
-    const out = [];
-    for (const m of P.models) {
-      const vs = m.versions; // newest first
-      const host = vs.find((v) => !v.skippedHost) || null;
-      const drop = new Set();
-      const links = [];
-      const names = new Set();
-      for (const v of vs) for (const l of v.links || []) names.add(cleanLink(l));
-      for (const name of names) {
-        const vL = vs.find((v) => (v.links || []).some((l) => cleanLink(l) === name));
-        if (!vL || (host && vL === host)) continue; // the model's own newest scan holds it
-        links.push({ key: m.key + '|link:' + name, label: linkTitle(name), sub: 'link of ' + m.label, model: m, v: vL, onlyLink: name, dropLinks: null, isCurrent: false });
-        drop.add(name);
-      }
-      if (host) out.push({ key: m.key + '|host', label: m.label, sub: '', model: m, v: host, onlyLink: null, dropLinks: drop, isCurrent: !!m.isCurrent });
-      for (const l of links.sort((a, b) => a.label.localeCompare(b.label))) { l.isCurrent = false; l.ofCurrent = !!m.isCurrent; out.push(l); }
-    }
-    return out;
-  }
-  /** The entries that take part (not unticked), those of the open model first. */
-  const teamModels = (P) => teamEntries(P).filter((e) => !S.teamOff[P.key + '|' + e.key]).sort((a, b) => ((b.isCurrent || b.ofCurrent) ? 1 : 0) - ((a.isCurrent || a.ofCurrent) ? 1 : 0));
+  /** The rows that take part (not unticked). */
+  const teamOn = (P) => teamRows(P).filter((e) => !S.teamOff[P.key + '|' + e.key]);
   /** Entries whose newest scan is not the one the team view showed last time (only after it was opened once). */
   function teamNews(P) {
     const seen = jget(TEAM_SEEN, {});
-    return teamEntries(P).filter((e) => seen[P.key + '|' + e.key] && seen[P.key + '|' + e.key] !== e.v.rel);
+    return teamRows(P).filter((e) => seen[P.key + '|' + e.key] && seen[P.key + '|' + e.key] !== e.v.rel);
   }
   function teamBadge() {
     const pin = jget(TEAM_PIN, null);
@@ -844,7 +824,7 @@ export function createSnapshotManager(o) {
     const P = projects.find((p) => p.key === x.pk);
     if (!P) { gone('The project is not in the list any more.'); return; }
     S.pk = x.pk;
-    if (x.k === 'team') { await openTeam(P); return; }
+    if (x.k === 'team') { await openTeam(P, x.on); return; }
     if (x.k === 'scope') { S.scope = x.scope; S.scopeDate = x.date || ''; S.scopeOwn = x.own || {}; render(); await loadScope(); return; }
     const M = P.models.find((m) => m.key === x.mk), v = (x.rels || []).map((rel) => M?.versions.find((y) => y.rel === rel));
     if (!M || v.some((y) => !y)) { gone('A snapshot was deleted.'); return; }
@@ -880,42 +860,46 @@ export function createSnapshotManager(o) {
   }
 
   const SHAPES_MAX = 150e6; // bytes; reading a larger file only for its shapes would take minutes
-  /** For an entry scanned with 3D off: the newest scan of the same model (or link) that has 3D, or null. */
-  async function shapesFor(e) {
-    if (S.source === 'bridge' && !S.relOk) return null;
-    if (await is3d(e.v)) return null;
-    const want = e.onlyLink && linkTitle(e.onlyLink);
-    for (const v of e.model.versions) {
-      if (v === e.v || v.size > SHAPES_MAX) continue;
-      if (want ? !(v.links || []).some((l) => linkTitle(l) === want) : v.skippedHost) continue;
-      if (await is3d(v)) return v;
+  /** For a file of the Team view scanned with 3D off: the newest 3D scans of the same Revit file that hold its ticked models. */
+  async function shapesFor(f) {
+    if (S.source === 'bridge' && !S.relOk) return [];
+    if (await is3d(f.v)) return [];
+    const holds = (v, link) => (link ? (v.links || []).some((l) => linkKey(l) === link) : !v.skippedHost);
+    const out = [];
+    for (const link of [...(f.host ? [null] : []), ...f.links.map((l) => l.key)]) {
+      if (out.some((v) => holds(v, link))) continue;
+      for (const v of f.model.versions) if (v !== f.v && !(v.size > SHAPES_MAX) && holds(v, link) && await is3d(v)) { out.push(v); break; }
     }
-    return null;
+    return out;
   }
 
-  async function openTeam(P) {
-    const entries = teamModels(P);
-    if (!entries.length) return;
+  /** @param only keys of the rows to open (the same view again); default: what is ticked */
+  async function openTeam(P, only) {
+    const rows = only ? teamRows(P).filter((e) => only.includes(e.key)) : teamOn(P);
+    if (!rows.length || S.loadProg) return;
     setLoad({ t0: Date.now(), pct: null, stage: 'Starting...', detail: '' });
     try {
-      const files = new Map(); // one download per file, even when it supplies several entries
-      const parts = [];
-      for (const [k, e] of entries.entries()) {
-        setLoad({ pct: null, stage: `Downloading ${k + 1} of ${entries.length}`, detail: e.label });
-        if (!files.has(e.v.rel)) files.set(e.v.rel, await fetchFile(e.v));
-        const d = await shapesFor(e);
-        if (d && !files.has(d.rel)) { setLoad({ pct: null, stage: 'Downloading the 3D shapes', detail: e.label }); files.set(d.rel, await fetchFile(d)); }
-        parts.push({ shapes: d ? files.get(d.rel) : null, file: files.get(e.v.rel), label: e.label, onlyLink: e.onlyLink, dropLinks: e.dropLinks, foreign: !(e.isCurrent || e.ofCurrent) });
+      const plan = teamPlan(rows), files = new Map(); // one download per file
+      const get = async (v, stage, detail) => {
+        if (!files.has(v.rel)) { setLoad({ pct: null, stage, detail }); files.set(v.rel, await fetchFile(v)); }
+        return files.get(v.rel);
+      };
+      const specs = [];
+      for (const [k, f] of plan.entries()) {
+        const file = await get(f.v, `Downloading ${k + 1} of ${plan.length}`, f.label), shapes = [];
+        for (const v of await shapesFor(f)) shapes.push(await get(v, 'Downloading the 3D shapes', f.label));
+        specs.push({ ...f, file, shapes });
       }
-      await o.chooseTeam(parts, (stage, detail) => setLoad({ pct: null, stage, detail }));
-      // remember what was shown: the next newer scan of any entry is marked "New"
+      await o.chooseTeam(specs, rows.length, (stage, detail) => setLoad({ pct: null, stage, detail }));
+      // remember what was shown: the next newer scan of a model shown here is marked "New"
       const seen = jget(TEAM_SEEN, {});
-      for (const e of teamEntries(P)) seen[P.key + '|' + e.key] = e.v.rel;
+      for (const k of Object.keys(seen)) if (k.startsWith(P.key + '|')) delete seen[k];
+      for (const e of rows) seen[P.key + '|' + e.key] = e.v.rel;
       jset(TEAM_SEEN, seen); jset(TEAM_PIN, P.key);
       teamBadge();
       setLoad(null);
       close();
-      keepLast({ k: 'team', pk: P.key, label: `${P.label}: ${entries.length} models together` });
+      keepLast({ k: 'team', pk: P.key, on: rows.map((e) => e.key), label: `${P.label}: ${rows.length === 1 ? rows[0].label : rows.length + ' models together'}` });
     } catch (err) {
       setLoad(null);
       o.toast('Could not open the team view: ' + String(err && err.message || err), 'error', 9000);
@@ -971,13 +955,16 @@ export function createSnapshotManager(o) {
       : '';
 
     const teamHtml = P && P.models.length && P.key !== LEGACY_PK && o.chooseTeam ? (() => {
-      const all = teamEntries(P);
+      const all = teamRows(P);
       if (!all.length) return '';
       const news = new Set(teamNews(P).map((e) => e.key));
-      const sel = teamModels(P);
-      return `<div class="team"><div class="th">Team view<span class="s">latest scan of each model, together</span></div>
-        ${all.map((e) => `<label class="tr"><input type="checkbox" data-team="${esc(e.key)}"${S.teamOff[P.key + '|' + e.key] ? '' : ' checked'}><span class="tn" title="${esc(e.label)}${e.sub ? ' (' + esc(e.sub) + ')' : ''}">${esc(e.label)}${e.isCurrent ? '<span class="badge" title="Open in Revit now">Open</span>' : ''}${news.has(e.key) ? '<span class="badge new" title="A newer scan than the one you last looked at">New</span>' : ''}</span><span class="ts">${e.sub ? esc(e.sub) + ' · ' : ''}${esc(fmtWhen(e.v.takenAt))}${e.v.takenBy ? ' · ' + esc(e.v.takenBy) : ''}${e.v.size ? ' · ' + fmtSize(e.v.size) : ''}</span></label>`).join('')}
-        <div class="tb"><button class="btn primary" id="smTeam"${sel.length && !S.loadProg ? '' : ' disabled'}>Open ${sel.length} together</button><span class="n" style="color:var(--muted);font-size:11px">${P.models.some((m) => m.isCurrent) ? 'Jump to Revit works from the open model' : 'Open a model in Revit to jump from it'}</span></div></div>`;
+      const on = new Set(teamOn(P).map((e) => e.key)), n = on.size;
+      const also = (e) => { const x = [...new Set(e.sources.slice(1).map((s) => s.model.label))]; return x.length ? '\nAlso in the snapshot of ' + x.join(', ') + ' (drawn once)' : ''; };
+      const line = (e) => [fmtWhen(e.v.takenAt), e.sub, e.v.takenBy].filter(Boolean).join(' · ');
+      return `<div class="team"><div class="th">Team view<span class="s">tick what to open</span></div>
+        <div class="ta"><span>${n} of ${all.length} model${all.length === 1 ? '' : 's'}</span><button class="lk" data-teamall="1"${n === all.length ? ' disabled' : ''}>All</button><button class="lk" data-teamall="0"${n ? '' : ' disabled'}>None</button></div>
+        <div class="tl">${all.map((e) => `<label class="tr${on.has(e.key) ? '' : ' off'}"><input type="checkbox" data-team="${esc(e.key)}"${on.has(e.key) ? ' checked' : ''}><span class="tn" title="${esc(e.label)}${e.sub ? ' (' + esc(e.sub) + ')' : ''}${esc(also(e))}">${esc(e.label)}${e.isCurrent ? '<span class="badge" title="Open in Revit now">Open</span>' : ''}${news.has(e.key) ? '<span class="badge new" title="A newer scan than the one you last looked at">New</span>' : ''}</span><span class="ts" title="${esc(line(e))}">${esc(line(e))}</span></label>`).join('')}</div>
+        <div class="tb"><button class="btn primary" id="smTeam"${n && !S.loadProg ? '' : ' disabled'}>${n === 1 ? 'Open 1 model' : `Open ${n} together`}</button><span class="n" style="flex:1 1 90px;color:var(--muted);font-size:11px">${P.models.some((m) => m.isCurrent) ? 'Jump to Revit works from the open model' : 'Open a model in Revit to jump from it'}</span></div></div>`;
     })() : '';
 
     let verHtml = '<div class="empty">Choose a model.</div>';
@@ -1107,10 +1094,16 @@ export function createSnapshotManager(o) {
       render();
       root.querySelector('#smLbl')?.focus();
     }));
-    root.querySelectorAll('[data-team]').forEach((c) => c.addEventListener('change', () => {
-      if (c.checked) delete S.teamOff[P.key + '|' + c.dataset.team]; else S.teamOff[P.key + '|' + c.dataset.team] = true;
-      jset(TEAM_OFF, S.teamOff); render();
-    }));
+    const setTeam = (keys, on, focus) => {
+      for (const k of keys) if (on) delete S.teamOff[P.key + '|' + k]; else S.teamOff[P.key + '|' + k] = true;
+      jset(TEAM_OFF, S.teamOff);
+      const at = ['.tl', '#smModels', '#smProj', '#smVers', '.smBody'].map((q) => [q, root.querySelector(q)?.scrollTop || 0]);
+      render(); // a redraw keeps the lists where they were
+      for (const [q, y] of at) { const e = root.querySelector(q); if (e && y) e.scrollTop = y; }
+      [...root.querySelectorAll('[data-team], [data-teamall]')].find(focus)?.focus({ preventScroll: true });
+    };
+    root.querySelectorAll('[data-team]').forEach((c) => c.addEventListener('change', () => setTeam([c.dataset.team], c.checked, (e) => e.dataset.team === c.dataset.team)));
+    root.querySelectorAll('[data-teamall]').forEach((b) => b.addEventListener('click', () => setTeam(teamRows(P).map((e) => e.key), b.dataset.teamall === '1', (e) => e.dataset.teamall && e.dataset.teamall !== b.dataset.teamall)));
     if ($('smTeam') && P) $('smTeam').onclick = () => openTeam(P);
     if ($('smLatest') && M) $('smLatest').onclick = () => {
       S.pick.A = null; S.pick.B = null;

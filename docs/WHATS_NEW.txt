@@ -1,6 +1,10 @@
 # Shown by Install-ModelCompare.bat after installing. Short: at most 8 lines a version, one sentence each, for users.
 # Heading = version of the add-in (the number Revit shows after Reload). Newest first. The full list is CHANGELOG.md.
 
+## 2.14.8
+- Team view: tick the models you want before opening. Every linked model has its own row.
+- A model that is not ticked is not loaded, so a large project opens lighter.
+
 ## 2.14.7
 - Stairs and other thin parts keep their shape in very large models.
 - What is inside a Section Box is drawn in full detail.

@@ -44,8 +44,9 @@ export function compactInts(a, signed) {
  * Format 2 (add-in 2.9.3+): "types" holds type parameters once per type (elements point to it with "tk"),
  * an element with "mref" uses the mesh of an earlier element, and every element is on its own line.
  * @param onProgress optional (fraction 0..1, elementsRead) callback
+ * @param keep optional (element) => false for elements to leave out (models that are not ticked in the Team view)
  */
-export async function readSnapshotFile(file, onProgress) {
+export async function readSnapshotFile(file, onProgress, keep) {
   const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
   const gz = head[0] === 0x1f && head[1] === 0x8b;
   const total = file.size || 0;
@@ -97,7 +98,7 @@ export async function readSnapshotFile(file, onProgress) {
       delete e.mref;
     }
     if (e.tk != null && types) { e.tp = types[e.tk] || null; delete e.tk; }
-    elements.push(e);
+    elements.push(!keep || keep(e) ? e : { mv: e.mv, mi: e.mi, out: true }); // left out: later elements can still use its mesh
   };
 
   // elements: cut the array into top-level objects. Format 2 puts one per line (fast path);
@@ -129,7 +130,7 @@ export async function readSnapshotFile(file, onProgress) {
   }
   if (!ended && !whole) throw cutOff();
   try { reader.cancel(); } catch (_) { /* ignore */ }
-  raw.elements = elements;
+  raw.elements = !keep ? elements : elements.filter((e) => !e.out && (!whole || keep(e)));
   delete raw.types;
   onProgress?.(1, elements.length);
   return raw;
@@ -527,12 +528,18 @@ const shapeId = (e) => (e.uid ? `${e.uid}|${e.lk || linkKey(e.link)}` : '');
  * those of `raw`. Changed and new elements keep their box.
  * Known limit: an element that was only mirrored or turned by 180 degrees has the same box, volume and area, so it
  * shows its old shape until the next 3D scan.
+ * @param donor a 3D scan, or several: the first one that knows an element supplies its shape
  * @returns { raw, borrowed, boxes } raw = a copy with the shapes; boxes = elements that are still drawn as a box
  */
 export function borrowShapes(raw, donor) {
-  if (!raw || raw.includesMesh || !donor?.includesMesh || !sameModel(raw, donor)) return { raw, borrowed: 0, boxes: 0 };
+  const donors = [donor].flat().filter((d) => d?.includesMesh && sameModel(raw, d));
+  if (!raw || raw.includesMesh || !donors.length) return { raw, borrowed: 0, boxes: 0 };
   const byId = new Map();
-  for (const e of dropGiantTriangles(donor.elements, donor.addinVersion)) { const k = shapeId(e); if (k) byId.set(k, e); }
+  for (const d of donors) {
+    const mine = new Map(); // of two elements with one id in a file the last one counts
+    for (const e of dropGiantTriangles(d.elements, d.addinVersion)) { const k = shapeId(e); if (k && !byId.has(k)) mine.set(k, e); }
+    for (const [k, e] of mine) byId.set(k, e);
+  }
   const near = (a, b) => Math.abs(num(a) - num(b)) <= 1e-3 * Math.max(1, Math.abs(num(b)));
   const size = (b, a) => Math.abs(b[a + 3] - b[a]);
   let borrowed = 0, boxes = 0;

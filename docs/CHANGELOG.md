@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
+## [1.8.0] - choose what to open in Team view (add-in 2.14.8)
+- **Team view: choose the models before opening.** The list has a row for every model, also for each linked model inside one snapshot, with **All** and **None**. What is not ticked is not loaded into the page. A model that is in several snapshots has one row.
+- The picture guides (EN, VI, PDF) have a new part: see several models together.
+
 ## [1.7.0] - stairs keep their shape, pick parameters from a list (add-in 2.14.7)
 - The **⋯** button in the header is now a gear. The menu behind it is the same.
 - Settings > **Not counted as a change**: pick the parameters that Compare skips from a list with search, instead of typing names. Saved rules keep working and are under **Advanced**.

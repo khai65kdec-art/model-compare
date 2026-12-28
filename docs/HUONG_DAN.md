@@ -4,7 +4,7 @@ Xem model Revit đã đổi gì giữa hai lần, rồi nhảy đúng tới ch�
 
 English: [GUIDE.md](GUIDE.md) · Bản PDF: [ModelCompare_HuongDan.pdf](ModelCompare_HuongDan.pdf) · Cần kỹ hơn: [hướng dẫn chi tiết](HUONG_DAN_CHI_TIET.md)
 
-Cho phiên bản 1.7.0 (trong Revit hiện 2.14.7).
+Cho phiên bản 1.8.0 (trong Revit hiện 2.14.8).
 
 ## 1. Cài đặt
 
@@ -82,7 +82,21 @@ Model cần đang mở trong Revit.
 
 <img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/jump-3-next.png" alt="Quay lại trang web, bấm ✓ and next để đánh dấu đã xem và sang chỗ tiếp theo." width="620">
 
-## 4. Kiểm tra va chạm
+## 4. Xem nhiều model cùng lúc
+
+Ví dụ kiến trúc và kết cấu chung một hình, không cần mở từng file.
+
+**Bước 1.** Trên trang web, bấm **Snapshots**.
+
+**Bước 2.** Trong ô **Team view**, tick model cần xem. Mỗi file link có một dòng riêng, model không tick thì không tải.
+
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/team-1-tick.png" alt="Trong ô Team view, tick model cần xem. Mỗi file link có một dòng riêng, model không tick thì không tải." width="620">
+
+**Bước 3.** Bấm **Open ... together**, các model hiện chung một hình.
+
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/team-2-open.png" alt="Bấm Open ... together, các model hiện chung một hình." width="620">
+
+## 5. Kiểm tra va chạm
 
 Tìm chỗ các bộ môn đâm vào nhau.
 
@@ -102,7 +116,7 @@ Tìm chỗ các bộ môn đâm vào nhau.
 
 <img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/clash-4-group.png" alt="Bấm một dòng để xem hai cấu kiện đâm nhau." width="620">
 
-## 5. Cập nhật bản mới
+## 6. Cập nhật bản mới
 
 Không cần tải lại từ đầu.
 

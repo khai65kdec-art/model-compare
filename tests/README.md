@@ -11,6 +11,7 @@ for f in tests/*.test.mjs; do node --test $f; done
 | `snapshot-v2.test.mjs` | reading snapshot files (formats 1 and 2), turning them into elements, comparing versions |
 | `align.test.mjs`, `linkalign.test.mjs` | placing models by shared coordinates, project north difference |
 | `teamfix.test.mjs` | Team view: borrowing shapes, same model recognised once, rotation |
+| `team-models.test.mjs` | Team view: one row per model and link, only the ticked ones are read |
 | `lattice.test.mjs`, `panel.test.mjs`, `lattice/cases.mjs` | fence / lattice panels and the triangle budget |
 | `clashsnap.test.mjs` | Clash rules on Revit snapshots (categories, penetrations, elements in two files) |
 | `detail.test.mjs` | detail level Coarse / Medium / Fine |

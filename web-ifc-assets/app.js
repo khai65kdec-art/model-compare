@@ -32,6 +32,7 @@ import { loadRaw, saveRaw, loadFit, saveFit, cacheInfo, clearCache } from './sna
 import { LOD_VERSION } from './lod.js';
 import { SNAPSHOT_RE, readSnapshotFile, snapshotToParsed, fmtTaken, alignLinks, geometryReady, mergeSnapshots, borrowShapes, dropRepeatedModels, mergeForCompare } from './snapshot.js';
 import { countByModel, pairFiles, labelOf } from './compare-scope.js';
+import { keepOf, teamParts } from './team-models.js';
 import { groupBuffers } from './lod.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
@@ -1394,46 +1395,57 @@ async function chooseFile(side, file, preRaw, multi) {
   return true;
 }
 
+/** A snapshot of the list, read or taken from the cache of this browser. @param skip models to leave out (teamPlan in team-models.js) */
+async function readListed(f, skip) {
+  const keep = keepOf(skip);
+  let raw = await loadRaw(f); // the whole file was read before
+  if (raw) { if (keep) raw.elements = raw.elements.filter(keep); return raw; }
+  // a part of a file is kept in the cache under its own key
+  const id = !keep ? f : { name: f.name, size: f.size, mcKey: `${f.mcKey || `${f.name}|${f.lastModified || 0}`}|without:${[...(skip.host ? ['*host*'] : []), ...[...skip.links].sort()].join('|')}` };
+  if (keep) raw = await loadRaw(id);
+  if (raw) return raw;
+  raw = await readSnapshotFile(f, undefined, keep);
+  if (f.size > 20e6) { const r0 = raw; Promise.resolve().then(() => saveRaw(id, r0)).catch(() => {}); }
+  return raw;
+}
+
 /**
- * Team view: the latest snapshots of several models of one project, drawn together in View.
- * @param files snapshot Files, the one open in Revit first (Jump to Revit uses its coordinates)
+ * Team view: the latest snapshots of the ticked models of one project, drawn together in View.
+ * @param specs teamPlan() with { file, shapes: [Files with 3D] }, the model open in Revit first (Jump to Revit uses its coordinates)
+ * @param count how many models are ticked
  * @returns notes about models that could not be aligned
  */
-async function chooseTeam(specs, onStep) {
+async function chooseTeam(specs, count, onStep) {
   if (!specs.length) return [];
   if (!isView()) setMode('view');
-  const parts = [], raws = new Map();
+  const parts = [], shapes = new Map();
   let borrowed = 0, boxes = 0, noShapes = 0;
-  const read = async (f) => { // a file can supply several entries (a scan of one link)
-    let raw = raws.get(f);
-    if (!raw) {
-      raw = await loadRaw(f);
-      if (!raw) { raw = await readSnapshotFile(f); if (f.size > 20e6) { const r0 = raw; Promise.resolve().then(() => saveRaw(f, r0)).catch(() => {}); } }
-      raws.set(f, raw);
-    }
-    return raw;
-  };
-  for (let i = 0; i < specs.length; i++) {
-    const f = specs[i].file;
-    onStep?.(`Reading ${i + 1} of ${specs.length}`, specs[i].label || f.name);
-    let raw = await read(f);
+  for (const [i, s] of specs.entries()) {
+    onStep?.(`Reading ${i + 1} of ${specs.length}`, s.label || s.file.name);
+    await new Promise((r) => setTimeout(r, 20));
+    let raw = await readListed(s.file, s.skip);
     if (!raw.includesMesh) {
-      if (specs[i].shapes) { // scanned with 3D off: use the shapes of an earlier 3D scan
-        const r = borrowShapes(raw, await read(specs[i].shapes));
-        raw = r.raw; borrowed += r.borrowed; boxes += r.boxes;
+      const donors = []; // scanned with 3D off: use the shapes of an earlier 3D scan
+      for (const f of s.shapes || []) {
+        if (!shapes.has(f)) shapes.set(f, await readListed(f));
+        donors.push(shapes.get(f));
       }
-      if (!raw.includesMesh) noShapes++;
+      const r = borrowShapes(raw, donors);
+      raw = r.raw; borrowed += r.borrowed; boxes += r.boxes;
+      if (!raw.includesMesh) noShapes += (s.host ? 1 : 0) + s.links.length;
     }
-    parts.push({ raw, label: specs[i].label, onlyLink: specs[i].onlyLink, dropLinks: specs[i].dropLinks, foreign: specs[i].foreign });
+    parts.push(...teamParts(raw, s));
   }
+  if (!parts.some((p) => p.raw.elements.length)) throw new Error('the ticked models have no elements in their snapshots.');
   onStep?.('Putting the models together', '');
   await new Promise((r) => setTimeout(r, 30));
   const once = dropRepeatedModels(parts);
   const { raw, notes } = mergeSnapshots(once.parts);
-  const total = [...raws.keys()].reduce((a, f) => a + (f.size || 0), 0);
-  const pseudo = new File([], `Team view ${specs.length} models.mcsnap.json.gz`);
+  raw.model.title = raw.model.modelName = `Team view (${count} model${count === 1 ? '' : 's'})`;
+  const total = [...new Set(specs.flatMap((s) => [s.file, ...(s.shapes || [])]))].reduce((a, f) => a + (f.size || 0), 0);
+  const pseudo = new File([], `Team view ${count} model${count === 1 ? '' : 's'}.mcsnap.json.gz`);
   Object.defineProperty(pseudo, 'size', { value: total });
-  pseudo.mcKey = 'team|' + specs.map((x) => `${x.file.mcKey || x.file.name}#${x.onlyLink || ''}${x.shapes ? '@' + (x.shapes.mcKey || x.shapes.name) : ''}`).join('|');
+  pseudo.mcKey = 'team|' + specs.map((s) => `${s.file.mcKey || s.file.name}#${[...(s.host ? ['*host*'] : []), ...s.links.map((l) => l.key)].join(',')}${(s.shapes || []).map((f) => '@' + (f.mcKey || f.name)).join('')}`).join('|');
   await chooseFile('B', pseudo, raw);
   state.teamNotes = notes;
   const bad = notes.filter((n) => !n.aligned);

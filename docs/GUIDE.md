@@ -4,7 +4,7 @@ See what changed in a Revit model between two moments, then jump to that exact p
 
 Tiếng Việt: [HUONG_DAN.md](HUONG_DAN.md) · PDF: [ModelCompare_UserGuide.pdf](ModelCompare_UserGuide.pdf) · More depth: [detailed guide](GUIDE_DETAILS.md)
 
-For version 1.7.0 (Revit shows 2.14.7).
+For version 1.8.0 (Revit shows 2.14.8).
 
 ## 1. Install
 
@@ -82,7 +82,21 @@ The model must be open in Revit.
 
 <img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/jump-3-next.png" alt="Back on the web page, click ✓ and next to mark it as checked and go to the next one." width="620">
 
-## 4. Check for clashes
+## 4. See several models together
+
+For example architecture and structure in one picture, without opening each file.
+
+**Step 1.** On the web page, click **Snapshots**.
+
+**Step 2.** In the **Team view** box, tick the models you want. Every linked file has its own row; what is not ticked is not loaded.
+
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/team-1-tick.png" alt="In the Team view box, tick the models you want. Every linked file has its own row; what is not ticked is not loaded." width="620">
+
+**Step 3.** Click **Open ... together**. The models appear in one picture.
+
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/team-2-open.png" alt="Click Open ... together. The models appear in one picture." width="620">
+
+## 5. Check for clashes
 
 Find where the disciplines run into each other.
 
@@ -102,7 +116,7 @@ Find where the disciplines run into each other.
 
 <img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/clash-4-group.png" alt="Click a line to see the two elements that clash." width="620">
 
-## 5. Update
+## 6. Update
 
 No need to download it again.
 
