@@ -2,6 +2,66 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
+## [Unreleased] - fixes of two test rounds (add-in 2.14.6)
+Found by testing architecture, structure and MEP models, by a code review, and by someone who used the app for the first time.
+
+*2.14.6, wrong results*
+- The point of a clash is where the two surfaces cross. It was the middle of the triangles that touch: metres away for a long duct. The yellow dot, X / Y / Z, the Location and Excel use it.
+- Compare, then View with other models, then Compare again: the comparison is as you left it. It compared the old file with the model of View.
+- A Section Box is not carried over to other models, where it left the 3D view empty.
+*2.14.6, Compare*
+- "Open the last one again" on the empty page. A warning, and Swap A and B, when A is newer than B.
+- The counters work as filters: click = only this kind, click again = all, Ctrl + click = one more or less.
+- Details marks the row that changed and says when only the shape differs. Rooms say that they are not drawn in 3D.
+- Excel has the column "What changed". Reports carry the names of the models, not of the files, and the page says where they are saved.
+- A change ticked in one model is ticked in the whole project too. Earlier ticks still count.
+- Search and filters work without accents. Rule filters know Category and IFC class, and say so when a name does not exist.
+- "Noise" is now "Ignore...", "Helpers" is "Rooms and helper lines", and names of parameters to ignore need no regular expression.
+- Show whole model and Esc bring back the whole model, not a view from inside it.
+*2.14.6, Clash*
+- Several groups at once: Ctrl + click, Shift + click or Ctrl + A, then a status or a discipline for all.
+- Dimmed ceilings and slabs no longer hide the clash. The first picture in the PDF is no longer empty.
+- Group numbers stay the same after another run or when a model is removed. Removing a model asks first.
+- "Not tested yet" instead of "No clashes found" when nothing was tested. The Excel list of a filtered view says so.
+*2.14.6, issues, help, small windows*
+- A comment sent with Ctrl + Enter shows at once. Issues lists what is not closed, and the number on the tab counts the same.
+- Help (key ?) in Compare, View and Clash. A hidden panel leaves a tab at the edge to bring it back.
+- Buttons, the colour key and Snapshots fit in a window 1100 px wide. Messages no longer cover Compare.
+
+*Compare*
+- Texts that look like numbers are compared as texts: Host Id 2345678 / 2345679, Mark 001 / 1, 1.10 / 1.1 were "unchanged". Rounding of measured values is still no change.
+- Changed rooms are in the list. The counter, the review bar and Excel say how many changes a filter or the visibility tree hides.
+- One of several placements of the same link removed: only its elements are deleted, not those of another placement.
+- An element that became longer, higher or turned in the same place is no longer shown as moved. A moved element is boxed with its old and its new place.
+- A message when 3D shapes are in one snapshot only, or an element is too large to compare its shape.
+- IFC: another storey is a change. Families flipped by hand or facing are found (both snapshots by add-in 2.14.3 or later).
+- Several IFC files: Tower_1 is not paired with Tower_2.
+*Clash*
+- The open model is placed by its shared coordinates, moved and turned; a warning when it has none.
+- Jump to Revit finds the place from elements of every model, not mostly of the largest one, so any of them can be open in Revit.
+- Clearance reports touching pairs as well (0 mm or a negative distance). The depth of a bend or an L-shape is measured on the shapes, not on their boxes.
+*View, issues, filters*
+- Another file opened in View takes the earlier model out of the 3D view.
+- Level cuts are under the slab of the next storey and are not pulled down by piles, pits or terrain.
+- "Show only this" on a curtain wall shows its panels and mullions. Opening an issue shows its element although a filter hides it; an issue of an element that is gone opens in Details.
+- "Reset all filters" also switches off rule filters and the visibility tree. The filter "=" compares a whole value: 200 mm Brick is not 200 mm Concrete. The visibility tree remembers what is switched off by kind.
+- A message no longer covers the button Remove cut.
+- Panels saved on a wide screen leave room for the 3D view on a small one.
+*IFC*
+- Grid names in files in feet and other units, and on curved grid lines. Elements inside a room have the storey of the room. Rooms are read (not drawn unless switched on). A text value "T" or "F" stays as it is. A file cut off after a ";" is refused.
+*Reports*
+- PDF: Vietnamese and other accented names (Noto Sans, OFL). At most 300 locations. Excel names keep to the file they come from.
+*2.14.5*
+- Snapshots carry the grids, so Locations, Clash and the reports say "E-2" as with an IFC file. Older snapshots open and compare as before, without grid names.
+- A linked file placed on several floors: its elements are listed under the level of the open model at that height, not all under the one level of the link. Links placed once keep their own level names. Needs a new snapshot.
+- A building that is not parallel to the axes of its file: sizes in Details, the Section Box and the one sent to Revit are measured along the building. Nothing changes for a building along the axes. Not yet: the Section Box in Clash, and Offset in Details, which stays along the axes.
+- Walls and floors of a structural model are Structure in the visibility tree, in the colours and in Clash. Other models stay as they are, and so does a wall marked as not structural.
+- A rule filter is only on in the project where it was switched on. All filters stay in the list. IFC files count as one project.
+- IFC: a layer set with a name also shows its layers and their thickness (Material layers), so a changed thickness is found.
+*Add-in (Reload is enough, the shell is unchanged)*
+- A settings file that cannot be read is reported, in Revit and in the Snapshots window; it was replaced by the defaults without a word.
+- After an update, Revit versions or a web page that did not get it are named.
+
 ## [1.5.0] - more accurate Compare, reviewed ticks, Unload, simpler download (add-in 2.14.2)
 - Compare finds openings that moved inside a wall or floor (both snapshots need 3D shapes), and shows an element drawn again in the same place as one change, Replaced.
 - Tick the changes you have reviewed (key R); counter, next one, Hide.

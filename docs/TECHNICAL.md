@@ -16,7 +16,7 @@ New to Model Compare? Start with the [step-by-step guide](GUIDE.md). How to use 
 - **Show in Web**: select elements in Revit and see them in the web app, inside a Section Box around them.
 - Updates without closing Revit: **Reload** and **Check for Updates** load a new add-in version while Revit and your model stay open.
 - **Detail level**: Coarse, Medium or Fine shapes in the 3D view, so heavy models turn more smoothly. Results do not change.
-- **Noise**: lists parameters that changed on many elements at once, so you can leave them out of a comparison.
+- **Ignore...** (was Noise): lists parameters that changed on many elements at once, so you can leave them out of a comparison.
 - Dalux-style viewer: visibility tree, colour by discipline, section cuts on X / Y / Z, filters, isolate / hide / ghost, measure, undo / redo.
 - Clash page (ARC / CST / MEP) on IFC files or Revit snapshots, team issues shared through a synced folder, Excel and PDF reports.
 - Everything runs offline on your PC. No model data leaves the machine.

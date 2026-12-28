@@ -36,11 +36,12 @@ const FACADE_RE = /(louv|screen|cladding|facade|façade|fin\b|baffle|grille)/i;
  * Which colour class an element belongs to.
  * @param cat   Revit category ("PIPES", upper case) or IFC class ("IFCPIPESEGMENT")
  * @param name  element name (family: type)
+ * @param structural a wall or floor of a structural model (structure-walls.js)
  * @param props element parameters ({ 'System Type': '...', ... }) - used to tell fire from water from drainage
  */
-export function classify(cat, name, props) {
+export function classify(cat, name, props, structural = false) {
   const c = String(cat || '').toUpperCase().trim();
-  const disc = disciplineOf(c);
+  const disc = structural ? 'Structure' : disciplineOf(c);
   const nm = String(name || '');
   if (disc === 'Helpers') return 'helper';
   if (disc === 'Site') return 'site';

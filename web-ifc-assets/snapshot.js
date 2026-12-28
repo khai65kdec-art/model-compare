@@ -3,6 +3,8 @@
 // Pure functions, no DOM: tested in Node.
 
 import { groupMeshes, fitBudget, groupBuffers, geometryReady, packFit, applyFit } from './lod.js';
+import { gridsOf, moveGrids } from './grid-label.js';
+import { hostLevelOf } from './link-levels.js';
 export { geometryReady };
 
 export const SNAPSHOT_RE = /\.mcsnap(\.json)?(\.gz)?$|\.json\.gz$/i;
@@ -318,6 +320,7 @@ export function snapshotToParsed(raw, origin, skipLinks, opts = {}) {
   for (const g of groups) g.out = groupBuffers(g, false);
   const lodCat = {};
   const elements = [];
+  const hostLevel = hostLevelOf(raw, opts.other); // opts.other: the snapshot it is compared with
   let n = 0;
   for (let k = 0; k < kept.length; k++) {
     const e = kept[k]; // CAD imports (older snapshots) have huge, meaningless boxes and are left out
@@ -354,7 +357,7 @@ export function snapshotToParsed(raw, origin, skipLinks, opts = {}) {
       ...(e.tb ? { tb: e.tb, tbOnly: !!e.tbOnly } : null),
       name,
       ifcType: String(e.cat || 'ELEMENT').toUpperCase(),
-      storey: e.level || '(No storey)',
+      storey: e.hl || hostLevel(e) || e.level || '(No storey)',
       bboxMm: [b[0], b[1], b[2], b[3], b[4], b[5]].map((v) => Math.round(v * 10) / 10),
       area: num(e.area),
       volume: num(e.vol),
@@ -367,7 +370,7 @@ export function snapshotToParsed(raw, origin, skipLinks, opts = {}) {
   }
   return {
     schema: 'Revit snapshot',
-    grids: [],
+    grids: gridsOf(raw),
     origin: org,
     elements,
     fitToSave,
@@ -420,6 +423,9 @@ export function sameModel(a, b) {
   return eq('modelKey') || eq('path');
 }
 
+/** Where the model of `raw` sits in the coordinates of `ref` (see alignShift): no move for one Revit file, null = unknown. */
+export function placementIn(raw, ref) { return sameModel(raw, ref) ? { shift: [0, 0, 0], rotDeg: 0 } : alignShift(raw, ref); }
+
 const TURN_MIN_DEG = 0.001; // 3 mm over 200 m
 const BOX_TRIS = Uint16Array.from([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]);
 
@@ -470,6 +476,37 @@ function turner([c, s], shift, hasShapes) {
     const x = c * lo[0] - s * lo[1] + shift[0], y = s * lo[0] + c * lo[1] + shift[1], z = lo[2] + shift[2];
     o.bbox = [x + t.lo[0], y + t.lo[1], z + t.lo[2], x + t.hi[0], y + t.hi[1], z + t.hi[2]];
   };
+}
+
+/**
+ * Moves elements that are ready to draw (exportParsed() in app.js: positions, normals, exact, bboxMm) to another place.
+ * @param al from placementIn()  @param from, to scene origin of the elements now and afterwards (metres, Y up)
+ */
+export function placeElements(elements, al, from, to) {
+  const turn = Math.abs(al.rotDeg) > TURN_MIN_DEG ? turner(al.cs, al.shift, true) : null;
+  const [c, s] = turn ? al.cs : [1, 0], [sx, sy, sz] = al.shift.map((v) => v / 1000);
+  const moved = turn || al.shift.some((v) => v);
+  for (const e of elements) {
+    const p = e.positions, n = e.normals;
+    for (let i = 0; i < p.length; i += 3) {
+      const x = p[i] + from[0], y = -(p[i + 2] + from[2]);
+      p[i] = c * x - s * y + sx - to[0];
+      p[i + 1] = p[i + 1] + from[1] + sz - to[1];
+      p[i + 2] = -(s * x + c * y + sy) - to[2];
+    }
+    if (turn) for (let i = 0; i < n.length; i += 3) { const x = n[i], y = -n[i + 2]; n[i] = Math.round(c * x - s * y); n[i + 2] = -Math.round(s * x + c * y); }
+    if (moved) {
+      const o = { bbox: e.bboxMm, mv: e.exact?.mv, mi: e.exact?.mi };
+      if (turn) turn(o); else o.bbox = o.bbox.map((v, k) => v + al.shift[k % 3]);
+      e.bboxMm = o.bbox.map((v) => Math.round(v * 10) / 10);
+      const was = e.tb && { bbox: e.tb }; // turned before (Team view)
+      if (was && turn) turn(was);
+      if (was) e.tb = was.tb || was.bbox.map((v, k) => v + al.shift[k % 3]);
+      else if (o.tb) { e.tb = o.tb; e.tbOnly = !!o.tbOnly; }
+      if (e.exact && turn) e.exact = { mv: o.mv, mi: e.exact.mi, off: [o.bbox[0] / 1000 - to[0], o.bbox[2] / 1000 - to[1], -o.bbox[1] / 1000 - to[2]] };
+    }
+    if (e.exact && !turn) e.exact.off = [e.exact.off[0] + from[0] + sx - to[0], e.exact.off[1] + from[1] + sz - to[1], e.exact.off[2] + from[2] - sy - to[2]];
+  }
 }
 
 /** Only scans by add-in 2.11+ know where the Revit file sits; another scan of the same file in the list may know it. */
@@ -588,6 +625,7 @@ export function mergeSnapshots(list) {
   const parts = withPlacement(list);
   const ref = parts[0].raw;
   const elements = [], notes = [], links = [], off = [];
+  let grids = []; // of the first model that has some and could be lined up
   const used = new Set();
   let takenAt = '', includesMesh = false, shared = null;
   parts.forEach((part, i) => {
@@ -601,13 +639,16 @@ export function mergeSnapshots(list) {
     const foreign = part.foreign != null ? !!part.foreign : i > 0;
     let count = 0;
     const sh = al ? al.shift : null;
+    if (al && !grids.length) grids = moveGrids(gridsOf(raw), al);
+    const hostLevel = hostLevelOf(raw);
     const note = { label, aligned: !!al, shift: sh, rotDeg: al ? al.rotDeg : null, elements: 0 };
     notes.push(note);
     // files of older add-ins need this repair, whatever version the first file has
     for (const e of dropGiantTriangles(raw.elements, raw.addinVersion)) {
       if (only ? e.link !== only || drop?.has(only) : e.link ? drop?.has(e.link) : part.dropHost) continue; // one linked model of a file / links shown from another file
       const link = only ? label : e.link ? `${label} \u203a ${e.link}` : label;
-      const o = { ...e, link, tm: label, tf: foreign };
+      const o = { ...e, link, tm: label, tf: foreign }, hl = hostLevel(e);
+      if (hl) o.hl = hl; // the level itself stays: it is a value of the element
       if (!raw.includesMesh) o.nm = true; // this file has no 3D: draw its boxes even when another part of the merge has 3D
       count++;
       if (turn) turn(o);
@@ -631,7 +672,7 @@ export function mergeSnapshots(list) {
     model: { ...(ref.model || {}), modelKey: `team:${ref.model?.modelKey || ref.model?.modelGuid || ref.model?.title || ''}`, title: `Team view (${parts.length} models)`, modelName: `Team view (${parts.length} models)` },
     takenAt, takenBy: '', trigger: 'team', note: links.filter((l) => !l.includes('\u203a')).join(', '),
     units: 'mm', space: 'revit-internal', includesLinks: true, includesMesh, count: elements.length,
-    links, offWorksets: off, shared, team: parts.map((p, i) => ({ label: notes[i].label, takenAt: p.raw.takenAt, takenBy: p.raw.takenBy })),
+    links, offWorksets: off, shared, grids, team: parts.map((p, i) => ({ label: notes[i].label, takenAt: p.raw.takenAt, takenBy: p.raw.takenBy })),
     elements
   };
   return { raw, notes };
@@ -653,16 +694,18 @@ export function mergeForCompare(units) {
   const alone = units.length === 1 && !ref.onlyKey; // one model: its elements stay as they are
   const build = (side) => {
     const elements = [], off = [];
-    let takenAt = '', includesMesh = false;
+    let takenAt = '', includesMesh = false, grids = [];
     units.forEach((u, i) => {
-      const raw = u[side], al = place[i];
+      const raw = u[side], al = place[i], hostLevel = hostLevelOf(raw, side === 'a' ? u.b : u.a);
+      if (al && !grids.length) grids = moveGrids(gridsOf(raw), al);
       const mine = (link) => (u.onlyKey ? !!link && linkKey(link) === u.onlyKey : !link);
       const sh = al && al.shift.some((v) => v) ? al.shift : null;
       const turn = al && Math.abs(al.rotDeg) > TURN_MIN_DEG ? turner(al.cs, al.shift, !!raw.includesMesh) : null;
       for (const e of dropGiantTriangles(raw.elements, raw.addinVersion)) {
         if (!mine(e.link)) continue;
         if (alone) { elements.push(e); continue; }
-        const o = { ...e, link: u.label, tm: u.label, tf: !!u.foreign };
+        const o = { ...e, link: u.label, tm: u.label, tf: !!u.foreign, at: e.bbox }, hl = hostLevel(e); // at: where it is in its own file
+        if (hl) o.hl = hl;
         if (!raw.includesMesh) o.nm = true;
         if (turn) turn(o);
         else if (sh && Array.isArray(e.bbox)) o.bbox = e.bbox.map((v, k) => v + sh[k % 3]);
@@ -679,7 +722,7 @@ export function mergeForCompare(units) {
       format: 'mcsnap', formatVersion: 2, addinVersion: units.map((u) => u[side].addinVersion).sort((x, y) => versionNo(y) - versionNo(x))[0], revitVersion: raw.revitVersion,
       model: { ...(raw.model || {}), modelKey: `scope:${raw.model?.modelKey || raw.model?.modelGuid || raw.model?.title || ''}`, title, modelName: title },
       takenAt, takenBy: '', trigger: 'scope', note: '', units: 'mm', space: 'revit-internal', includesLinks: true, includesMesh, skippedHost: true,
-      count: elements.length, links: units.map((u) => u.label), offWorksets: off, shared: refAt.shared, scope: units.map((u) => u.label), team: units.map((u) => ({ label: u.label, takenAt: u[side].takenAt })), elements
+      count: elements.length, links: units.map((u) => u.label), offWorksets: off, shared: refAt.shared, grids, scope: units.map((u) => u.label), team: units.map((u) => ({ label: u.label, takenAt: u[side].takenAt })), elements
     };
   };
   return { A: build('a'), B: build('b'), notes: units.map((u, i) => ({ label: u.label, aligned: !!place[i] })) };

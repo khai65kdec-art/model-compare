@@ -1,6 +1,35 @@
 # Shown by Install-ModelCompare.bat after installing. Short: at most 8 lines a version, one sentence each, for users.
 # Heading = version of the add-in (the number Revit shows after Reload). Newest first. The full list is CHANGELOG.md.
 
+## 2.14.6
+- Clash: the yellow dot, X / Y / Z and the Excel list are now where the two elements really meet.
+- Going from View back to Compare brings your comparison back. Before, the numbers could be wrong.
+- After you close the page, one click opens your last comparison again.
+- Change the status of several clash groups together: Ctrl + click or Shift + click.
+- The counters above a list show only that kind. Click again to see all.
+- Search finds Vietnamese names also when you type without accents.
+- Press ? for a short help page with all keys.
+
+## 2.14.5
+- Take a new snapshot to see grid names (E-2) in Locations, Clash and reports.
+- A linked file placed on several floors is listed under the right level of your model (new snapshot needed).
+- In a building turned against the axes, sizes and the Section Box follow the walls, also in Revit after Jump.
+- Walls and floors of a structural model count as Structure.
+- A filter is only on in the project where you switched it on. No filter is deleted.
+
+## 2.14.4
+- Jump to Revit from Clash finds the right place also when a small model, or one turned against the others, is open in Revit.
+- A message no longer covers the button Remove cut.
+
+## 2.14.3
+- View shows only the model that is open; an earlier one no longer stays in the 3D view.
+- Compare lists changed rooms too, and says how many changes a filter hides.
+- Compare no longer takes similar numbers and codes for equal (Mark 001 and 1, two long IDs).
+- Clash puts the open model at its shared coordinates, also when it is turned against the others.
+- A clearance test also reports elements that touch; a bend that only grazes a column is no deep clash any more.
+- A level cut is just under the slab above, also with piles below the lowest level.
+- Vietnamese names are readable in the PDF reports.
+
 ## 2.14.2
 - Compare finds openings that moved inside a wall or floor (both snapshots need 3D shapes).
 - An element deleted and drawn again in the same place is one change, Replaced, not one deleted and one added.

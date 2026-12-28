@@ -13,9 +13,9 @@ const CRC_TABLE = (() => {
   return t;
 })();
 
-function crc32(bytes) {
+function crc32(chunks) {
   let c = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  for (const bytes of chunks) for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
 
@@ -25,7 +25,8 @@ function zip(files) {
   let offset = 0;
   for (const f of files) {
     const name = enc.encode(f.name);
-    const data = typeof f.data === 'string' ? enc.encode(f.data) : f.data;
+    const data = typeof f.data === 'string' ? [enc.encode(f.data)] : f.data; // pieces: one string cannot hold a very large sheet
+    const size = data.reduce((n, d) => n + d.length, 0);
     const crc = crc32(data);
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
@@ -35,11 +36,11 @@ function zip(files) {
     local.setUint16(10, 0, true);
     local.setUint16(12, 0x21, true);
     local.setUint32(14, crc, true);
-    local.setUint32(18, data.length, true);
-    local.setUint32(22, data.length, true);
+    local.setUint32(18, size, true);
+    local.setUint32(22, size, true);
     local.setUint16(26, name.length, true);
     local.setUint16(28, 0, true);
-    parts.push(new Uint8Array(local.buffer), name, data);
+    parts.push(new Uint8Array(local.buffer), name, ...data);
 
     const cen = new DataView(new ArrayBuffer(46));
     cen.setUint32(0, 0x02014b50, true);
@@ -50,12 +51,12 @@ function zip(files) {
     cen.setUint16(12, 0, true);
     cen.setUint16(14, 0x21, true);
     cen.setUint32(16, crc, true);
-    cen.setUint32(20, data.length, true);
-    cen.setUint32(24, data.length, true);
+    cen.setUint32(20, size, true);
+    cen.setUint32(24, size, true);
     cen.setUint16(28, name.length, true);
     cen.setUint32(42, offset, true);
     central.push(new Uint8Array(cen.buffer), name);
-    offset += 30 + name.length + data.length;
+    offset += 30 + name.length + size;
   }
   const cenSize = central.reduce((s, p) => s + p.length, 0);
   const end = new DataView(new ArrayBuffer(22));
@@ -86,9 +87,39 @@ function colName(i) {
   return s;
 }
 
+// Excel's own limits: with more than this it says that the file is damaged
+const MAX_ROWS = 1048576, MAX_TEXT = 32767;
+const CUT = ' ... [cut here: Excel allows 32,767 characters in a cell]';
+
+function cutText(s) {
+  let n = MAX_TEXT - CUT.length;
+  if (/[\ud800-\udbff]/.test(s[n - 1])) n--; // never half a character
+  return s.slice(0, n) + CUT;
+}
+
+/** The sheets as Excel can open them. When something had to be cut, one more sheet at the end says what. */
+function withinLimits(sheets, maxRows) {
+  const notes = [];
+  const out = sheets.map((s) => {
+    let rows = s.rows, cells = 0;
+    if (rows.length > maxRows) {
+      notes.push([s.name, `${rows.length - maxRows + 1} rows at the end are not in this sheet: Excel allows ${maxRows} rows in a sheet. Filter the list and export again to get them.`]);
+      rows = rows.slice(0, maxRows - 1);
+      rows.push([`[${s.rows.length - maxRows + 1} more rows: see the sheet "Not complete"]`]);
+    }
+    const long = (v) => typeof v === 'string' && v.length > MAX_TEXT;
+    if (rows.some((r) => r.some(long))) rows = rows.map((r) => (r.some(long) ? r.map((v) => (long(v) ? (cells++, cutText(v)) : v)) : r));
+    if (cells) notes.push([s.name, `${cells} cell${cells > 1 ? 's' : ''} with a text too long for Excel (32,767 characters): the end of the text was left out.`]);
+    return rows === s.rows ? s : { ...s, rows };
+  });
+  if (notes.length) out.push({ name: 'Not complete', rows: [['Sheet', 'What is missing'], ...notes], widths: [24, 110] });
+  return out;
+}
+
 function sheetXml(sheet) {
   const rows = sheet.rows;
   const maxCols = rows.reduce((m, r) => Math.max(m, r.length), 1);
+  const parts = [];
   let x = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">';
   if (sheet.freeze) {
@@ -108,12 +139,17 @@ function sheetXml(sheet) {
       else x += `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
     });
     x += '</row>';
+    if (x.length > 4e6) { parts.push(enc.encode(x)); x = ''; }
   });
   x += '</sheetData>';
   if (sheet.filter && rows.length > 1) x += `<autoFilter ref="A1:${colName(maxCols - 1)}${rows.length}"/>`;
   x += '</worksheet>';
-  return x;
+  parts.push(enc.encode(x));
+  return parts;
 }
+
+/** "Tower.mcsnap.json.gz" -> "Tower", for the name of an exported file. */
+export const baseName = (n) => String(n || '').replace(/\.(ifc|mcsnap\.json(\.gz)?)$/i, '').trim() || 'model';
 
 /** @param {{name:string, rows:any[][], widths?:number[], freeze?:boolean, filter?:boolean}[]} sheets */
 /** "2026-12-23_1409" in local time, for the names of exported files. */
@@ -122,7 +158,8 @@ export function fileStamp(d = new Date()) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
 }
 
-export function buildXlsx(sheets) {
+export function buildXlsx(sheets, maxRows = MAX_ROWS) {
+  sheets = withinLimits(sheets, maxRows);
   const files = [];
   files.push({
     name: '[Content_Types].xml',

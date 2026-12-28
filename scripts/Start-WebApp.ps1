@@ -41,8 +41,9 @@ while ($listener.IsListening) {
             $res.StatusCode = 404
         }
     } catch {
-        $res.StatusCode = 500
+        # the browser may have closed the connection (a download that was cancelled): then nothing can be answered, go on with the next request
+        try { $res.StatusCode = 500 } catch { }
     } finally {
-        $res.Close()
+        try { $res.Close() } catch { try { $res.Abort() } catch { } }
     }
 }

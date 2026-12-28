@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Model Compare - IFC</title>
+  <title>Model Compare</title>
   <script type="importmap">
     {
       "imports": {
@@ -264,18 +264,18 @@
   <header>
     <div class="brand">
       <div class="logo">MC</div>
-      <div><b>Model Compare</b><small id="brandSub">Compare 2 IFC versions · jump Section Box to Revit</small></div>
+      <div><b>Model Compare</b><small id="brandSub">Compare 2 versions · jump Section Box to Revit</small></div>
     </div>
     <div class="modeSw" id="modeSw" title="Compare two versions, or just view one model"><button data-mode="compare" class="on">Compare</button><button data-mode="view">View</button><a href="/web-ifc/clash.html" title="Clash check between disciplines (ARC, MEP, CST)">Clash</a></div>
 
     <label class="file-slot a" id="slotA" title="Old IFC file or Revit snapshot (version A)">
       <span class="tagAB">A</span>
-      <div><div class="fname" id="nameA">Choose old IFC</div><div class="fmeta" id="metaA">Drag & drop or click to browse</div></div>
+      <div><div class="fname" id="nameA">Choose old version</div><div class="fmeta" id="metaA">Click for an IFC file, or Snapshots</div></div>
       <input type="file" id="fileA" accept=".ifc,.gz,.json" hidden />
     </label>
     <label class="file-slot b" id="slotB" title="New IFC file or Revit snapshot (version B)">
       <span class="tagAB">B</span>
-      <div><div class="fname" id="nameB">Choose new IFC</div><div class="fmeta" id="metaB">Drag & drop or click to browse</div></div>
+      <div><div class="fname" id="nameB">Choose new version</div><div class="fmeta" id="metaB">Click for an IFC file, or Snapshots</div></div>
       <input type="file" id="fileB" accept=".ifc,.gz,.json" hidden />
     </label>
     <span class="split">
@@ -293,7 +293,7 @@
         <button class="btn" id="btnIfcScope" title="Compare several IFC files at once, each one with its own older version">Several IFC files...</button>
       </div></span>
     </span>
-    <button class="btn" id="btnSnap" title="Revit snapshots: compare versions of a (cloud) model without exporting IFC">Snapshots</button>
+    <button class="btn" id="btnSnap" title="Revit models: take snapshots, compare two of them, or open several models together">Snapshots</button>
     <div class="spacer"></div>
     <button class="btn revit" id="btnJump" title="Open a Section Box around the selected element(s) in Revit (key J)">Jump to Revit ➜</button>
     <span class="mm"><button class="btn mmBtn" id="mmRevit"><span class="dot" id="bridgeDot"></span> Revit ▾</button><div class="mmPop">
@@ -308,6 +308,7 @@
     <span class="mm"><button class="btn mmBtn" id="mmMore" title="Settings, panels, theme" aria-label="More">⋯</button><div class="mmPop">
       <button class="btn" id="btnSettings" title="Ignored parameters, Section Box padding">⚙ Settings</button>
       <button class="btn" id="btnLayout" title="Panel layout: one on each side, both on one side (stacked or tabs), swap sides">⊞ Panel layout...</button>
+      <button class="btn" id="btnHelp" title="How to, and the keyboard shortcuts (key ?)">？ Help and shortcuts</button>
       <button class="btn" id="btnFocus" title="Hide both panels, viewport fills the window (key H)">⛶ Focus (H)</button>
       <button class="btn" id="btnToggleLeft" title="Show/hide list">☰ Show / hide list</button>
       <button class="btn" id="btnToggleRight" title="Show/hide details panel">▤ Show / hide details</button>
@@ -326,7 +327,7 @@
           <button class="btn small" id="cmtTable" title="All issues in a table, with filters">☰ Table</button>
         </div>
         <div class="section row-flex" style="gap:6px">
-          <select id="cmtFilter" class="full"><option value="active">Active</option><option value="resolved">Resolved</option><option value="closed">Closed</option><option value="all">All</option></select>
+          <select id="cmtFilter" class="full" title="Which issues are listed"><option value="open">Open (not closed)</option><option value="active">Active</option><option value="resolved">Resolved</option><option value="closed">Closed</option><option value="all">All</option></select>
           <select id="cmtWho" class="full"><option value="">Anyone</option><option value="me">I am responsible</option><option value="by">Created by me</option><option value="late">Overdue</option></select>
         </div>
         <div class="section" style="padding-top:0"><input type="search" id="cmtSearch" style="width:100%" placeholder="Search issues..." /></div>
@@ -349,12 +350,12 @@
       <div id="tabChanges">
       <div class="section cmpOnly">
         <div class="stats">
-          <button class="stat" data-status="added" title="Added (click to show / hide)"><span><span class="dot" style="background:var(--added)"></span>Added</span><b id="cnt-added">0</b></button>
-          <button class="stat" data-status="deleted" title="Deleted (click to show / hide)"><span><span class="dot" style="background:var(--deleted)"></span>Deleted</span><b id="cnt-deleted">0</b></button>
-          <button class="stat" data-status="mod_geom" title="Geometry changed (click to show / hide)"><span><span class="dot" style="background:var(--mod_geom)"></span>Geometry</span><b id="cnt-mod_geom">0</b></button>
-          <button class="stat" data-status="replaced" title="Replaced: deleted and drawn again in the same place (click to show / hide)"><span><span class="dot" style="background:var(--replaced)"></span>Replaced</span><b id="cnt-replaced">0</b></button>
-          <button class="stat" data-status="mod_param" title="Parameters changed (click to show / hide)"><span><span class="dot" style="background:var(--mod_param)"></span>Params</span><b id="cnt-mod_param">0</b></button>
-          <button class="stat off" data-status="unchanged" title="Unchanged (hidden in list until clicked)"><span><span class="dot" style="background:var(--unchanged)"></span>Same</span><b id="cnt-unchanged">0</b></button>
+          <button class="stat" data-status="added" title="Added (click: show only these, click again: show all, Ctrl+Click: hide or show)"><span><span class="dot" style="background:var(--added)"></span>Added</span><b id="cnt-added">0</b></button>
+          <button class="stat" data-status="deleted" title="Deleted (click: show only these, click again: show all, Ctrl+Click: hide or show)"><span><span class="dot" style="background:var(--deleted)"></span>Deleted</span><b id="cnt-deleted">0</b></button>
+          <button class="stat" data-status="mod_geom" title="Geometry changed (click: show only these, click again: show all, Ctrl+Click: hide or show)"><span><span class="dot" style="background:var(--mod_geom)"></span>Geometry</span><b id="cnt-mod_geom">0</b></button>
+          <button class="stat" data-status="replaced" title="Replaced: deleted and drawn again in the same place (click: show only these, click again: show all, Ctrl+Click: hide or show)"><span><span class="dot" style="background:var(--replaced)"></span>Replaced</span><b id="cnt-replaced">0</b></button>
+          <button class="stat" data-status="mod_param" title="Parameters changed (click: show only these, click again: show all, Ctrl+Click: hide or show)"><span><span class="dot" style="background:var(--mod_param)"></span>Params</span><b id="cnt-mod_param">0</b></button>
+          <button class="stat off" data-status="unchanged" title="Unchanged (click: show only these, click again: show all changes, Ctrl+Click: show them too)"><span><span class="dot" style="background:var(--unchanged)"></span>Same</span><b id="cnt-unchanged">0</b></button>
         </div>
       </div>
       <div class="section cmpOnly" id="byModel" hidden>
@@ -382,14 +383,14 @@
             <option value="model" id="groupByModel" hidden>Group by model</option>
           </select>
           <button class="btn small" id="btnSelectAll" title="Select all elements shown in the list">Select all</button>
-          <button class="btn small cmpOnly" id="btnNoise" title="Parameters that changed on many elements at once">Noise</button>
+          <button class="btn small cmpOnly" id="btnNoise" title="Parameters that changed on many elements at once">Ignore...</button>
         </div>
       </div>
       <div id="list"><div id="listInner"></div></div>
       <div class="nav cmpOnly" id="rvNav">
         <span class="rvCount" title="Changes you ticked as reviewed, out of the changes in the list"><b id="rvCount">0 / 0 done</b><i><i id="rvBar"></i></i></span>
-        <label title="Leave the reviewed changes out of the list (they stay in 3D)"><input type="checkbox" id="rvHide" /> Hide</label>
-        <button class="btn small" id="btnRvNext" title="Go to the next change that is not reviewed">Next ☐</button>
+        <label title="Leave the reviewed changes out of the list (they stay in 3D)"><input type="checkbox" id="rvHide" /> Hide done</label>
+        <button class="btn small" id="btnRvNext" title="Leave this one for later: go to the next change that is not reviewed">Skip</button>
         <button class="btn small primary" id="btnRvDone" title="Tick the selected changes as reviewed and go to the next one (key R)">✓ and next</button>
       </div>
       <div class="nav">
@@ -492,9 +493,9 @@
       <div id="legend">
         <span><span class="dot" style="background:var(--added)"></span>Added</span>
         <span><span class="dot" style="background:var(--deleted)"></span>Deleted</span>
-        <span><span class="dot" style="background:var(--mod_geom)"></span>Geometry changed</span>
+        <span><span class="dot" style="background:var(--mod_geom)"></span>Geometry<i class="lg"> changed</i></span>
         <span><span class="dot" style="background:var(--replaced)"></span>Replaced</span>
-        <span><span class="dot" style="background:var(--mod_param)"></span>Parameters changed</span>
+        <span><span class="dot" style="background:var(--mod_param)"></span><i class="lg">Parameters changed</i><i class="sm">Params</i></span>
         <span><span class="dot" style="background:var(--unchanged)"></span>Unchanged</span>
         <span class="help">Left drag: orbit · Right: pan · Wheel: zoom · Click: select · Ctrl+Click: multi-select · Shift+drag: box select · Right-click: menu · J: Jump · F: fit selection</span>
       </div>
@@ -525,13 +526,12 @@
     </div>
     <div>
       <b>Parameters ignored when comparing</b><br />
-      <small>One pattern per line (regular expression, case-insensitive), matched against parameter names in the form <span class="mono">Pset.Name</span>. Examples: <span class="mono">^\[Type\]</span> ignores all Type parameters, <span class="mono">\.Mark$</span>, <span class="mono">Phase</span>.</small>
-      <textarea id="setExclude" spellcheck="false" aria-describedby="setExcludeErr"></textarea>
-      <div id="setExcludeErr" class="fieldErr" role="alert"></div>
+      <small>One name per line. A part of a name is enough: <span class="mono">Mark</span> also ignores Type Mark. A name that starts with <span class="mono">[Type]</span> is a type parameter; <span class="mono">[Type]</span> alone ignores all of them. Regular expressions work too, for example <span class="mono">^Mark$</span> for exactly Mark.</small>
+      <textarea id="setExclude" spellcheck="false" placeholder="Comments&#10;[Type] Cost"></textarea>
     </div>
     <div class="row-flex">
-      <div style="flex:1"><b>Section Box padding (mm)</b><br /><small>Added on every side around the elements when jumping to Revit.</small></div>
-      <input type="number" id="setPad" min="0" step="100" style="width:110px" />
+      <div style="flex:1"><b>Section Box padding (mm)</b><br /><small>Added on every side around the elements when jumping to Revit.</small><div id="setPadErr" class="fieldErr" role="alert"></div></div>
+      <input type="number" id="setPad" min="0" step="100" aria-describedby="setPadErr" style="width:110px" />
     </div>
     <div class="row-flex">
       <label style="flex:1"><input type="checkbox" id="setColorOnJump" /> Colour elements by status on every Jump</label>

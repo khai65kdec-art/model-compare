@@ -142,6 +142,17 @@ export function initLayout(cfg = {}) {
   const dockPanels = (side) => [1, 2].filter((n) => S.p[n].where === side).sort((a, b) => S.p[a].ord - S.p[b].ord);
   const visPanels = (side) => dockPanels(side).filter(vis);
   const capW = () => Math.max(MINW, main.clientWidth * 0.6);
+  /** Widths of the two docks on this screen. Saved ones can come from a wider screen: the 3D view keeps its minimum. S.w stays as saved. */
+  const dockWidths = () => {
+    const w = {};
+    for (const side of ['left', 'right']) w[side] = visPanels(side).length ? Math.min(S.w[side], capW()) : 0;
+    const over = w.left + w.right - Math.max(2 * MINW, main.clientWidth - MINC - SP * 2);
+    if (w.left && w.right && over > 0) {
+      const spare = { left: w.left - MINW, right: w.right - MINW }, all = spare.left + spare.right;
+      for (const side of ['left', 'right']) w[side] = Math.round(w[side] - over * spare[side] / all);
+    }
+    return w;
+  };
   const normalize = () => { for (const side of ['left', 'right']) dockPanels(side).forEach((n, i) => { S.p[n].ord = i + 1; }); };
 
   // ---- structure ----------------------------------------------------------------------------
@@ -166,6 +177,15 @@ export function initLayout(cfg = {}) {
   const exitFocus = document.createElement('button');
   exitFocus.id = 'focusExit'; exitFocus.className = 'btn'; exitFocus.textContent = 'Show panels (H)';
   document.body.appendChild(exitFocus);
+
+  // a panel that is hidden leaves a tab at the edge of the 3D view, to bring it back
+  const edges = {}, edgeBox = { left: mkDiv('edgeTabs left'), right: mkDiv('edgeTabs right') };
+  center.append(edgeBox.left, edgeBox.right);
+  for (const n of [1, 2]) {
+    const b = edges[n] = document.createElement('button');
+    b.type = 'button'; b.textContent = titles[n]; b.title = `Show the panel ${titles[n]} again`;
+    b.addEventListener('click', () => { S.p[n].hidden = false; save(); apply(); });
+  }
 
   // panel title bars + float resize handle
   const heads = {};
@@ -215,6 +235,8 @@ export function initLayout(cfg = {}) {
       const fb = h.querySelector('[data-act=float]');
       fb.textContent = p.where === 'float' ? '⇲' : '⧉';
       fb.title = p.where === 'float' ? 'Dock this panel back' : 'Float this panel as a window';
+      edgeBox[p.last].append(edges[n]);
+      edges[n].hidden = narrow || focus || !p.hidden;
     }
 
     if (narrow) {
@@ -233,12 +255,11 @@ export function initLayout(cfg = {}) {
     back.classList.remove('show');
     for (const n of [1, 2]) el(n).classList.remove('dr-right', 'open');
 
-    const widths = {};
+    const widths = dockWidths();
     for (const side of ['left', 'right']) {
       const dock = docks[side];
       const all = dockPanels(side);
       const list = visPanels(side);
-      widths[side] = list.length ? Math.min(S.w[side], capW()) : 0;
       dock.style.display = list.length ? 'flex' : 'none';
       const tabs = list.length === 2 && S.dm[side] === 'tabs';
       const stack = list.length === 2 && !tabs;
@@ -286,7 +307,7 @@ export function initLayout(cfg = {}) {
   // ---- splitters ----------------------------------------------------------------------------
   let raf = 0;
   const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; apply(); }); };
-  const otherWidth = (side) => { const o = side === 'left' ? 'right' : 'left'; return visPanels(o).length ? Math.min(S.w[o], capW()) + SP : 0; };
+  const otherWidth = (side) => { const o = side === 'left' ? 'right' : 'left'; return visPanels(o).length ? dockWidths()[o] + SP : 0; };
   const maxWidth = (side) => Math.max(MINW, main.clientWidth - MINC - SP * 2 - otherWidth(side));
 
   function startSplit(sp, e) {

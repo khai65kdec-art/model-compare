@@ -4,6 +4,8 @@
 // Hidden elements are ghosted or hidden in 3D (one pass over the batch, via state.fx) and left out of the list.
 // The choice is remembered per model; named presets ("Plumbing + Ducts") work on any model.
 
+import { finder } from './text-find.js';
+
 const MEM_KEY = 'mc.vis.model.v1';
 const PRESET_KEY = 'mc.vis.presets.v1';
 const MODE_KEY = 'mc.vis.mode';
@@ -13,9 +15,9 @@ const OPEN_KEY = 'mc.vis.open';
 const DISC = [
   ['Site', /^(TOPOGRAPHY|SITE|TOPOSOLID|PARKING|PLANTING|ROADS|ENTOURAGE|IFCSITE|IFCGEOGRAPHICELEMENT|IFCROAD|IFCCIVILELEMENT)$/],
   ['Helpers', /^(CENTER ?LINE|LINES|SPACES|ROOMS|AREAS|INTERNAL ORIGIN|SURVEY POINT|PROJECT BASE POINT|LEGEND COMPONENTS|DETAIL ITEMS|MATCHLINE|REFERENCE PLANES|GRIDS|LEVELS|ANALYTICAL .*|.*TAGS|IFCSPACE|IFCANNOTATION|IFCGRID|IFCVIRTUALELEMENT)$/],
-  ['Plumbing', /^(PIPES|PIPE FITTINGS|PIPE ACCESSORIES|PIPE INSULATIONS|FLEX PIPES|PLUMBING FIXTURES|PLUMBING EQUIPMENT|SPRINKLERS|PIPING SYSTEMS|IFCPIPE.*|IFCSANITARYTERMINAL|IFCVALVE|IFCPUMP|IFCTANK|IFCFIRESUPPRESSIONTERMINAL|IFCWASTETERMINAL)$/],
-  ['Mechanical', /^(IFCFLOW(SEGMENT|FITTING|TERMINAL|CONTROLLER|MOVINGDEVICE|STORAGEDEVICE|TREATMENTDEVICE)|IFCENERGYCONVERSIONDEVICE|IFCDISTRIBUTION(FLOW|CHAMBER)?ELEMENT|DUCTS|DUCT FITTINGS|DUCT ACCESSORIES|DUCT INSULATIONS|DUCT LININGS|FLEX DUCTS|AIR TERMINALS|MECHANICAL EQUIPMENT|MECHANICAL CONTROL DEVICES|DUCT SYSTEMS|IFCDUCT.*|IFCAIRTERMINAL.*|IFCDAMPER|IFCFAN|IFCUNITARYEQUIPMENT|IFCAIRTOAIRHEATRECOVERY|IFCCOIL|IFCCHILLER|IFCBOILER|IFCCOOLINGTOWER)$/],
-  ['Electrical', /^(CABLE TRAYS|CABLE TRAY FITTINGS|CABLE TRAY RUNS|CONDUITS|CONDUIT FITTINGS|CONDUIT RUNS|ELECTRICAL EQUIPMENT|ELECTRICAL FIXTURES|LIGHTING DEVICES|LIGHTING FIXTURES|DATA DEVICES|FIRE ALARM DEVICES|COMMUNICATION DEVICES|SECURITY DEVICES|NURSE CALL DEVICES|TELEPHONE DEVICES|AUDIO VISUAL DEVICES|WIRES|IFCCABLE.*|IFCLIGHTFIXTURE|IFCLAMP|IFCELECTRIC.*|IFCSWITCHINGDEVICE|IFCOUTLET|IFCJUNCTIONBOX|IFCPROTECTIVEDEVICE|IFCALARM|IFCSENSOR|IFCCOMMUNICATIONSAPPLIANCE|IFCAUDIOVISUALAPPLIANCE|IFCDISTRIBUTIONCONTROLELEMENT)$/],
+  ['Plumbing', /^(PIPES|PIPE FITTINGS|PIPE ACCESSORIES|PIPE INSULATIONS|FLEX PIPES|PLUMBING FIXTURES|PLUMBING EQUIPMENT|SPRINKLERS|PIPING SYSTEMS|PIPE PLACEHOLDERS|MEP FABRICATION PIPEWORK|FIRE PROTECTION|IFCPIPE.*|IFCSANITARYTERMINAL|IFCVALVE|IFCPUMP|IFCTANK|IFCFIRESUPPRESSIONTERMINAL|IFCWASTETERMINAL)$/],
+  ['Mechanical', /^(IFCFLOW(SEGMENT|FITTING|TERMINAL|CONTROLLER|MOVINGDEVICE|STORAGEDEVICE|TREATMENTDEVICE)|IFCENERGYCONVERSIONDEVICE|IFCDISTRIBUTION(FLOW|CHAMBER)?ELEMENT|DUCTS|DUCT FITTINGS|DUCT ACCESSORIES|DUCT INSULATIONS|DUCT LININGS|FLEX DUCTS|AIR TERMINALS|MECHANICAL EQUIPMENT|MECHANICAL CONTROL DEVICES|DUCT SYSTEMS|DUCT PLACEHOLDERS|MEP FABRICATION (DUCTWORK|HANGERS)|IFCDUCT.*|IFCAIRTERMINAL.*|IFCDAMPER|IFCFAN|IFCUNITARYEQUIPMENT|IFCAIRTOAIRHEATRECOVERY|IFCCOIL|IFCCHILLER|IFCBOILER|IFCCOOLINGTOWER)$/],
+  ['Electrical', /^(CABLE TRAYS|CABLE TRAY FITTINGS|CABLE TRAY RUNS|CONDUITS|CONDUIT FITTINGS|CONDUIT RUNS|MEP FABRICATION CONTAINMENT|ELECTRICAL EQUIPMENT|ELECTRICAL FIXTURES|LIGHTING DEVICES|LIGHTING FIXTURES|DATA DEVICES|FIRE ALARM DEVICES|COMMUNICATION DEVICES|SECURITY DEVICES|NURSE CALL DEVICES|TELEPHONE DEVICES|AUDIO VISUAL DEVICES|WIRES|IFCCABLE.*|IFCLIGHTFIXTURE|IFCLAMP|IFCELECTRIC.*|IFCSWITCHINGDEVICE|IFCOUTLET|IFCJUNCTIONBOX|IFCPROTECTIVEDEVICE|IFCALARM|IFCSENSOR|IFCCOMMUNICATIONSAPPLIANCE|IFCAUDIOVISUALAPPLIANCE|IFCDISTRIBUTIONCONTROLELEMENT)$/],
   ['Structure', /^(STRUCTURAL .*|STRUCTURAL|FOUNDATIONS?|REBAR.*|STRUCTURAL REBAR|IFCBEAM.*|IFCFOOTING|IFCCOLUMN|IFCPILE|IFCSTRUCTURAL.*|IFCREINFORCING.*|IFCTENDON.*|IFCMEMBER|IFCPLATE)$/]
 ];
 export function disciplineOf(cat) {
@@ -23,7 +25,12 @@ export function disciplineOf(cat) {
   for (const [d, re] of DISC) if (re.test(c)) return d;
   return 'Architecture';
 }
+/** The name shown for a discipline. */
+const discLabel = (k) => (k.kind === 'D' && k.label === 'Helpers' ? 'Rooms and helper lines' : k.label);
 const DISC_ORDER = ['Architecture', 'Structure', 'Site', 'Mechanical', 'Plumbing', 'Electrical', 'Helpers'];
+/** Not drawn because rooms are off by default, but a change of one is a change of the project: it stays in the list of Compare. */
+const ROOM_CAT = /^(ROOMS|SPACES|AREAS|IFCSPACE)$/;
+export const LIST_ONLY = 2; // value in state.visOff: 1 = switched off, 2 = not drawn, but listed
 const DEFAULT_OFF_DISC = new Set(['Helpers']); // centre lines, spaces, origin points: noise in 3D
 
 /** "PIPE FITTINGS" -> "Pipe Fittings"; IFC classes stay as they are. */
@@ -40,7 +47,7 @@ export function linkName(s) {
 /**
  * Builds the tree index for a list of items. Pure (no DOM): tested in Node.
  * @param items  [{ storey, ifcType, ... }]
- * @param info   (i) => ({ source, type }) for item i
+ * @param info   (i) => ({ source, type, st }) for item i; st = a wall or floor of a structural model (structure-walls.js)
  */
 export function buildIndex(items, info) {
   const leaves = []; // { key, src, disc, cat, type, n }
@@ -50,9 +57,9 @@ export function buildIndex(items, info) {
   const map = new Map();
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
-    const { source, type } = info(i);
+    const { source, type, st: structural } = info(i);
     const cat = niceCat(it.ifcType);
-    const disc = disciplineOf(it.ifcType);
+    const disc = structural ? 'Structure' : disciplineOf(it.ifcType);
     const key = source + '\u0001' + disc + '\u0001' + cat + '\u0001' + (type || '(No type)');
     let li = map.get(key);
     if (li === undefined) { li = leaves.length; map.set(key, li); leaves.push({ key, src: source, disc, cat, type: type || '(No type)', n: 0 }); }
@@ -108,6 +115,7 @@ export function createVisTree(o) {
   let storeyOn = new Uint8Array(0);
   let wsets = []; // worksets that are off in Revit: { key, label, src, n, on }
   let wsOf = new Int32Array(0); // item -> index in wsets, -1 = its workset is on
+  let picked = false; // "Only" or a preset: the user wants to see just that, so rooms are not listed either
   let mode = localStorage.getItem(MODE_KEY) === 'ghost' ? 'ghost' : 'hide'; // default: switched-off elements are hidden (like Dalux)
   let q = '';
   let open = new Set();
@@ -126,7 +134,7 @@ export function createVisTree(o) {
     const el = p ? p.elements[side === 'A' ? it.ia : it.ib] : null;
     const props = el?.props || {};
     const src = props['Linked model'] ? 'Link: ' + linkName(props['Linked model']) : hostName();
-    return { source: src, type: props.Type || props.ObjectType || el?.name || '' };
+    return { source: src, type: props.Type || props.ObjectType || el?.name || '', st: !!el?.st };
   }
   function hostName() {
     const s = state.sides.B.snapRaw || state.sides.A.snapRaw;
@@ -175,6 +183,7 @@ export function createVisTree(o) {
     storeyOn = new Uint8Array(ix.storeys.length).fill(1);
     modelKey = currentModelKey();
     const mem = loadMem()[modelKey];
+    picked = false;
     if (mem) applySaved(mem);
     else ix.leaves.forEach((L, li) => { if (DEFAULT_OFF_DISC.has(L.disc)) leafOn[li] = 0; });
     computeMask();
@@ -187,7 +196,11 @@ export function createVisTree(o) {
     let any = false;
     const off = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
-      if (!leafOn[ix.leafOf[i]] || !storeyOn[ix.storeyOf[i]] || (wsOf[i] >= 0 && !wsets[wsOf[i]].on)) { off[i] = 1; any = true; }
+      const cut = !storeyOn[ix.storeyOf[i]] || (wsOf[i] >= 0 && !wsets[wsOf[i]].on);
+      if (!cut && leafOn[ix.leafOf[i]]) continue;
+      const it = state.items[i];
+      off[i] = !cut && !picked && state.mode === 'compare' && it.status !== 'unchanged' && ROOM_CAT.test(it.ifcType) ? LIST_ONLY : 1;
+      any = true;
     }
     state.visOff = any ? off : null;
   }
@@ -202,17 +215,34 @@ export function createVisTree(o) {
   }
 
   // ---------------------------------------------------------------- persistence
+  const catKey = (L) => [L.src, L.disc, L.cat].join('\u0001');
   function loadMem() { try { return JSON.parse(localStorage.getItem(MEM_KEY) || '{}'); } catch (_) { return {}; } }
   function saved() {
     // stored by name, so it still fits after the model changes
     const offLeaves = []; const offStoreys = [];
     ix.leaves.forEach((L, li) => { if (!leafOn[li]) offLeaves.push(L.key); });
     ix.storeys.forEach((S, si) => { if (!storeyOn[si]) offStoreys.push(S.name); });
-    return { offLeaves, offStoreys, onWorksets: wsets.filter((w) => w.on).map((w) => w.key), t: Date.now() };
+    // for names that are new in a later version: helpers (rooms...) that are on, and categories that are off as a whole
+    const onHelpers = [], catOn = new Map();
+    ix.leaves.forEach((L, li) => {
+      if (leafOn[li] && DEFAULT_OFF_DISC.has(L.disc)) onHelpers.push(L.key);
+      catOn.set(catKey(L), (catOn.get(catKey(L)) || 0) + leafOn[li]);
+    });
+    const offCats = [...catOn].filter(([, n]) => !n).map(([k]) => k);
+    return { offLeaves, offStoreys, onHelpers, offCats, picked, onWorksets: wsets.filter((w) => w.on).map((w) => w.key), st: 1, t: Date.now() };
   }
   function applySaved(m) {
+    picked = !!m.picked;
     const offL = new Set(m.offLeaves || []); const offS = new Set(m.offStoreys || []);
-    ix.leaves.forEach((L, li) => { leafOn[li] = offL.has(L.key) ? 0 : 1; });
+    const onH = m.onHelpers ? new Set(m.onHelpers) : null, offC = new Set(m.offCats || []);
+    // saved before 2.14.3: nothing says which helpers were on, so a new room follows the rooms that were off
+    const helperOff = onH ? null : new Set(ix.leaves.filter((L) => DEFAULT_OFF_DISC.has(L.disc) && offL.has(L.key)).map(catKey));
+    // saved before 2.14.5: structural walls and floors were under Architecture then
+    const before = (k) => (m.st ? k : k.replace('\u0001Structure\u0001', '\u0001Architecture\u0001'));
+    ix.leaves.forEach((L, li) => {
+      const helper = DEFAULT_OFF_DISC.has(L.disc);
+      leafOn[li] = offL.has(L.key) || offC.has(catKey(L)) || offL.has(before(L.key)) || offC.has(before(catKey(L))) || (helper && (onH ? !onH.has(L.key) : L.cat === 'IFCSPACE' || helperOff.has(catKey(L)))) ? 0 : 1;
+    });
     ix.storeys.forEach((S, si) => { storeyOn[si] = offS.has(S.name) ? 0 : 1; });
     const onW = new Set(m.onWorksets || []);
     for (const w of wsets) w.on = onW.has(w.key) ? 1 : 0;
@@ -239,6 +269,7 @@ export function createVisTree(o) {
     const cats = new Set(p.cats || []); const offSrc = new Set(p.offSources || []); const offS = new Set(p.storeysOff || []);
     ix.leaves.forEach((L, li) => { leafOn[li] = cats.has(L.cat) && !offSrc.has(L.src) ? 1 : 0; });
     ix.storeys.forEach((S, si) => { storeyOn[si] = offS.has(S.name) ? 0 : 1; });
+    picked = true;
     changed(true);
   }
 
@@ -261,16 +292,19 @@ export function createVisTree(o) {
   }
   function onlyNode(id) {
     const node = nodeById(id); if (!node) return;
+    picked = true;
     leafOn.fill(0);
     for (const li of leavesToShow(ix.leaves, node)) leafOn[li] = 1;
     changed(true);
   }
-  function all(v) { leafOn.fill(v ? 1 : 0); if (v) { storeyOn.fill(1); for (const w of wsets) w.on = 1; } changed(false); }
-  function reset() {
+  function all(v) { picked = !v; leafOn.fill(v ? 1 : 0); if (v) { storeyOn.fill(1); for (const w of wsets) w.on = 1; } changed(false); }
+  function reset(quiet) {
+    if (!ix) return;
+    picked = false;
     leafOn.fill(1); storeyOn.fill(1);
     for (const w of wsets) w.on = 0;
     ix.leaves.forEach((L, li) => { if (DEFAULT_OFF_DISC.has(L.disc)) leafOn[li] = 0; });
-    changed(true);
+    if (quiet === true) { computeMask(); remember(); render(); } else changed(true);
   }
 
   /** Indexes of the elements that are switched on (for Fit). */
@@ -293,7 +327,7 @@ export function createVisTree(o) {
     return k.sort((a, b) => a.label.localeCompare(b.label, 'en', { numeric: true }));
   }
   function nodeMatches(node, ql) {
-    if (node.label.toLowerCase().includes(ql)) return true;
+    if (ql.test(discLabel(node))) return true;
     for (const k of node.kids.values()) if (nodeMatches(k, ql)) return true;
     return false;
   }
@@ -305,12 +339,12 @@ export function createVisTree(o) {
       const extra = k.kind === 'S' && leavesToShow(ix.leaves, k).length < k.leaves.length;
       const n = k.leaves.reduce((s, li) => s + ix.leaves[li].n, 0);
       const isLeaf = k.kind === 'T';
-      const isOpen = !isLeaf && (open.has(k.id) || (ql && !k.label.toLowerCase().includes(ql)) || (ql && k.kind !== 'C'));
+      const isOpen = !isLeaf && (open.has(k.id) || (ql && !ql.test(discLabel(k))) || (ql && k.kind !== 'C'));
       const dot = k.kind === 'D' ? `<span class="vtDot" style="background:var(--dc-${k.label}, #94a3b8)"></span>` : '';
       out.html += `<div class="vtRow ${st}" data-id="${esc(k.id)}" style="padding-left:${4 + depth * 14}px">
         ${isLeaf ? '<span class="vtCaret"></span>' : `<button class="vtCaret" data-act="open" title="${isOpen ? 'Collapse' : 'Expand'}">${isOpen ? '▾' : '▸'}</button>`}
-        <button class="vtEye" data-act="eye" title="${st === 'on' ? 'Hide' : 'Show'}${extra && st !== 'on' ? ' (rooms and other helpers have their own eye, under Helpers)' : ''}" aria-pressed="${st !== 'off'}">${eye(st)}</button>
-        ${dot}<span class="vtLabel" title="${esc(k.label)}">${esc(k.label)}</span>
+        <button class="vtEye" data-act="eye" title="${st === 'on' ? 'Hide' : 'Show'}${extra && st !== 'on' ? ' (rooms and helper lines have their own eye)' : ''}" aria-pressed="${st !== 'off'}">${eye(st)}</button>
+        ${dot}<span class="vtLabel" title="${esc(discLabel(k))}${k.kind === 'D' && k.label === 'Helpers' ? ': rooms, areas, centre lines, origin points. Not drawn at first. Changed rooms are always in the list of Compare.' : ''}">${esc(discLabel(k))}</span>
         <span class="vtN">${fmtNum(n)}</span>
         <button class="vtOnly" data-act="only" title="Show only this">Only</button>
       </div>`;
@@ -323,23 +357,23 @@ export function createVisTree(o) {
     if (!host) return;
     if (!ix) { host.innerHTML = ''; host.hidden = true; return; }
     host.hidden = false;
-    const ql = q.trim().toLowerCase();
+    const found = finder(q), ql = q.trim() ? { test: found } : null;
     const out = { html: '', n: 0 };
     // one model only: start at the disciplines
     const top = ix.root.kids.size === 1 ? [...ix.root.kids.values()][0] : ix.root;
     rowsHtml(top, 0, ql, out, 2500);
     let offN = 0;
-    if (state.visOff) for (let i = 0; i < state.visOff.length; i++) offN += state.visOff[i];
+    if (state.visOff) for (let i = 0; i < state.visOff.length; i++) offN += state.visOff[i] ? 1 : 0;
     const presets = loadPresets();
     const stRows = ix.storeys.map((S, si) => ({ S, si }))
       .sort((a, b) => (o.storeyOrder ? o.storeyOrder(a.S.name, b.S.name) : a.S.name.localeCompare(b.S.name, 'en', { numeric: true })))
-      .filter(({ S }) => !ql || S.name.toLowerCase().includes(ql))
+      .filter(({ S }) => !ql || ql.test(S.name))
       .map(({ S, si }) => `<div class="vtRow ${storeyOn[si] ? 'on' : 'off'}" data-st="${si}" style="padding-left:18px">
         <button class="vtEye" data-act="steye" title="${storeyOn[si] ? 'Hide' : 'Show'} this level">${eye(storeyOn[si] ? 'on' : 'off')}</button>
         <span class="vtLabel" title="${esc(S.name)}">${esc(S.name)}</span><span class="vtN">${fmtNum(S.n)}</span>
         <button class="vtOnly" data-act="stcut" title="Section box around this level">✂</button>
         <button class="vtOnly" data-act="stonly" title="Show only this level">Only</button></div>`).join('');
-    const wsShown = wsets.map((w, k) => ({ w, k })).filter(({ w }) => !ql || w.label.toLowerCase().includes(ql))
+    const wsShown = wsets.map((w, k) => ({ w, k })).filter(({ w }) => !ql || ql.test(w.label))
       .sort((a, b) => a.w.label.localeCompare(b.w.label, 'en', { numeric: true }) || a.w.src.localeCompare(b.w.src));
     const wsRows = wsShown.map(({ w, k }) => `<div class="vtRow ${w.on ? 'on' : 'off'}" data-ws="${k}" style="padding-left:18px">
         <button class="vtEye" data-act="wseye" title="${w.on ? 'Hide' : 'Show'} this workset">${eye(w.on ? 'on' : 'off')}</button>
@@ -356,7 +390,7 @@ export function createVisTree(o) {
       </div>
       <div class="vtBar">
         <select id="vtPreset" title="Saved filter presets" style="flex:1;max-width:none"><option value="">Presets...</option>${presets.map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join('')}<option value="__save">+ Save current as preset...</option>${presets.length ? '<option value="__del">Delete a preset...</option>' : ''}</select>
-        <span class="vtInfo">${offN ? `${fmtNum(state.items.length - offN)} / ${fmtNum(state.items.length)} shown` : 'All shown'}</span>
+        <span class="vtInfo"${storeyOn.every((x) => x) && ix.leaves.every((L, li) => leafOn[li] || DEFAULT_OFF_DISC.has(L.disc)) ? '' : ' data-off'}>${offN ? `${fmtNum(state.items.length - offN)} / ${fmtNum(state.items.length)} shown` : 'All shown'}</span>
       </div>
       ${presetUi === 'save' ? `<div class="vtBar"><input type="text" id="vtPName" placeholder='Preset name, e.g. "Plumbing + Ducts"'><button class="btn small primary" data-act="psave">Save</button><button class="btn small" data-act="pcancel">Cancel</button></div>` : ''}
       ${presetUi === 'del' ? `<div class="vtBar"><select id="vtPDel">${presets.map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join('')}</select><button class="btn small" data-act="pdel">Delete</button><button class="btn small" data-act="pcancel">Cancel</button></div>` : ''}
@@ -453,5 +487,5 @@ export function createVisTree(o) {
     changed(false);
   }
 
-  return { undoState, undoApply, onNewResults, applyTo, visibleIndexes, render, applyPreset, presetNow, state: () => ({ ix, leafOn, storeyOn, mode }) };
+  return { undoState, undoApply, onNewResults, applyTo, visibleIndexes, render, reset, applyPreset, presetNow, state: () => ({ ix, leafOn, storeyOn, mode }) };
 }

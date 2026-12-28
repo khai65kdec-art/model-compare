@@ -2,17 +2,23 @@
 // review the clashes grouped like "smart issues", keep status / comments between runs, jump to Revit, report.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { pickAnchors } from './compare.js';
+import { anchorsOfModels } from './compare.js';
 import { parseIgnore } from './clash-engine.js';
 import { modelKey, shortNames, goneClashes } from './clash-models.js';
+import { placementIn, placeElements, sameModel } from './snapshot.js';
 import { createRecordStore } from './record-store.js';
 import { newParkKey, parkArrays, loadParked, dropParked } from './park-store.js';
 import { BRIDGE, bridgeHeaders, askBridgeCode } from './bridge.js';
 import { initLayout } from './layout.js';
 import { buildXlsx, fileStamp } from './xlsx.js';
+import { withFont } from './pdf-font.js';
+import { gridLabelAt, moveGrids } from './grid-label.js';
 import { createComments, createIssueUi, injectCommentCss, barHtml, bindBar, itemHtml, threadsText, issueRows, readView } from './comments.js';
 import { initMenus } from './menus.js';
 import { axisOnScreen, dragAlong } from './drag-axis.js';
+import { finder } from './text-find.js';
+import { openHelp } from './help.js';
+import { chipClick, CHIP_HELP } from './chips.js';
 
 const DISCS = ['ARC', 'CST', 'MEP', 'Other'];
 const STATUSES = ['New', 'Active', 'Approved', 'Resolved'];
@@ -51,10 +57,13 @@ function busy(on, title, text, frac) {
 // state
 // =====================================================================================
 const state = {
+  places: [],          // { model, shared } of the snapshots here; the coordinates of this page are those of the first
   models: [],          // { id, file, name, disc, parsed, batch, coordinateBase }
   origin: null,
   nextId: 1,
   tests: loadTests(),
+  tested: '',          // models and disciplines of the last run (modelsNow)
+  multi: new Set(),    // keys of the groups chosen together (Ctrl / Shift + click)
   clashes: [],         // current run
   groups: [],
   view: [],            // filtered groups
@@ -63,7 +72,6 @@ const state = {
   ovTab: '',           // overview table: pair | level | type
   bridge: { online: false, version: '' },
   lastJump: null,
-  anchors: [],
   ran: false
 };
 
@@ -182,10 +190,14 @@ const goodCamera = { at: new THREE.Vector3(1, 1, 1), to: new THREE.Vector3() };
   if (needsRender) { needsRender = false; renderer.render(scene, camera); afterRender?.(); }
 })();
 
+const GHOST_A = '0.125'; // dimmed elements have at most this alpha (applyVisuals)
 // per instance RGBA: red > 1.5 = flat colour, otherwise multiplies the IFC colours
-function makeBatchMaterial() {
+function makeBatchMaterial(part = '') {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, depthWrite: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  if (part === 'ghost') m.depthWrite = false;
   m.onBeforeCompile = (shader) => {
+    if (part) shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+  if ( vColor.a ${part === 'ghost' ? '>' : '<='} ${GHOST_A} ) discard;`);
     shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `
 #if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR ) || defined( USE_BATCHING_COLOR )
   vColor = vec4( 1.0 );
@@ -199,8 +211,21 @@ function makeBatchMaterial() {
 #endif
 `);
   };
-  m.customProgramCacheKey = () => 'mc-clash-batch-v1';
+  m.customProgramCacheKey = () => 'mc-clash-batch-v1' + part;
   return m;
+}
+/**
+ * "Dim others": the dimmed elements are drawn by a second material that leaves no depth behind. With one material a dimmed
+ * ceiling, drawn first, covered the duct under it completely.
+ */
+function setDimmed(b, dim) {
+  if (dim === Array.isArray(b.material)) return;
+  if (!dim) { const [solid, ghost, whole] = b.material; b.material = whole; b.geometry.clearGroups(); solid.dispose(); ghost.dispose(); return; }
+  const whole = b.material;
+  b.material = [makeBatchMaterial('solid'), makeBatchMaterial('ghost'), whole];
+  b.geometry.addGroup(0, Infinity, 0);
+  b.geometry.addGroup(0, Infinity, 1);
+  b.raycast = (ray, hits) => { const m = b.material; if (Array.isArray(m)) b.material = m[2]; THREE.BatchedMesh.prototype.raycast.call(b, ray, hits); b.material = m; };
 }
 const tmpColor = new THREE.Color();
 const v4 = new THREE.Vector4();
@@ -296,7 +321,9 @@ function shareShapes() {
     let n = 0;
     const from = new Map();
     for (const e of need) {
-      const hit = want.get(clashId(e).id)?.find((x) => x.e.bboxMm.every((v, i) => Math.abs(v - e.bboxMm[i]) <= 5));
+      // both turned into this page's coordinates: their turned boxes tell, the box around a turned shape is smaller
+      const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 5);
+      const hit = want.get(clashId(e).id)?.find((x) => (e.tb && x.e.tb ? near(x.e.tb, e.tb) : near(x.e.bboxMm, e.bboxMm)));
       if (hit) { from.set(e, hit); n++; }
     }
     if (!n) continue;
@@ -309,6 +336,7 @@ function shareShapes() {
     const geo = clashGeometry(m.parsed, m.disc, m.name);
     clashWorker.postMessage({ type: 'add', id: m.id, model: geo }, [geo.pos.buffer, geo.idx.buffer]); // same id: replaces it
     scene.remove(m.batch);
+    setDimmed(m.batch, false);
     m.batch.dispose();
     m.batch.material.dispose();
     m.batch = buildBatch(m.parsed);
@@ -364,17 +392,7 @@ function boxMmToScene(b) {
 // =====================================================================================
 function gridLabel(x, y) {
   const m = state.models.find((q) => q.disc === 'ARC' && q.parsed?.grids?.length) || state.models.find((q) => q.parsed?.grids?.length);
-  const grids = m?.parsed.grids;
-  if (!grids || !grids.length) return '';
-  const info = grids.map((g) => {
-    const dx = g.x1 - g.x0, dy = g.y1 - g.y0, L = Math.hypot(dx, dy) || 1;
-    return { tag: g.tag, ux: dx / L, uy: dy / L, d: Math.abs((x - g.x0) * dy - (y - g.y0) * dx) / L };
-  }).sort((a, b) => a.d - b.d);
-  const a = info[0];
-  const b = info.find((g) => Math.abs(a.ux * g.uy - a.uy * g.ux) > 0.34);
-  if (!b) return a.tag;
-  const t = [a.tag, b.tag].sort((p, q) => (isNaN(Number(p)) ? 0 : 1) - (isNaN(Number(q)) ? 0 : 1));
-  return `${t[0]}-${t[1]}`;
+  return gridLabelAt(m?.parsed.grids, x, y);
 }
 
 // =====================================================================================
@@ -453,7 +471,6 @@ async function addFiles(files, disc) {
     }
   }
   busy(false);
-  state.anchors = computeAnchors();
   renderModels();
   applyVisuals();
   fitBox(sceneBounds(), false);
@@ -494,7 +511,6 @@ async function useOpenModels(list) {
   const tone = ['error', 'warn', 'info'].find((t) => notes.some((n) => n.tone === t));
   if (tone) toast(notes.map((n) => n.text).join('\n'), tone, 12000);
   busy(false);
-  state.anchors = computeAnchors();
   renderModels();
   applyVisuals();
   fitBox(sceneBounds(), false);
@@ -520,13 +536,22 @@ async function useOpenModel(o, disc, notes, step) {
       e.indices = new Uint32Array(ix.buffer, ix.byteOffset, ix.length);
       e.exact = exact; // only for the clash worker, dropped once it is sent
     });
-    if (!state.origin) state.origin = parsed.origin;
-    else if (parsed.origin && (parsed.origin[0] !== state.origin[0] || parsed.origin[1] !== state.origin[1] || parsed.origin[2] !== state.origin[2])) {
-      const d = [parsed.origin[0] - state.origin[0], parsed.origin[1] - state.origin[1], parsed.origin[2] - state.origin[2]];
-      for (const e of parsed.elements) for (let i = 0; i < e.positions.length; i += 3) { e.positions[i] += d[0]; e.positions[i + 1] += d[1]; e.positions[i + 2] += d[2]; }
-      for (const e of parsed.elements) if (e.exact) e.exact.off = e.exact.off.map((v, k) => v + d[k]);
-      parsed.origin = state.origin.slice();
+    // The coordinates of a snapshot are those of its own Revit file. Everything goes into those of the first one that was
+    // added, through the shared coordinates (as Team view does), or the disciplines would lie next to each other.
+    let al = { shift: [0, 0, 0], rotDeg: 0 };
+    if (o.place) {
+      const place = structuredClone(o.place);
+      state.places.push(place);
+      const known = (p) => (p.shared ? p : state.places.find((x) => x.shared && sameModel(x, p)) || p);
+      const at = placementIn(known(place), known(state.places[0]));
+      if (at) al = at;
+      else notes.push({ text: `${o.model}: no shared-coordinate information in ${place.shared ? 'the first snapshot' : 'its snapshot'} (made before add-in 2.11), so it may not line up with the other models and the clashes may be wrong. Take a new snapshot of ${place.shared ? 'the first model' : 'it'}.`, tone: 'warn' });
     }
+    const from = parsed.origin || [0, 0, 0];
+    if (!state.origin) state.origin = from.slice();
+    if (al.rotDeg || al.shift.some((v) => v) || from.some((v, k) => v !== state.origin[k])) placeElements(parsed.elements, al, from, state.origin);
+    parsed.grids = moveGrids(parsed.grids || [], al);
+    parsed.origin = state.origin.slice();
     const id = state.nextId++;
     const model = { id, file: o.file, srcKey: o.key, name: o.name, model: o.model, taken: o.taken, modelKey: o.modelKey, disc, parsed, batch: null, coordinateBase: o.coordinateBase || null };
     const geo = clashGeometry(parsed, disc, o.name);
@@ -569,16 +594,19 @@ function removeModel(id) {
   const k = state.models.findIndex((m) => m.id === id);
   if (k < 0) return;
   const m = state.models[k];
+  const n = state.clashes.filter((c) => c.a.m === id || c.b.m === id).length;
+  if (n && !confirm(`Remove ${m.name} from Clash?\n\nIts ${fmt(n)} clash${n > 1 ? 'es leave' : ' leaves'} the list. Their status and numbers are kept and come back when you add the model and run the tests again.`)) return;
   if (m.batch) dropBatch(m);
   if (m.away) dropParked(m.away.key).catch(() => {});
   state.models.splice(k, 1);
   clashWorker.postMessage({ type: 'remove', id });
-  if (!state.models.length) state.origin = null;
+  if (!state.models.length) { state.origin = null; state.places = []; }
   dropClashesOf(id);
 }
 function dropBatch(m) {
   scene.remove(m.batch);
   m.batch.geometry.dispose();
+  setDimmed(m.batch, false);
   m.batch.material.dispose();
   m.batch.dispose();
   m.batch = null;
@@ -660,6 +688,8 @@ if (shell) shell.clash = {
   }
 };
 
+/** The models here with their discipline: other than at the last run, its result says nothing about them. */
+const modelsNow = () => state.models.map((m) => `${m.id}:${m.disc}`).sort().join('|');
 function dropClashesOf(id) {
   state.clashes = state.clashes.filter((c) => c.a.m !== id && c.b.m !== id);
   rebuildGroups();
@@ -750,7 +780,7 @@ function renderTests() {
 }
 
 async function runTests() {
-  if (!state.models.length) { toast('Add the IFC files first.', 'warn'); return; }
+  if (!state.models.length) { toast('Add the models first: open them in Compare / View (Snapshots), or click ＋ for IFC files.', 'warn', 7000); return; }
   const discs = new Set(state.models.map((m) => m.disc));
   const tests = state.tests.filter((t) => t.on).map((t) => ({
     id: t.id, name: testName(t), a: t.a, b: t.b, type: t.type, tolMm: t.tolMm, clearMm: t.clearMm,
@@ -809,6 +839,8 @@ async function runTests() {
   const repeated = [...twice.values()].map((x) => `${x.name} is in the ${disc(x.kept)} and the ${disc(x.dropped)} file: counted once, as ${disc(x.kept)}.`);
   $('tests').open = $('modelsBox').open = false; // more room for the overview and the list; click a title to open it again
   state.clashes = clashes;
+  state.multi.clear();
+  state.tested = modelsNow();
   state.ran = true;
   rebuildGroups();
   const nNew = clashes.filter((c) => c.status === 'New').length;
@@ -871,6 +903,39 @@ function storeyRank() {
   return r;
 }
 
+/**
+ * A group and a clash keep their number: "G007" of last week's report is still G007 after the next run or after a model was
+ * taken out. The numbers are stored with the statuses; a new clash gets the next free one among the clashes of these models.
+ */
+function numberGroups(groups) {
+  const base = (name) => String(name || '').split(' \u00b7 ')[0], here = new Set(state.models.map((m) => base(m.name)));
+  let maxG = 0, maxC = 0;
+  for (const r of Object.values(db)) {
+    if (!r.gno || !r.info || !(here.has(base(r.info.a.model)) || here.has(base(r.info.b.model)))) continue;
+    maxG = Math.max(maxG, r.gno); maxC = Math.max(maxC, r.cno || 0);
+  }
+  const usedG = new Set(), usedC = new Set(), changed = [];
+  const recsOf = (g) => (g.resolved ? [[g.resolvedRec.key, g.resolvedRec.rec]] : g.clashes.map((c) => [c.key, c.rec]));
+  for (const g of [...groups].sort((a, b) => a.resolved - b.resolved)) { // the numbers that are there first (a solved clash gives way to the rest of its group), then the new ones
+    const had = recsOf(g).map(([, r]) => r.gno).filter((n) => n && !usedG.has(n));
+    g.no = had.length ? Math.min(...had) : 0;
+    if (g.no) usedG.add(g.no);
+  }
+  for (const g of groups) {
+    if (!g.no) usedG.add(g.no = ++maxG);
+    g.id = `G${String(g.no).padStart(3, '0')}`;
+    for (const [key, r] of recsOf(g)) {
+      const was = [r.gno, r.cno].join();
+      r.gno = g.no;
+      if (!r.cno || usedC.has(r.cno)) r.cno = ++maxC;
+      usedC.add(r.cno);
+      if (was !== [r.gno, r.cno].join()) changed.push(key);
+    }
+    for (const c of g.clashes) c.id = `C${String(c.rec.cno).padStart(4, '0')}`;
+  }
+  if (changed.length) saveDb(changed);
+}
+
 function rebuildGroups() {
   const map = new Map();
   for (const c of state.clashes) {
@@ -889,10 +954,8 @@ function rebuildGroups() {
     groups.push({ clashes: [], resolvedRec: r, test: i.test, testName: i.testName, storey: i.storey, grid: i.grid, resolved: true });
   }
   groups.sort((p, q) => ((sr.get(p.storey) ?? 0) - (sr.get(q.storey) ?? 0)) || String(p.grid).localeCompare(String(q.grid), 'en', { numeric: true }) || p.test.localeCompare(q.test));
-  let n = 0;
-  groups.forEach((g, k) => {
-    g.id = `G${String(k + 1).padStart(3, '0')}`;
-    for (const c of g.clashes) c.id = `C${String(++n).padStart(4, '0')}`;
+  numberGroups(groups);
+  groups.forEach((g) => {
     g.status = g.resolved ? 'Resolved' : g.clashes.reduce((s, c) => (STATUS_RANK[c.rec.status] < STATUS_RANK[s] ? c.rec.status : s), 'Resolved');
     g.kinds = g.resolved ? [g.resolvedRec.rec.info.kind] : [...new Set(g.clashes.map((c) => c.kind))];
     g.facts = g.resolved ? [factOf(g.resolvedRec.rec.info)] : g.clashes.map((c) => c.rec.info).map(factOf);
@@ -907,10 +970,10 @@ const modelOf = (r) => state.models.find((m) => m.id === r.m);
 
 function fillFilters() {
   const cnt = (f) => state.groups.filter(f).length;
-  $('fStatus').innerHTML = STATUSES.map((s) => `<span class="chip${state.filters.status.has(s) ? '' : ' off'}" data-s="${s}"><span class="badge st-${s}">${s}</span><b>${fmt(cnt((g) => g.status === s))}</b></span>`).join('');
-  $('fKind').innerHTML = KINDS.map((k) => `<span class="chip${state.filters.kind.has(k) ? '' : ' off'}" data-k="${k}" title="${esc(KIND_HELP[k])}"><span class="badge k-${k}">${k}</span><b>${fmt(cnt((g) => g.kinds.includes(k)))}</b></span>`).join('');
-  $('fStatus').querySelectorAll('.chip').forEach((c) => c.onclick = () => { const s = c.dataset.s; state.filters.status.has(s) ? state.filters.status.delete(s) : state.filters.status.add(s); fillFilters(); applyFilters(); });
-  $('fKind').querySelectorAll('.chip').forEach((c) => c.onclick = () => { const k = c.dataset.k; state.filters.kind.has(k) ? state.filters.kind.delete(k) : state.filters.kind.add(k); fillFilters(); applyFilters(); });
+  $('fStatus').innerHTML = STATUSES.map((s) => `<span class="chip${state.filters.status.has(s) ? '' : ' off'}" data-s="${s}" title="${CHIP_HELP}"><span class="badge st-${s}">${s}</span><b>${fmt(cnt((g) => g.status === s))}</b></span>`).join('');
+  $('fKind').innerHTML = KINDS.map((k) => `<span class="chip${state.filters.kind.has(k) ? '' : ' off'}" data-k="${k}" title="${esc(KIND_HELP[k])}\n${CHIP_HELP}"><span class="badge k-${k}">${k}</span><b>${fmt(cnt((g) => g.kinds.includes(k)))}</b></span>`).join('');
+  $('fStatus').querySelectorAll('.chip').forEach((c) => c.onclick = (e) => { state.filters.status = chipClick(state.filters.status, c.dataset.s, e, ['New', 'Active']); fillFilters(); applyFilters(); });
+  $('fKind').querySelectorAll('.chip').forEach((c) => c.onclick = (e) => { state.filters.kind = chipClick(state.filters.kind, c.dataset.k, e, KINDS); fillFilters(); applyFilters(); });
   const keep = (sel, values, label) => {
     const cur = sel.value;
     sel.innerHTML = `<option value="">${label}</option>` + values.map((v) => `<option${v === cur ? ' selected' : ''}>${esc(v)}</option>`).join('');
@@ -943,11 +1006,11 @@ function shownFacts(g, skip) {
 }
 function groupPasses(g, q, skip) {
   const ft = $('fTest').value, fs = $('fStorey').value;
-  return state.filters.status.has(g.status) && (!ft || g.testName === ft) && (skip === 'level' || !fs || g.storey === fs) && (!q || (g.text ??= groupText(g)).includes(q));
+  return state.filters.status.has(g.status) && (!ft || g.testName === ft) && (skip === 'level' || !fs || g.storey === fs) && q(g.text ??= groupText(g));
 }
 /** @returns { all: [groups, clashes], rows: [[name, groups, clashes]] } of the clashes that pass every other filter */
 function overviewOf(dim) {
-  const q = $('search').value.trim().toLowerCase(), rows = new Map(), all = [0, 0];
+  const q = finder($('search').value), rows = new Map(), all = [0, 0];
   const add = (k, n) => { const r = rows.get(k) || rows.set(k, [k, 0, 0]).get(k); r[1]++; r[2] += n; };
   for (const g of state.groups) {
     if (!groupPasses(g, q, dim)) continue;
@@ -1020,7 +1083,7 @@ function fitShown() {
 }
 
 function applyFilters() {
-  const q = $('search').value.trim().toLowerCase();
+  const q = finder($('search').value);
   const cur = state.view[state.sel.g];
   state.view = state.groups.filter((g) => groupPasses(g, q) && shownFacts(g).length);
   state.sel.g = cur ? state.view.indexOf(cur) : -1;
@@ -1029,10 +1092,11 @@ function applyFilters() {
   if (state.sel.g < 0) { showSelection(false); renderDetails(); } // nothing chosen: 3D shows every clash of the list
 }
 
+const NOT_TESTED = 'The models changed after the last run, so they are not tested yet.<br><br>Click <b>Run clash tests</b>.';
 function renderList() {
   const box = $('list');
   if (!state.ran) return;
-  if (!state.view.length) { box.innerHTML = `<div class="empty">${state.groups.length ? 'No clash group matches the filters.' : 'No clashes found. 🎉'}</div>`; return; }
+  if (!state.view.length) { box.innerHTML = `<div class="empty">${state.groups.length ? state.clashes.length || state.tested === modelsNow() ? 'No clash group matches the filters.' : NOT_TESTED : state.tested === modelsNow() ? 'No clashes found. 🎉' : NOT_TESTED}</div>`; return; }
   const MAX = 1500;
   box.innerHTML = state.view.slice(0, MAX).map((g, k) => {
     let title, sub;
@@ -1046,11 +1110,63 @@ function renderList() {
       sub = `${g.testName} · ${g.kinds.join(', ')} · ${shown < g.clashes.length ? `${shown} of ` : ''}${g.clashes.length} clash${g.clashes.length > 1 ? 'es' : ''} · ${g.storey}${g.grid ? ' · ' + g.grid : ''}`;
     }
     const col = { New: '#ef4444', Active: '#f59e0b', Approved: '#10b981', Resolved: '#64748b' }[g.status];
-    return `<div class="g${k === state.sel.g ? ' sel' : ''}" data-k="${k}"><span class="bar" style="background:${col}"></span>
+    return `<div class="g${k === state.sel.g || state.multi.has(groupKey(g)) ? ' sel' : ''}" data-k="${k}"><span class="bar" style="background:${col}"></span>
       <div class="t"><div class="n">${g.id} · ${esc(title)}</div><div class="s">${esc(sub)}</div></div>
       <span style="display:flex;gap:4px;align-items:flex-start">${cmtBadge(g)}<span class="badge st-${g.status}">${g.status}</span></span></div>`;
   }).join('') + (state.view.length > MAX ? `<div class="empty">${fmt(state.view.length - MAX)} more groups: narrow the filters.</div>` : '');
-  box.querySelectorAll('.g').forEach((r) => r.addEventListener('click', () => selectGroup(Number(r.dataset.k))));
+  box.querySelectorAll('.g').forEach((r) => r.addEventListener('click', (e) => clickGroup(Number(r.dataset.k), e)));
+}
+// ---- several groups together: Ctrl + click one by one, Shift + click a range, Ctrl + A all that the filters show
+const groupKey = (g) => (g.resolved ? g.resolvedRec.key : `${g.test}|${elOf(g.a).guid}`);
+const multiGroups = () => state.view.filter((g) => state.multi.has(groupKey(g)));
+let lastRow = -1; // where a range starts
+function clickGroup(k, e) {
+  if (!e.ctrlKey && !e.metaKey && !e.shiftKey) { state.multi.clear(); lastRow = k; selectGroup(k); return; }
+  const cur = state.sel.g;
+  if (!state.multi.size && cur >= 0) state.multi.add(groupKey(state.view[cur]));
+  if (e.shiftKey) {
+    const from = lastRow >= 0 ? lastRow : cur >= 0 ? cur : k;
+    for (let i = Math.min(from, k); i <= Math.max(from, k); i++) if (state.view[i]) state.multi.add(groupKey(state.view[i]));
+    window.getSelection()?.removeAllRanges();
+  } else {
+    const key = groupKey(state.view[k]);
+    if (state.multi.has(key)) state.multi.delete(key); else state.multi.add(key);
+    lastRow = k;
+  }
+  showMulti();
+}
+function selectAllGroups() { if (state.view.length) { state.multi = new Set(state.view.map(groupKey)); showMulti(); } }
+function showMulti() {
+  const list = multiGroups();
+  if (list.length === 1) { state.multi.clear(); selectGroup(state.view.indexOf(list[0])); return; }
+  state.sel = { g: -1, c: 0 };
+  renderList();
+  showSelection(false);
+  renderDetails();
+}
+/** Details of several groups: one status or one discipline for all of them. */
+function renderMulti(box, list) {
+  const n = {};
+  for (const g of list) n[g.status] = (n[g.status] || 0) + 1;
+  box.innerHTML = `<div class="card" id="multiCard"><b style="font-size:14px">${fmt(list.length)} groups selected</b>
+    <div style="color:var(--muted);font-size:12px;margin:2px 0 8px">${STATUSES.filter((s) => n[s]).map((s) => `${s} ${fmt(n[s])}`).join(' · ')}</div>
+    <div class="row"><select id="mStatus" aria-label="Status of all selected groups"><option value="">Set status...</option>${STATUSES.map((s) => `<option>${s}</option>`).join('')}</select>
+    <select id="mAssign" aria-label="Assign all selected groups"><option value="">Assign to...</option>${['ARC', 'CST', 'MEP'].map((d) => `<option>${d}</option>`).join('')}</select>
+    <button class="btn small" id="mClear">Clear selection</button></div>
+    <p style="color:var(--muted);font-size:12px;margin:8px 0 0">Ctrl+Click adds or removes a group, Shift+Click takes a range, Ctrl+A all groups in the list.</p></div>`;
+  const all = () => list.flatMap((g) => (g.resolved ? [g.resolvedRec.rec] : g.clashes.map((x) => x.rec)));
+  $('mClear').onclick = () => { state.multi.clear(); showMulti(); };
+  $('mStatus').onchange = () => {
+    const s = $('mStatus').value, before = state.view.length;
+    if (!s) return;
+    for (const r of all()) r.status = s;
+    for (const g of list) { for (const x of g.clashes) x.status = s; g.status = s; }
+    saveDb(list.flatMap(groupKeys));
+    fillFilters();
+    applyFilters();
+    toast(`${fmt(list.length)} groups are now ${s}.${state.view.length < before ? ` The list does not show ${s}: click ${s} above it to see them.` : ''}`, 'success', 6000);
+  };
+  $('mAssign').onchange = () => { const d = $('mAssign').value; if (!d) return; for (const r of all()) r.assignee = d; saveDb(list.flatMap(groupKeys)); toast(`${fmt(list.length)} groups are assigned to ${d}.`, 'success'); };
 }
 
 // =====================================================================================
@@ -1061,6 +1177,7 @@ function currentClash() { const g = currentGroup(); return g && !g.resolved ? g.
 
 function selectGroup(k, c = -1, opt = {}) {
   if (k < 0 || k >= state.view.length) return;
+  state.multi.clear();
   if (c < 0) c = Math.max(0, state.view[k].clashes.indexOf(shownClashes(state.view[k])[0])); // the first one that the filters show
   state.sel = { g: k, c };
   renderList();
@@ -1198,9 +1315,9 @@ function trackBoxDrag(e, onMove) {
   e.stopPropagation();
   const x0 = e.clientX, y0 = e.clientY;
   const move = (ev) => { onMove(ev.clientX - x0, ev.clientY - y0); setSectionBox(secBox.cur); };
-  const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+  const up = () => { window.removeEventListener('pointermove', move); for (const t of ['pointerup', 'pointercancel']) window.removeEventListener(t, up); };
   window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', up);
+  for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, up);
 }
 function worldPerPx(at) {
   return 2 * camera.position.distanceTo(at) * Math.tan(camera.fov * Math.PI / 360) / renderer.domElement.clientHeight;
@@ -1252,8 +1369,10 @@ function applyVisuals() {
   drawOutlines(c);
   const hiA = new Map(), hiB = new Map(); // model id -> Set(element index)
   const add = (map, r) => { if (!r) return; if (!map.has(r.m)) map.set(r.m, new Set()); map.get(r.m).add(r.e); };
+  const several = g || state.place ? [] : multiGroups();
   if (g && !g.resolved) for (const x of g.clashes) { add(hiA, x.a); add(hiB, x.b); }
-  if (!g && state.place) state.place.forEach((r, i) => add(i ? hiB : hiA, r));
+  else if (several.length) for (const x of several) for (const y of x.clashes) { add(hiA, y.a); add(hiB, y.b); }
+  if (several.length) { /* done above */ } else if (!g && state.place) state.place.forEach((r, i) => add(i ? hiB : hiA, r));
   else if (!g && state.ran) for (const x of state.view) if (!x.resolved) for (const y of shownClashes(x)) { add(hiA, y.a); add(hiB, y.b); }
   if (g && g.resolved) { const r = resolvedPair(g); add(hiA, r.a); add(hiB, r.b); }
   const any = hiA.size + hiB.size > 0;
@@ -1262,6 +1381,7 @@ function applyVisuals() {
   for (const m of state.models) {
     const b = m.batch;
     if (!b) continue;
+    setDimmed(b, dim && !only);
     const sa = hiA.get(m.id), sb = hiB.get(m.id);
     m.parsed.elements.forEach((el, i) => {
       const isA = sa?.has(i), isB = sb?.has(i);
@@ -1323,7 +1443,9 @@ function elCard(cls, label, el, model) {
 function renderDetails() {
   const box = $('rightBody');
   const g = currentGroup();
-  if (!g) { box.innerHTML = '<div class="empty">Select a clash group in the list.</div>'; return; }
+  const several = g ? [] : multiGroups();
+  if (several.length > 1) { renderMulti(box, several); return; }
+  if (!g) { box.innerHTML = `<div class="empty">Select a clash group in the list.${state.ran && state.view.length > 1 ? '<br><br>Ctrl+Click or Shift+Click: several groups, to change their status together.' : ''}</div>`; return; }
   const statusSel = `<select id="dStatus">${STATUSES.map((s) => `<option${s === g.status ? ' selected' : ''}>${s}</option>`).join('')}</select>`;
   const rec0 = g.resolved ? g.resolvedRec.rec : g.clashes[0].rec;
   const assignee = `<select id="dAssign"><option value="">Assign to...</option>${['ARC', 'CST', 'MEP'].map((d) => `<option${rec0.assignee === d ? ' selected' : ''}>${d}</option>`).join('')}</select>`;
@@ -1344,7 +1466,7 @@ function renderDetails() {
           <button class="btn revit small" id="dJump">Jump to Revit ➜</button></div>
         <div class="pair">${elCard('a', 'Item 1', ea, modelOf(c.a))}${elCard('b', 'Item 2', eb, modelOf(c.b))}</div>
         <div class="kv" style="margin-top:8px">
-          <div>${c.kind === 'Clearance' ? 'Distance' : 'Overlap'}</div><div>${c.kind === 'Clearance' ? fmt(c.distMm) + ' mm apart' : fmt(-c.distMm) + ' mm'}</div>
+          <div>${c.kind === 'Clearance' ? 'Distance' : 'Overlap'}</div><div>${c.kind === 'Clearance' ? (c.distMm > 0 ? fmt(c.distMm) + ' mm apart' : c.distMm ? `touching, ${fmt(-c.distMm)} mm into each other` : 'touching') : fmt(-c.distMm) + ' mm'}</div>
           <div>Location</div><div>${esc(c.grid || '-')} : ${esc(c.storey)}</div>
           <div>Test</div><div>${esc(c.testName)}</div>
           <div>Found</div><div>${new Date(c.rec.first).toLocaleString('en-GB')}</div>
@@ -1431,7 +1553,7 @@ function commentsCardHtml(g, rec0) {
   return `<div class="card" id="cmtCard"><h4 style="display:flex;align-items:center">Issues ${list.length ? `(${list.length})` : ''}
       <span style="margin-left:auto;display:flex;gap:4px"><button class="btn small" id="cmtTable" title="All issues in a table, with filters">☰ Table</button><button class="btn small primary" id="cmtCardNew" title="New issue on this clash group, with a screenshot">+ New issue</button></span></h4>
     <div style="margin:0 -4px 8px;border:1px solid #e2e8f0;border-radius:6px">${barHtml(comments)}</div>
-    ${old}${list.length ? list.map((c) => c === open ? `<div style="border:1px solid #bae6fd;border-radius:8px;padding:8px;margin:6px 0"><div class="mcc-link" data-close="1" style="float:right">▲</div>${issues.detailHtml(c, { tab: state.cmtTab })}</div>` : itemHtml(c, false)).join('')
+    ${old}${g.status === 'Resolved' && list.some((c) => c.status === 'active') ? '<div class="fxHint" style="margin:6px 0">This clash is Resolved, but its issue is still active. Open the issue and close it too.</div>' : ''}${list.length ? list.map((c) => c === open ? `<div style="border:1px solid #bae6fd;border-radius:8px;padding:8px;margin:6px 0"><div class="mcc-link" data-close="1" style="float:right">▲</div>${issues.detailHtml(c, { tab: state.cmtTab })}</div>` : itemHtml(c, false)).join('')
       : '<div style="color:var(--muted);font-size:12px">No issues on this clash group.</div>'}</div>`;
 }
 function bindCommentsCard(g, recs) {
@@ -1460,10 +1582,10 @@ function clashOfIssue(g, c) {
 /** Jump of an issue whose clash is not in the list any more (solved, filtered out, tests not run yet): its elements and its own view. */
 function jumpToIssue(c) {
   if (!state.models.length) { toast('Add the models of this issue first, so its place in Revit can be found.', 'warn', 6000); return; }
-  const v = readView(c.view), items = [];
+  const v = readView(c.view), items = [], els = [];
   for (const guid of [c.target?.guid, c.target?.guid2]) {
     const e = guid && state.models.map((m) => m.parsed.elements.find((x) => x.guid === guid)).find(Boolean);
-    if (e) items.push(payload(e));
+    if (e) { items.push(payload(e)); els.push(e); }
   }
   if (v?.box) {
     const a = sceneFromMm(v.box.min), b = sceneFromMm(v.box.max);
@@ -1476,7 +1598,7 @@ function jumpToIssue(c) {
   }
   if (!items.length) { toast('The elements of this issue are not in the loaded models.', 'warn', 6000); return; }
   if (v) lookAsIssue(v);
-  focusRevit(items, v?.box ? secBox.cur : null, state.models[0]);
+  focusRevit(items, els, v?.box ? secBox.cur : null, state.models[0]);
 }
 /** Ends the after-swing of a mouse drag; it would turn the restored view a few degrees further. */
 function stopSwing(c) { const d = c.enableDamping; c.enableDamping = false; c.update(); c.enableDamping = d; }
@@ -1578,14 +1700,9 @@ async function pollBridge() {
   pill.style.cursor = b.needCode ? 'pointer' : '';
   pill.onclick = b.needCode ? () => { if (askBridgeCode()) pollBridge(); } : null;
 }
-function computeAnchors() {
-  const items = [];
-  for (const m of state.models) for (const e of m.parsed.elements) items.push({ guid: e.guid, tag: e.tag, uid: e.uid, lk: e.lk, tf: e.tf, bboxMm: e.bboxMm, status: 'unchanged' });
-  return pickAnchors(items, 40);
-}
 function payload(el) {
   const bb = el.bboxMm;
-  return { globalId: el.guid, tag: el.tag, uniqueId: el.uid || undefined, linkUid: el.lk || undefined, name: el.name, category: el.ifcType, status: null, bboxMm: { minX: bb[0], minY: bb[1], minZ: bb[2], maxX: bb[3], maxY: bb[4], maxZ: bb[5] } };
+  return { globalId: el.guid, tag: el.tag, uniqueId: el.uid || undefined, linkUid: el.lk || undefined, foreign: el.tf ? true : undefined /* an element of another model: never look it up by id in the open one */, name: el.name, category: el.ifcType, status: null, bboxMm: { minX: bb[0], minY: bb[1], minZ: bb[2], maxX: bb[3], maxY: bb[4], maxZ: bb[5] } };
 }
 /** Scene box (metres, Y up) -> IFC mm box for the add-in, so Revit uses the same Section Box as this page. */
 function boxToSection(box) {
@@ -1606,19 +1723,19 @@ function viewDirection() {
 async function jumpToRevit() {
   const c = currentClash(), g = currentGroup();
   const box = $('optBox').checked ? secBox.cur : null;
-  if (c) return focusRevit([payload(elOf(c.a)), payload(elOf(c.b))], box, modelOf(c.a), c.key);
+  if (c) return focusRevit([payload(elOf(c.a)), payload(elOf(c.b))], [elOf(c.a), elOf(c.b)], box, modelOf(c.a), c.key);
   // a resolved clash: its elements, as far as they still exist
   const r = g?.resolved ? resolvedPair(g) : null, left = r ? [r.a, r.b].filter(Boolean) : [];
-  if (left.length) return focusRevit(left.map((x) => payload(elOf(x))), box, modelOf(left[0]));
+  if (left.length) return focusRevit(left.map((x) => payload(elOf(x))), left.map(elOf), box, modelOf(left[0]));
   toast(g ? 'The elements of this resolved clash are not in the loaded models.' : 'Select a clash first.', 'warn');
 }
-/** Sends elements to Revit with the section box and the direction of this page. */
-async function focusRevit(items, box, from, key = null) {
+/** Sends elements (`items` = payload of `els`, or the place of an issue) to Revit with the section box and the direction of this page. */
+async function focusRevit(items, els, box, from, key = null) {
   $('btnJump').disabled = true;
   try {
     const r = await bridgeFetch('/focus', {
       items,
-      anchors: state.anchors,
+      anchors: anchorsOfModels(state.models.map((m) => m.parsed.elements), els),
       padMm: 500,
       section: box ? boxToSection(box) : null,
       view: viewDirection(),
@@ -1660,6 +1777,18 @@ function reportRows() {
   return rows;
 }
 const stamp = () => fileStamp();
+/** What the filters leave out of a report, or ''. */
+function filterNote() {
+  const F = state.filters, rows = reportRows().length, all = state.clashes.length + (state.resolved?.length || 0), on = [];
+  if (rows >= all) return '';
+  if (F.status.size < STATUSES.length) on.push(`status ${[...F.status].join(' + ') || 'none'}`);
+  if (F.kind.size < KINDS.length) on.push(`type ${[...F.kind].join(' + ') || 'none'}`);
+  if ($('fTest').value) on.push(`test ${$('fTest').value}`);
+  if ($('fStorey').value) on.push(`storey ${$('fStorey').value}`);
+  for (const k of ['pair', 'type']) if (F[k]) on.push(F[k]);
+  if ($('search').value.trim()) on.push(`search "${$('search').value.trim()}"`);
+  return `${fmt(rows)} of ${fmt(all)} clashes, filtered by ${on.join(', ') || 'the list'}`;
+}
 
 function exportExcel() {
   if (!state.view.length) { toast('No clashes to export (run the tests, check the filters).', 'warn'); return; }
@@ -1673,6 +1802,7 @@ function exportExcel() {
     r.point?.[0] ?? '', r.point?.[1] ?? '', r.point?.[2] ?? '', r.a.guid, r.b.guid])];
   const sum = [['Clash report - Model Compare'], ['Date', new Date().toLocaleString('en-GB')],
     ...state.models.map((m) => [`File (${m.disc})`, m.name]),
+    ...(filterNote() ? [['Only a part', filterNote()]] : []),
     ['Groups', state.view.length], ['Clashes', rows.length],
     ...STATUSES.map((s) => [s, rows.filter((r) => r.status === s).length]),
     ...KINDS.map((k) => [k, rows.filter((r) => r.kind === k).length]),
@@ -1687,7 +1817,7 @@ function exportExcel() {
   a.download = `Model_Compare_Clash_${stamp()}.xlsx`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  toast(`Excel saved: ${fmt(rows.length)} clashes.`, 'success');
+  toast(`Excel saved to your Downloads folder: ${fmt(rows.length)} clashes.${filterNote() ? `\nOnly a part: ${filterNote()}.` : ''}`, 'success');
 }
 
 let pdfLib = null;
@@ -1701,7 +1831,7 @@ async function loadPdf() {
   await loadScript(base + 'jspdf.plugin.autotable.min.js');
   const { jsPDF } = window.jspdf;
   const auto = window.autoTable?.default || window.autoTable || ((doc, o) => doc.autoTable(o));
-  pdfLib = { jsPDF, autoTable: auto };
+  pdfLib = await withFont({ jsPDF, autoTable: auto }, { normal: base + 'NotoSans-Regular.ttf', bold: base + 'NotoSans-Bold.ttf' });
   return pdfLib;
 }
 function snapshot(w, h) {
@@ -1726,17 +1856,18 @@ async function exportPdf() {
   if (groups.length > MAXG) toast(`${fmt(groups.length)} groups shown: the PDF takes the first ${MAXG}. Narrow the filters for the rest.`, 'warn', 8000);
   let lib;
   try { lib = await loadPdf(); } catch (e) { toast('Could not load the PDF library: ' + e.message, 'error'); return; }
-  const { jsPDF, autoTable } = lib;
+  const { newDoc, autoTable } = lib;
   const list = groups.slice(0, MAXG);
-  const saved = { sel: { ...state.sel }, cam: camera.position.clone(), target: controls.target.clone(), box: $('optBox').checked, dim: $('optDim').checked };
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const saved = { sel: { ...state.sel }, place: state.place, near: camera.near, boxes: [secBox.cur?.clone() || null, secBox.orig?.clone() || null], cam: camera.position.clone(), target: controls.target.clone(), box: $('optBox').checked, dim: $('optDim').checked };
+  const doc = newDoc({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const W = 297, H = 210, M = 12;
   doc.setFontSize(18); doc.setTextColor(20, 32, 51); doc.text('Clash Report', M, 18);
   doc.setFontSize(9); doc.setTextColor(90);
   doc.text(`${new Date().toLocaleString('en-GB')}   ·   ${state.models.map((m) => `${m.disc}: ${m.name}`).join('   ')}`, M, 24, { maxWidth: W - 2 * M });
+  if (filterNote()) { doc.setTextColor(180, 83, 9); doc.text(`Only a part: ${filterNote()}`, M, 28.5, { maxWidth: W - 2 * M }); }
   const allRows = list.flatMap((g) => g.clashes);
   autoTable(doc, {
-    startY: 30, margin: { left: M }, tableWidth: 200, theme: 'grid',
+    startY: 32, margin: { left: M }, tableWidth: 200, theme: 'grid',
     head: [['Groups', 'Clashes', ...STATUSES.slice(0, 3), ...KINDS]],
     body: [[list.length, allRows.length, ...STATUSES.slice(0, 3).map((s) => allRows.filter((c) => c.rec.status === s).length), ...KINDS.map((k) => allRows.filter((c) => c.kind === k).length)]],
     styles: { fontSize: 9, halign: 'center' }, headStyles: { fillColor: [51, 65, 85] }
@@ -1760,6 +1891,7 @@ async function exportPdf() {
       const dist = r / Math.sin((camera.fov * Math.PI) / 360);
       controls.target.copy(ctr);
       camera.position.copy(ctr).addScaledVector(new THREE.Vector3(1, 0.8, 1).normalize(), dist);
+      camera.lookAt(ctr); // the controls turn it only with the next frame: the first picture looked past the clash
       camera.near = Math.max(0.02, dist / 2000);
       camera.updateProjectionMatrix();
       const img = snapshot(shotW, shotH);
@@ -1804,7 +1936,7 @@ async function exportPdf() {
       doc.text(`Page ${p} / ${n}`, W - M, H - 6, { align: 'right' });
     }
     doc.save(`Model_Compare_Clash_${stamp()}.pdf`);
-    toast(`PDF report with ${list.length} groups saved to your Downloads folder.`, 'success', 6000);
+    toast(`PDF report with ${list.length} groups saved to your Downloads folder.${filterNote() ? `\nOnly a part: ${filterNote()}.` : ''}`, 'success', 6000);
   } catch (e) {
     toast('PDF error: ' + e.message, 'error', 10000);
   } finally {
@@ -1812,7 +1944,12 @@ async function exportPdf() {
     $('optBox').checked = saved.box;
     $('optDim').checked = saved.dim;
     state.sel = saved.sel;
-    showSelection(false);
+    state.place = saved.place;
+    showSelection(false, true);
+    [secBox.cur, secBox.orig] = saved.boxes; // a box the user dragged stays
+    setSectionBox($('optBox').checked ? secBox.cur : null);
+    camera.near = saved.near;
+    camera.updateProjectionMatrix();
     camera.position.copy(saved.cam);
     controls.target.copy(saved.target);
     controls.update();
@@ -1841,6 +1978,7 @@ for (const el of [viewport, $('left')]) {
   el.addEventListener('drop', (e) => { e.preventDefault(); toast('Drop the file on the ARC, MEP or CST box on the left, so the discipline is clear.', 'warn', 6000); });
 }
 $('btnRun').onclick = runTests;
+$('btnHelp').onclick = () => openHelp('clash');
 $('btnJump').onclick = jumpToRevit;
 $('btnExcel').onclick = exportExcel;
 $('btnPdf').onclick = exportPdf;
@@ -1855,8 +1993,12 @@ $('fTest').onchange = applyFilters;
 $('fStorey').onchange = applyFilters;
 window.addEventListener('keydown', (e) => {
   if (e.target.closest('input, textarea, select')) return;
-  if (document.querySelector('#mccOv.open, dialog.mcc-dlg[open]')) return;
+  if (document.querySelector('#mccOv.open, dialog.mcc-dlg[open], #helpDlg[open]')) return;
   const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 'a') { e.preventDefault(); selectAllGroups(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === '?') { openHelp('clash'); return; }
+  if (e.key === 'Escape' && state.multi.size) { state.multi.clear(); showMulti(); return; }
   if (k === 'n' || k === 'arrowdown') { e.preventDefault(); selectGroup(Math.min(state.view.length - 1, state.sel.g + 1)); }
   else if (k === 'p' || k === 'arrowup') { e.preventDefault(); selectGroup(Math.max(0, state.sel.g - 1)); }
   else if (k === 'j') jumpToRevit();

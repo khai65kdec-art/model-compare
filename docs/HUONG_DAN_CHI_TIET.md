@@ -36,8 +36,8 @@ Chọn cấu kiện trong Revit, bấm **Show in Web**. Web đặt hộp ôm đ�
 ## Các nút nằm ở đâu
 Nút ít dùng nằm trong menu. Bấm Esc hoặc bấm ra ngoài để đóng menu.
 - **Hàng trên cùng:** Compare / View / Clash, file A và B, **Compare** (mũi tên **▾** bên cạnh có Tolerance và **Several IFC files...** để so nhiều cặp IFC một lúc), **Snapshots**, **Jump to Revit**.
-- **Revit ▾:** trạng thái kết nối, Colorize Revit, Clear colours. **Export ▾:** Excel report, PDF report. **⋯:** Settings, Panel layout, Focus (H), ẩn/hiện panel, nền sáng/tối.
-- **Danh sách:** bấm ô số đếm để ẩn/hiện loại thay đổi đó. **Filter ▾** mở cây model, bộ môn, category, type và tầng.
+- **Revit ▾:** trạng thái kết nối, Colorize Revit, Clear colours. **Export ▾:** Excel report, PDF report. **⋯:** Settings, Help and shortcuts (phím ?), Panel layout, Focus (H), ẩn/hiện panel, nền sáng/tối.
+- **Danh sách:** bấm ô số đếm để chỉ xem loại thay đổi đó, bấm lại để xem tất cả. Ctrl+Click để thêm hoặc bớt một loại. **Filter ▾** mở cây model, bộ môn, category, type và tầng.
 - **Trên khung 3D:** **3D view ▾**, Fit, Measure, **Detail**, **Cut ▾**, **Display ▾** (vị trí cũ, cấu kiện không đổi, màu), **Views ▾**, undo / redo.
 - **Detail** (Coarse / Medium / Fine): chọn mức nhẹ hơn để xoay model nặng cho mượt. Kết quả Compare, Clash và Jump không đổi. Khi đo hãy để Fine. Medium và Coarse là hình giản lược từ Fine, không phải mức Coarse / Medium của Revit.
 
@@ -61,8 +61,10 @@ Lưu ý: 3D trên web là hình khối đơn giản hoá lấy từ Revit (phầ
 4. Bấm một nhóm để xem 3D (đỏ = Item 1, xanh = Item 2), **Jump to Revit** chọn cả hai cấu kiện.
    Section Box trên trang Clash kéo được: nút cam để đẩy/kéo từng mặt, ✥ để di chuyển, ⟲ hoặc **Reset box** để về khung ban đầu. Jump to Revit dùng đúng box đang thấy.
    Nếu cùng một link nằm trong cả hai file (snapshot chụp kèm link), link đó chỉ được tính một lần và web báo rõ. Snapshot chụp không có hình 3D sẽ mượn hình của snapshot khác đang mở; nếu không có thì cấu kiện hiện thành khối hộp.
-5. Đặt trạng thái, người xử lý, ghi chú. Lần chạy sau: clash còn thì thành Active, clash hết thì tự thành Resolved.
-6. **Export ▾ > Excel report** / **PDF report** để gửi các bộ môn.
+5. Ở khung Details, đặt trạng thái và chọn bộ môn phải xử lý (ARC, CST, MEP). Muốn ghi chữ, giao cho một người hoặc đặt hạn thì bấm **+ New issue**.
+   Muốn đổi nhiều nhóm một lúc: giữ Ctrl hoặc Shift rồi bấm các nhóm, sau đó chọn trạng thái ở Details.
+   Lần chạy sau: clash còn thì thành Active, clash hết thì tự thành Resolved. Số của nhóm (G001...) giữ nguyên.
+6. **Export ▾ > Excel report** / **PDF report** để gửi các bộ môn. File chỉ có các clash đang hiện trong danh sách.
 
 ## Issue nhóm (lưu trên OneDrive / SharePoint, giống Dalux)
 - Tạo một thư mục cho dự án trên SharePoint hoặc OneDrive (ví dụ `ModelCompare_Comments/<Dự án>`), share cho team quyền Edit, mỗi người bấm **Sync**.
@@ -88,10 +90,31 @@ Mỗi người chụp snapshot của **model mình** vào cùng một thư mục
 4. Khi đồng nghiệp lưu bản mới, nút **Snapshots** hiện *(n new)* và model được đánh dấu *New*. Mở lại Team view để lấy bản mới.
 5. **Toạ độ:** các model được căn theo toạ độ chung (shared coordinates), cần snapshot từ add-in 2.11.0 trở lên. Trong Revit hãy Acquire / Publish Coordinates để mọi model dùng cùng toạ độ chung và cùng hướng Project North. Model chưa có thông tin này sẽ nằm ở gốc riêng của nó và web sẽ báo; model khác hướng Project North chỉ được dịch chuyển, không được xoay, và web cũng báo.
 
+## Locations: xem thay đổi theo chỗ
+1. Bấm tab **Locations** bên trái. Các thay đổi nằm gần nhau được gom thành một chỗ: L01, L02...
+2. Bấm một chỗ. Web cắt hộp quanh chỗ đó.
+3. Bấm **Jump to Revit** ở chỗ đó để mở đúng chỗ trong Revit.
+4. Bấm **PDF report** để có file PDF, mỗi chỗ một trang có hình.
+5. Muốn gom rộng hoặc hẹp hơn, đổi ô **group ≤ 3 m**.
+
+## Lọc: chỉ xem phần cần xem
+- **Filter ▾** phía trên danh sách: bấm con mắt để tắt hoặc bật một model, bộ môn, category, type hoặc tầng. **Reset** để về như cũ.
+- Tab **Filters**: lọc theo điều kiện. Ví dụ chỉ xem cửa đi: bấm **+ New filter**, gõ `Category` `=` `Doors`.
+- Ô tìm kiếm: gõ không dấu cũng tìm được tên có dấu.
+- Bấm **Reset all filters** trong tab Filters để bỏ hết bộ lọc.
+
+## Summary: đếm thay đổi
+- Bấm tab **Summary** bên phải để xem số thay đổi theo loại và theo tầng.
+
+## Đo khoảng cách
+1. Bấm **Measure** phía trên khung 3D.
+2. Bấm hai điểm trên model.
+3. Bấm Esc để thôi đo.
+
 ## Tick thay đổi đã xem
-- Ở Compare, mỗi thay đổi có một ô tick. Dưới danh sách có số đã xem trên tổng số. **✓ and next** (phím R) tick cái đang chọn rồi sang cái chưa xem kế tiếp; **Next ☐** chỉ chuyển sang, không tick. Chọn nhiều dòng rồi tick một dòng thì tick hết.
-- **Hide** ẩn các dòng đã tick khỏi danh sách, trên 3D vẫn còn.
-- Tick chỉ lưu trong trình duyệt trên máy này, không chia sẻ cho người khác. Mở lại đúng hai bản đó thì tick vẫn còn; cấu kiện bị sửa tiếp ở bản sau thì tính là thay đổi mới, chưa tick.
+- Ở Compare, mỗi thay đổi có một ô tick. Dưới danh sách có số đã xem trên tổng số. **✓ and next** (phím R) tick cái đang chọn rồi sang cái chưa xem kế tiếp; **Skip** chỉ chuyển sang, không tick. Chọn nhiều dòng rồi tick một dòng thì tick hết.
+- **Hide done** ẩn các dòng đã tick khỏi danh sách, trên 3D vẫn còn.
+- Tick chỉ lưu trong trình duyệt trên máy này, không chia sẻ cho người khác. Mở lại đúng hai bản đó thì tick vẫn còn, khi so một model hay so cả dự án đều vậy; cấu kiện bị sửa tiếp ở bản sau thì tính là thay đổi mới, chưa tick.
 - **Replaced** là cấu kiện bị xóa rồi vẽ lại đúng chỗ cũ (Revit cấp ID mới). *shape changed* là hình đổi nhưng hộp bao, diện tích và thể tích giữ nguyên, ví dụ lỗ mở dời chỗ; cả hai bản cần chụp có **3D shapes**.
 
 ## Unload model cho nhẹ web
@@ -103,10 +126,10 @@ Mỗi người chụp snapshot của **model mình** vào cùng một thư mục
 ## Phím tắt và mẹo
 - ↓/↑ hoặc N/P: cấu kiện tiếp/trước. Tick **Auto jump** để Revit nhảy theo mỗi lần chuyển.
 - Ctrl+Click: chọn nhiều, Shift+Click trong danh sách: chọn một dải. Jump với nhiều cấu kiện sẽ tạo một Section Box bao tất cả.
-- F: phóng tới cấu kiện đang chọn. Esc: bỏ chọn.
+- F: phóng tới cấu kiện đang chọn. Esc: bỏ chọn và thấy lại cả model. **?**: bảng hướng dẫn ngắn và phím tắt.
 - **Revit ▾ > Colorize Revit**: tô các cấu kiện thay đổi trong view đó (xanh: thêm, cam: đổi hình học, tím: đổi thông số). **Clear colours** để bỏ.
-- **Export ▾ > Excel report**: 3 sheet gồm tổng hợp, danh sách thay đổi (GUID, ElementId, Δ dịch chuyển) và chi tiết thông số A/B.
-- **⋯ > Settings**: thông số bỏ qua khi so sánh (mỗi dòng một mẫu; nút **Noise** ở danh sách Changes gợi ý sẵn), khoảng đệm Section Box, tô màu mỗi lần Jump.
+- **Export ▾ > Excel report**: 3 sheet gồm tổng hợp, danh sách thay đổi (GUID, ElementId, cột **What changed**, Δ dịch chuyển) và chi tiết thông số A/B.
+- **⋯ > Settings**: thông số bỏ qua khi so sánh (mỗi dòng một tên, gõ một phần tên cũng được; nút **Ignore...** ở danh sách Changes gợi ý sẵn), khoảng đệm Section Box, tô màu mỗi lần Jump.
 
 ## Cách tìm cấu kiện trong Revit
 1. Theo IFC GUID (tham số IfcGUID hoặc GUID mà Revit tạo khi xuất), trong model đang mở và các file link.

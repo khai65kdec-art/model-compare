@@ -35,7 +35,7 @@ const addText = (p, kind, text) => { files[p] = { kind, type: 'text/javascript',
 
 // ES modules (imports are resolved at runtime by the loader)
 const MODULES = [
-  'compare.js', 'shape-diff.js', 'reviewed.js', 'compare-scope.js', 'bridge.js', 'layout.js', 'shell.js', 'projects.js', 'project-page.js', 'vistree.js', 'discipline-colors.js', 'history.js', 'snapshot.js', 'lod.js', 'detail-level.js', 'menus.js', 'lattice.js', 'snapcache.js', 'vendor/meshopt_simplifier.js', 'xlsx.js', 'section.js', 'drag-axis.js', 'filters.js', 'clash-engine.js', 'clash-models.js', 'park-store.js', 'model-park.js', 'record-store.js', 'comments.js',
+  'compare.js', 'shape-diff.js', 'reviewed.js', 'compare-scope.js', 'bridge.js', 'layout.js', 'shell.js', 'projects.js', 'project-page.js', 'vistree.js', 'discipline-colors.js', 'history.js', 'snapshot.js', 'lod.js', 'detail-level.js', 'menus.js', 'lattice.js', 'snapcache.js', 'vendor/meshopt_simplifier.js', 'xlsx.js', 'pdf-font.js', 'grid-label.js', 'link-levels.js', 'structure-walls.js', 'building-angle.js', 'storey-levels.js', 'section.js', 'drag-axis.js', 'filters.js', 'clash-engine.js', 'clash-models.js', 'park-store.js', 'model-park.js', 'record-store.js', 'comments.js', 'text-find.js', 'chips.js', 'help.js',
   'three/three.module.js', 'three/three.core.js',
   'three/addons/controls/OrbitControls.js', 'three/addons/controls/TransformControls.js',
   'three/addons/lines/LineMaterial.js', 'three/addons/lines/LineSegments2.js', 'three/addons/lines/LineSegmentsGeometry.js',
@@ -50,6 +50,8 @@ addText('locations.js', 'module', patch('locations.js', readText('locations.js')
   ["new URL('./vendor/', import.meta.url).href", "''", 1],
   ["base + 'jspdf.umd.min.js'", "__MC.url('vendor/jspdf.umd.min.js')", 1],
   ["base + 'jspdf.plugin.autotable.min.js'", "__MC.url('vendor/jspdf.plugin.autotable.min.js')", 1],
+  ["base + 'NotoSans-Regular.ttf'", "__MC.url('vendor/NotoSans-Regular.ttf')", 1],
+  ["base + 'NotoSans-Bold.ttf'", "__MC.url('vendor/NotoSans-Bold.ttf')", 1],
 ]));
 addText('clash-app.js', 'module', patch('clash-app.js', readText('clash-app.js'), [
   ["new Worker(new URL('./clash-worker.js', import.meta.url), { type: 'module' })", "new Worker(__MC.url('clash-worker.js'))", 1],
@@ -57,6 +59,8 @@ addText('clash-app.js', 'module', patch('clash-app.js', readText('clash-app.js')
   ["new URL('./vendor/', import.meta.url).href", "''", 1],
   ["base + 'jspdf.umd.min.js'", "__MC.url('vendor/jspdf.umd.min.js')", 1],
   ["base + 'jspdf.plugin.autotable.min.js'", "__MC.url('vendor/jspdf.plugin.autotable.min.js')", 1],
+  ["base + 'NotoSans-Regular.ttf'", "__MC.url('vendor/NotoSans-Regular.ttf')", 1],
+  ["base + 'NotoSans-Bold.ttf'", "__MC.url('vendor/NotoSans-Bold.ttf')", 1],
   [FILE_GUARD, 'false', 1],
 ]));
 // Module workers do not start from blob: URLs on a file:// page, so the clash worker becomes a classic
@@ -86,6 +90,7 @@ addText('web-ifc-api-iife.js', 'script', readText('web-ifc-api-iife.js'));
 addText('ifc-core.js', 'script', readText('ifc-core.js'));
 addText('vendor/jspdf.umd.min.js', 'script', readText('vendor/jspdf.umd.min.js'));
 addText('vendor/jspdf.plugin.autotable.min.js', 'script', readText('vendor/jspdf.plugin.autotable.min.js'));
+for (const f of ['vendor/NotoSans-Regular.ttf', 'vendor/NotoSans-Bold.ttf']) files[f] = { kind: 'bin', type: 'font/ttf', data: read(f) };
 files['web-ifc.wasm'] = { kind: 'bin', type: 'application/wasm', data: read('web-ifc.wasm') };
 
 // Pages: keep <title>, <style> and the body markup; drop their <script> tags (the loader starts the app).
@@ -114,6 +119,7 @@ const LICENSES = [
   ['three.js', 'three/LICENSE'], ['web-ifc', 'web-ifc-LICENSE.md'], ['Libraries inside web-ifc', 'web-ifc-THIRD-PARTY.txt'],
   ['meshoptimizer', 'vendor/meshoptimizer-LICENSE.md'], ['jsPDF', 'vendor/jspdf-LICENSE.txt'],
   ['Libraries inside jsPDF', 'vendor/jspdf-THIRD-PARTY.txt'], ['jsPDF-AutoTable', 'vendor/jspdf-autotable-LICENSE.txt'],
+  ['Noto Sans (font of the PDF reports)', 'vendor/NotoSans-OFL.txt'],
 ];
 const licenses = [['Model Compare', fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8')], ...LICENSES.map(([n, f]) => [n, readText(f)])]
   .map(([n, t]) => `##### ${n} #####\n\n${t.trim()}\n`).join('\n\n').replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');

@@ -58,11 +58,12 @@ export function splitModels(elements, host, known = {}) {
     let p = parts.get(id);
     if (!p) parts.set(id, p = { id, name: id || cleanName(host) || 'Model', count: 0, cats: new Map() });
     p.count++;
+    if (e.st) p.st = true; // structure-walls.js found a structural model
     p.cats.set(e.ifcType, (p.cats.get(e.ifcType) || 0) + 1);
   }
-  return [...parts.values()].sort((a, b) => b.count - a.count).map(({ cats, ...p }) => {
+  return [...parts.values()].sort((a, b) => b.count - a.count).map(({ cats, st, ...p }) => {
     const key = modelKey(p.name);
-    return { ...p, key, disc: known[key] || disciplineOfName(p.name) || disciplineOfContents(cats) };
+    return { ...p, key, disc: known[key] || disciplineOfName(p.name) || (st ? 'CST' : disciplineOfContents(cats)) };
   });
 }
 /** The model an element is from, '' = the file's own model. */

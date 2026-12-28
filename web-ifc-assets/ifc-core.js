@@ -32,7 +32,7 @@ function SGParseIfc(api, WebIFC, bytes, options, onProgress) {
     let vertTotal = 0;
     let triTotal = 0;
 
-    api.StreamAllMeshes(modelID, (mesh) => {
+    const readMesh = (mesh) => {
       const expressID = mesh.expressID;
       const geoms = mesh.geometries;
       const nGeom = geoms.size();
@@ -153,7 +153,8 @@ function SGParseIfc(api, WebIFC, bytes, options, onProgress) {
       const guid = line ? str(line.GlobalId) : '';
       const objectType = line ? str(line.ObjectType) : '';
       const tag = line ? str(line.Tag) : '';
-      const name = (line && str(line.Name)) || objectType || `${ifcType} #${expressID}`;
+      const roomName = line && ifcType.toUpperCase() === 'IFCSPACE' ? str(line.LongName) : ''; // Name is the number, LongName "Meeting room"
+      const name = [roomName, line && str(line.Name)].filter(Boolean).join(' ') || objectType || `${ifcType} #${expressID}`;
 
       const props = Object.assign({}, propsOf.get(expressID) || {});
       const typeInfo = typeOf.get(expressID);
@@ -164,6 +165,8 @@ function SGParseIfc(api, WebIFC, bytes, options, onProgress) {
       if (objectType) props['ObjectType'] = objectType;
       const mat = materialOf.get(expressID);
       if (mat) props['Material'] = mat;
+      const layers = materialOf.layers.get(expressID);
+      if (layers) props['Material layers'] = layers;
       if (line && line.PredefinedType && str(line.PredefinedType)) props['PredefinedType'] = str(line.PredefinedType);
 
       elements.push({
@@ -193,7 +196,10 @@ function SGParseIfc(api, WebIFC, bytes, options, onProgress) {
       triTotal += nIdx / 3;
       meshCount++;
       if (meshCount % 500 === 0) progress(`Decoded ${meshCount.toLocaleString()} elements...`);
-    });
+    };
+    api.StreamAllMeshes(modelID, readMesh);
+    // web-ifc leaves the rooms out. They are listed and compared like the rooms of a snapshot, and not drawn unless switched on.
+    try { if (idsOfType(api, modelID, WebIFC.IFCSPACE).length) api.StreamAllMeshesWithTypes(modelID, [WebIFC.IFCSPACE], readMesh); } catch (_) { /* rooms without a usable shape */ }
 
     let grids = [];
     try { grids = readGrids(api, WebIFC, modelID); } catch (_) { grids = []; }
@@ -269,8 +275,8 @@ function valueToString(v) {
     if ('value' in v) {
       const raw = v.value;
       if (typeof raw === 'boolean') return raw ? 'True' : 'False';
-      if (raw === '.T.' || raw === 'T') return 'True';
-      if (raw === '.F.' || raw === 'F') return 'False';
+      if (v.type !== 1 && (raw === '.T.' || raw === 'T')) return 'True'; // type 1 = text: a Mark "T" stays "T"
+      if (v.type !== 1 && (raw === '.F.' || raw === 'F')) return 'False';
       return raw == null ? '' : String(raw);
     }
     return '';
@@ -278,28 +284,42 @@ function valueToString(v) {
   return String(v);
 }
 
-/** Metres per file length unit (IFCSIUNIT LENGTHUNIT with its prefix, or a converted unit such as feet). */
-function lengthScale(api, WebIFC, modelID) {
+/** Metres per length unit, or radians per angle unit, of one IfcSIUnit / IfcConversionBasedUnit line; 0 = unknown. */
+function unitScale(api, modelID, u, depth = 0) {
   const prefixes = { EXA: 1e18, PETA: 1e15, TERA: 1e12, GIGA: 1e9, MEGA: 1e6, KILO: 1e3, HECTO: 1e2, DECA: 10, DECI: 0.1, CENTI: 0.01, MILLI: 0.001, MICRO: 1e-6 };
-  for (const id of idsOfType(api, modelID, WebIFC.IFCSIUNIT)) {
-    const u = getLine(api, modelID, id);
-    if (!u || str(u.UnitType) !== 'LENGTHUNIT') continue;
-    const p = str(u.Prefix);
-    return p && prefixes[p] ? prefixes[p] : 1;
+  if (!u || depth > 3) return 0;
+  if (u.ConversionFactor) {
+    const f = getLine(api, modelID, refId(u.ConversionFactor)); // e.g. FOOT = 0.3048 x METRE
+    const n = f ? Number(str(f.ValueComponent)) * unitScale(api, modelID, getLine(api, modelID, refId(f.UnitComponent)), depth + 1) : 0;
+    if (n > 0) return n;
   }
-  for (const id of idsOfType(api, modelID, WebIFC.IFCCONVERSIONBASEDUNIT)) {
-    const u = getLine(api, modelID, id);
-    if (u && str(u.UnitType) === 'LENGTHUNIT') return /foot|feet/i.test(str(u.Name)) ? 0.3048 : /inch/i.test(str(u.Name)) ? 0.0254 : 0.001;
-  }
-  return 0.001;
+  const name = str(u.Name);
+  if (/METRE|RADIAN/i.test(name)) return prefixes[str(u.Prefix)] || 1;
+  return /foot|feet/i.test(name) ? 0.3048 : /inch/i.test(name) ? 0.0254 : /degree/i.test(name) ? Math.PI / 180 : 0;
 }
 
 /**
- * Grid lines in IFC world millimetres: [{ tag, x0, y0, x1, y1 }]. Used to describe a location as
- * "E-2" like a clash report.
+ * Metres per file length unit ('LENGTHUNIT') or radians per file angle unit ('PLANEANGLEUNIT'). The project says which unit
+ * the file uses: a file in feet also holds the metre, as the base of the foot.
+ */
+function fileUnit(api, WebIFC, modelID, kind) {
+  const ofKind = (id) => { const u = getLine(api, modelID, id); return u && str(u.UnitType) === kind ? unitScale(api, modelID, u) : 0; };
+  for (const pid of idsOfType(api, modelID, WebIFC.IFCPROJECT)) {
+    const set = getLine(api, modelID, refId(getLine(api, modelID, pid)?.UnitsInContext));
+    for (const r of asList(set?.Units)) { const n = ofKind(refId(r)); if (n) return n; }
+  }
+  // no units on the project: the first unit of that kind in the file
+  for (const type of [WebIFC.IFCCONVERSIONBASEDUNIT, WebIFC.IFCSIUNIT]) for (const id of idsOfType(api, modelID, type)) { const n = ofKind(id); if (n) return n; }
+  return kind === 'LENGTHUNIT' ? 0.001 : 1;
+}
+
+/**
+ * Grid lines in IFC world millimetres: [{ tag, x0, y0, x1, y1, part? }], see grid-label.js. Used to describe a location as
+ * "E-2" like a clash report. A curved axis comes as short pieces with the same `part`.
  */
 function readGrids(api, WebIFC, modelID) {
-  const scale = lengthScale(api, WebIFC, modelID) * 1000;
+  const scale = fileUnit(api, WebIFC, modelID, 'LENGTHUNIT') * 1000;
+  const rad = fileUnit(api, WebIFC, modelID, 'PLANEANGLEUNIT');
   const num = (v) => (v && typeof v === 'object' && 'value' in v ? Number(v.value) : Number(v));
   const coords = (id) => { const p = getLine(api, modelID, id); return p ? asList(p.Coordinates || p.DirectionRatios).map(num) : [0, 0, 0]; };
   const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
@@ -327,7 +347,58 @@ function readGrids(api, WebIFC, modelID) {
     cache.set(id, m);
     return m;
   };
+  const arc = (cx, cy, r, from, sweep) => { // points along an arc, a piece every 5 degrees
+    const n = Math.max(2, Math.ceil(Math.abs(sweep) / (Math.PI / 36)));
+    return Array.from({ length: n + 1 }, (_, i) => [cx + r * Math.cos(from + sweep * i / n), cy + r * Math.sin(from + sweep * i / n), 0]);
+  };
+  const TURN = 2 * Math.PI, turn = (a) => ((a % TURN) + TURN) % TURN;
+  const arcOf3 = (p, q, r) => { // through three points; null when they are in line
+    const d = 2 * (p[0] * (q[1] - r[1]) + q[0] * (r[1] - p[1]) + r[0] * (p[1] - q[1]));
+    const size = Math.hypot(r[0] - p[0], r[1] - p[1]);
+    if (Math.abs(d) < 1e-9 * size * size || !size) return null;
+    const s2 = (a) => a[0] * a[0] + a[1] * a[1];
+    const cx = (s2(p) * (q[1] - r[1]) + s2(q) * (r[1] - p[1]) + s2(r) * (p[1] - q[1])) / d, cy = (s2(p) * (r[0] - q[0]) + s2(q) * (p[0] - r[0]) + s2(r) * (q[0] - p[0])) / d;
+    const at = (a) => Math.atan2(a[1] - cy, a[0] - cx), from = at(p), end = turn(at(r) - from);
+    return arc(cx, cy, Math.hypot(p[0] - cx, p[1] - cy), from, turn(at(q) - from) <= end ? end : end - TURN);
+  };
+  /** { pts, curved } of an axis: IfcPolyline, IfcIndexedPolyCurve (IFC4) or a trimmed line / circle; null = another curve. */
+  const axisPoints = (c) => {
+    if (!c) return null;
+    if (c.BasisCurve) {
+      const base = getLine(api, modelID, refId(c.BasisCurve));
+      const ends = [c.Trim1, c.Trim2].map((t) => {
+        const o = { p: null, v: null };
+        for (const x of asList(t)) { if (x && x.type === 5) o.p = coords(refId(x)); else if (x != null) o.v = num(x); }
+        return o;
+      });
+      if (!base) return null;
+      if (base.Radius) {
+        const m = axis2(refId(base.Position)), r = num(base.Radius), x0 = Math.atan2(m.x[1], m.x[0]);
+        const at = (e) => (e.v != null ? x0 + e.v * rad : e.p ? Math.atan2(e.p[1] - m.o[1], e.p[0] - m.o[0]) : null);
+        const a = at(ends[0]), b = at(ends[1]);
+        if (a == null || b == null) return null;
+        const fwd = str(c.SenseAgreement) !== 'false';
+        return { pts: arc(m.o[0], m.o[1], r, a, fwd ? turn(b - a) || TURN : -(turn(a - b) || TURN)), curved: true };
+      }
+      if (base.Pnt) {
+        const o = coords(refId(base.Pnt)), v = getLine(api, modelID, refId(base.Dir)), d = v ? norm(coords(refId(v.Orientation)).concat([0, 0]).slice(0, 3)) : null, len = v ? num(v.Magnitude) : 0;
+        const pts = ends.map((e) => e.p || (d && e.v != null ? [0, 1, 2].map((k) => (o[k] || 0) + d[k] * len * e.v) : null));
+        return pts[0] && pts[1] ? { pts } : null;
+      }
+      return null;
+    }
+    if (!Array.isArray(c.Points)) {
+      const all = asList(getLine(api, modelID, refId(c.Points))?.CoordList).map((p) => asList(p).map(num));
+      const segs = asList(c.Segments).map((g) => asList(g && g.value).map((i) => all[Number(i) - 1]).filter(Boolean));
+      if (!segs.length) return { pts: all, curved: all.length > 2 };
+      const pts = [];
+      for (const g of segs) pts.push(...((g.length === 3 && arcOf3(...g)) || g));
+      return { pts, curved: pts.length > 2 };
+    }
+    return { pts: c.Points.map((p) => coords(refId(p))) };
+  };
   const out = [];
+  let part = 0;
   for (const gid of idsOfType(api, modelID, WebIFC.IFCGRID)) {
     const g = getLine(api, modelID, gid);
     if (!g) continue;
@@ -336,11 +407,15 @@ function readGrids(api, WebIFC, modelID) {
       for (const ref of asList(list)) {
         const ax = getLine(api, modelID, refId(ref));
         if (!ax) continue;
-        const curve = getLine(api, modelID, refId(ax.AxisCurve));
-        const pts = curve ? asList(curve.Points).map((p) => coords(refId(p))) : [];
-        if (pts.length < 2) continue;
-        const a = apply(m, pts[0]), b = apply(m, pts[pts.length - 1]);
-        out.push({ tag: str(ax.AxisTag), x0: a[0] * scale, y0: a[1] * scale, x1: b[0] * scale, y1: b[1] * scale });
+        const line = axisPoints(getLine(api, modelID, refId(ax.AxisCurve)));
+        if (!line || line.pts.length < 2) continue;
+        const pts = (line.curved ? line.pts : [line.pts[0], line.pts[line.pts.length - 1]]).map((p) => apply(m, p));
+        if (line.curved) part++;
+        for (let i = 1; i < pts.length; i++) {
+          const [a, b] = [pts[i - 1], pts[i]];
+          if (a[0] === b[0] && a[1] === b[1]) continue;
+          out.push({ tag: str(ax.AxisTag), x0: a[0] * scale, y0: a[1] * scale, x1: b[0] * scale, y1: b[1] * scale, ...(line.curved ? { part } : null) });
+        }
       }
     }
   }
@@ -354,11 +429,25 @@ function buildStoreyMap(api, WebIFC, modelID) {
     if (st) storeyName.set(sid, str(st.Name) || str(st.LongName) || `Storey #${sid}`);
   }
 
+  // Parts of an aggregate (stair flights of a stair, panels of a curtain wall, rooms of a storey...)
+  const children = [], parentOf = new Map();
+  for (const rid of idsOfType(api, modelID, WebIFC.IFCRELAGGREGATES)) {
+    const rel = getLine(api, modelID, rid);
+    if (!rel) continue;
+    const parent = refId(rel.RelatingObject);
+    for (const r of asList(rel.RelatedObjects)) { children.push([parent, refId(r)]); parentOf.set(refId(r), parent); }
+  }
+  /** The storey a spatial element is, or is in (a room of the storey). */
+  const storeyAt = (id) => {
+    for (let n = 0; id && n < 20; n++, id = parentOf.get(id)) if (storeyName.has(id)) return storeyName.get(id);
+    return '';
+  };
+
   const of = new Map();
   for (const rid of idsOfType(api, modelID, WebIFC.IFCRELCONTAINEDINSPATIALSTRUCTURE)) {
     const rel = getLine(api, modelID, rid);
     if (!rel) continue;
-    const name = storeyName.get(refId(rel.RelatingStructure));
+    const name = storeyAt(refId(rel.RelatingStructure));
     if (!name) continue;
     for (const r of asList(rel.RelatedElements)) {
       const id = refId(r);
@@ -366,14 +455,8 @@ function buildStoreyMap(api, WebIFC, modelID) {
     }
   }
 
-  // Parts of an aggregate (stair flights of a stair, panels of a curtain wall...) inherit its storey
-  const children = [];
-  for (const rid of idsOfType(api, modelID, WebIFC.IFCRELAGGREGATES)) {
-    const rel = getLine(api, modelID, rid);
-    if (!rel) continue;
-    const parent = refId(rel.RelatingObject);
-    for (const r of asList(rel.RelatedObjects)) children.push([parent, refId(r)]);
-  }
+  // the parts inherit the storey
+  for (const id of storeyName.keys()) if (!of.has(id)) of.set(id, storeyName.get(id));
   for (let pass = 0; pass < 4; pass++) {
     let changed = false;
     for (const [p, c] of children) {
@@ -457,7 +540,9 @@ function buildTypeMap(api, WebIFC, modelID, includeTypeProps) {
 
 function buildMaterialMap(api, WebIFC, modelID) {
   const of = new Map();
-  const nameCache = new Map();
+  of.layers = new Map(); // element -> its layers, when the layer set has a name of its own: "Material" shows only that name
+  const nameCache = new Map(), layersOf = new Map();
+  const mm = fileUnit(api, WebIFC, modelID, 'LENGTHUNIT') * 1000; // thicknesses are shown in mm, whatever the unit of the file
 
   const materialName = (id, depth = 0) => {
     if (!id || depth > 4) return '';
@@ -467,13 +552,14 @@ function buildMaterialMap(api, WebIFC, modelID) {
     if (m) {
       if (m.ForLayerSet) name = materialName(refId(m.ForLayerSet), depth + 1);            // LayerSetUsage
       else if (m.MaterialLayers) {                                                        // LayerSet
-        name = str(m.LayerSetName) ||
-          m.MaterialLayers.map((l) => {
-            const layer = getLine(api, modelID, refId(l));
-            const mat = layer ? materialName(refId(layer.Material), depth + 1) : '';
-            const t = layer && layer.LayerThickness ? Number(str(layer.LayerThickness)) : null;
-            return t != null && !Number.isNaN(t) ? `${mat} ${Math.round(t)}` : mat;
-          }).join(' | ');
+        const layers = m.MaterialLayers.map((l) => {
+          const layer = getLine(api, modelID, refId(l));
+          const mat = layer ? materialName(refId(layer.Material), depth + 1) : '';
+          const t = layer && layer.LayerThickness ? Number(str(layer.LayerThickness)) : null;
+          return t != null && !Number.isNaN(t) ? `${mat} ${Math.round(t * mm * 10) / 10}` : mat;
+        }).join(' | ');
+        name = str(m.LayerSetName) || layers;
+        if (name !== layers) layersOf.set(id, layers);
       } else if (m.Materials) name = m.Materials.map((x) => materialName(refId(x), depth + 1)).join(' | '); // List
       else if (m.ForProfileSet) name = materialName(refId(m.ForProfileSet), depth + 1);
       else if (m.MaterialProfiles) name = str(m.Name) || m.MaterialProfiles.map((p) => {
@@ -493,11 +579,14 @@ function buildMaterialMap(api, WebIFC, modelID) {
   for (const rid of idsOfType(api, modelID, WebIFC.IFCRELASSOCIATESMATERIAL)) {
     const rel = getLine(api, modelID, rid);
     if (!rel) continue;
-    const name = materialName(refId(rel.RelatingMaterial));
+    const mid = refId(rel.RelatingMaterial), name = materialName(mid);
     if (!name) continue;
+    const layers = layersOf.get(mid) || layersOf.get(refId(getLine(api, modelID, mid)?.ForLayerSet));
     for (const r of asList(rel.RelatedObjects)) {
       const id = refId(r);
-      if (id) of.set(id, name);
+      if (!id) continue;
+      of.set(id, name);
+      if (layers) of.layers.set(id, layers);
     }
   }
   return of;

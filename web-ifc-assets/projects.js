@@ -6,6 +6,7 @@
 //
 // Pure helpers (groupSnapshots, readHeader, ...) have no DOM and are tested in Node.
 
+import { finder } from './text-find.js';
 import { previousOf, fmtTaken } from './snapshot.js';
 import { scanUnits, versionsFor } from './compare-scope.js';
 
@@ -129,17 +130,17 @@ export function sortProjects(list, by) {
 
 /** Text search over project, model, version label / note / author / date. Returns a filtered deep copy. */
 export function filterProjects(list, q) {
-  const words = low(q).split(/\s+/).filter(Boolean);
+  const words = low(q).split(/\s+/).filter(Boolean).map(finder);
   if (!words.length) return list;
-  const hit = (txt) => words.every((w) => txt.includes(w));
+  const hit = (txt) => words.every((has) => has(txt));
   const out = [];
   for (const P of list) {
-    const pt = low(P.label + ' ' + P.note);
+    const pt = P.label + ' ' + P.note;
     const models = [];
     for (const M of P.models) {
-      const mt = pt + ' ' + low(M.label + ' ' + M.note + ' ' + M.path);
+      const mt = pt + ' ' + [M.label, M.note, M.path].join(' ');
       if (hit(mt)) { models.push(M); continue; }
-      const vs = M.versions.filter((v) => hit(mt + ' ' + low([v.label, v.note, v.takenBy, fmtWhen(v.takenAt), v.trigger, v.name].join(' '))));
+      const vs = M.versions.filter((v) => hit(mt + ' ' + [v.label, v.note, v.takenBy, fmtWhen(v.takenAt), v.trigger, v.name].join(' ')));
       if (vs.length) models.push({ ...M, versions: vs });
     }
     if (models.length) out.push({ ...P, models });
@@ -232,7 +233,8 @@ const CSS = `
 #snapMgr .sp { flex: 1; }
 #snapMgr .smBody { flex: 1; display: grid; grid-template-columns: 250px 270px 1fr; min-height: 0; }
 #snapMgr .smBody.scoped { grid-template-columns: 250px 1fr; }
-@media (max-width: 1180px) { #snapMgr .smBody { grid-template-columns: 180px 190px 1fr; } #snapMgr .smBody.scoped { grid-template-columns: 180px 1fr; } }
+@media (max-width: 1180px), (max-height: 760px) { #snapMgr #smModels { display: flex; flex-direction: column; } #snapMgr #smModels > * { flex: none; } #snapMgr #smModels > .team { order: 2; } } /* the models first: the team box fills a small window */
+@media (max-width: 1180px) { #snapMgr .smHd input[type=search] { width: 150px; } #snapMgr #smNote { width: 130px !important; } #snapMgr .smBody { grid-template-columns: 180px 190px 1fr; } #snapMgr .smBody.scoped { grid-template-columns: 180px 1fr; } }
 #snapMgr tr[data-rel] > td:last-child { position: sticky; right: 0; background: var(--sm-panel); } /* Delete / Keep stay in sight when the table is wider than the window */
 #snapMgr .scBar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--sm-line); background: var(--sm-alt); flex-wrap: wrap; }
 #snapMgr .n { color: var(--muted); font-size: 12px; }
@@ -420,6 +422,7 @@ export function createSnapshotManager(o) {
       await o.chooseScope(specs, (stage, detail) => setLoad({ pct: null, stage, detail }));
       setLoad(null);
       close();
+      keepLast({ k: 'scope', pk: P.key, scope: S.scope, date: S.scopeDate, own: Object.fromEntries(rows.map((r) => [r.id, { a: r.a.rel, b: r.b.rel }])), label: `${P.label}: compare of ${rows.length} model${rows.length === 1 ? '' : 's'}` });
     } catch (err) {
       setLoad(null);
       o.toast('Could not compare: ' + String(err && err.message || err), 'error', 9000);
@@ -680,6 +683,7 @@ export function createSnapshotManager(o) {
         if (!S.catalogError) S.catalog = data.catalog || {}; // not readable now: keep the names that were read before
         S.current = data.current || (data.document ? { title: data.document } : null);
         S.dir = data.dir || '';
+        S.settingsError = data.settingsError || '';
         S.document = data.document || '';
         // add-in older than 2.8: no rel, the file is found by model + name
         for (const it of S.items) if (!it.rel) it.rel = (it.model || '') + '/' + it.name;
@@ -813,7 +817,42 @@ export function createSnapshotManager(o) {
     }
     setLoad(null);
     close();
-    if (!o.isView()) o.runCompare();
+    const { A, B } = S.pick, view = o.isView();
+    keepLast(view ? { k: 'view', pk: B?.projectKey, mk: B?.modelKey, rels: [B?.rel], label: B?.label } : { k: 'compare', pk: B?.projectKey, mk: B?.modelKey, rels: [A?.rel, B?.rel], label: `${A?.label || ''} → #${B?.v.no} ${fmtWhen(B?.v.takenAt)}` });
+    if (!view) o.runCompare();
+  }
+
+  // ---------------------------------------------------------------- what was open last, to open it again after the page was closed or reloaded
+  const LAST = 'mc.last.v1';
+  function keepLast(x) {
+    if (S.source === 'bridge' && x.pk) jset(LAST, x); else { try { localStorage.removeItem(LAST); } catch (_) { /* ignore */ } } // a folder cannot be read again without asking
+    o.onLast?.();
+  }
+  const last = () => { const x = jget(LAST, null); return x && x.k && x.label ? x : null; };
+  async function reopen() {
+    const x = last();
+    if (!x || S.loadProg) return;
+    const gone = (why) => o.toast(`${why} "${x.label}" could not be opened again.`, 'warn', 8000);
+    S.source = 'bridge'; S.q = ''; S.pk = x.pk; S.mk = x.mk || null;
+    root.classList.add('open');
+    S.edit = null; S.del = null;
+    document.addEventListener('keydown', onKey);
+    const wantView = x.k === 'view' || x.k === 'team';
+    if (wantView !== o.isView()) o.setMode(wantView ? 'view' : 'compare');
+    await load();
+    if (S.offline) { gone('Revit is not connected.'); return; }
+    const P = projects.find((p) => p.key === x.pk);
+    if (!P) { gone('The project is not in the list any more.'); return; }
+    S.pk = x.pk;
+    if (x.k === 'team') { await openTeam(P); return; }
+    if (x.k === 'scope') { S.scope = x.scope; S.scopeDate = x.date || ''; S.scopeOwn = x.own || {}; render(); await loadScope(); return; }
+    const M = P.models.find((m) => m.key === x.mk), v = (x.rels || []).map((rel) => M?.versions.find((y) => y.rel === rel));
+    if (!M || v.some((y) => !y)) { gone('A snapshot was deleted.'); return; }
+    S.scope = 'one'; S.mk = x.mk;
+    S.pick.A = S.pick.B = null;
+    await pick('B', M, v[v.length - 1]);
+    if (v.length === 2) await pick('A', M, v[0]);
+    await loadPicked();
   }
 
   const has3d = new Map(); // rel -> was the snapshot taken with 3D on (snapshots never change)
@@ -876,6 +915,7 @@ export function createSnapshotManager(o) {
       teamBadge();
       setLoad(null);
       close();
+      keepLast({ k: 'team', pk: P.key, label: `${P.label}: ${entries.length} models together` });
     } catch (err) {
       setLoad(null);
       o.toast('Could not open the team view: ' + String(err && err.message || err), 'error', 9000);
@@ -954,7 +994,7 @@ export function createSnapshotManager(o) {
           </div>
         </div>
         <table><thead><tr>${view ? '<th></th>' : '<th title="Old version">A</th><th title="New version">B</th>'}<th>#</th><th>Taken</th><th>Name / note</th><th>By</th><th>Elements</th><th title="How long the snapshot took in Revit, from start to file saved">Time</th><th></th></tr></thead><tbody>
-        ${M.versions.map((v) => {
+        ${(S.sort === 'oldest' ? M.versions.slice().reverse() : M.versions).map((v) => {
           const isA = S.pick.A?.rel === v.rel, isB = S.pick.B?.rel === v.rel;
           const ed = S.edit?.kind === 'snaps' && S.edit.key === v.rel;
           const del = S.del === v.rel;
@@ -983,6 +1023,7 @@ export function createSnapshotManager(o) {
     const scP = scoped ? scopeProject() : null, scRows = scP ? scopeRows(scP) : [], scOn = scRows.filter((r) => r.on);
     const scBytes = [...new Map(scOn.flatMap((r) => [r.a, r.b]).map((v) => [v.rel, v.size || 0])).values()].reduce((x, y) => x + y, 0);
     const canGo = view ? !!pB : scoped ? scOn.length > 0 : !!(pA && pB);
+    const reversed = !view && !scoped && !!pA && !!pB && Date.parse(pA.v.takenAt || '') > Date.parse(pB.v.takenAt || '');
     const scopeBar = view || !o.chooseScope ? '' : `<div class="scBar"><span class="n">Compare</span><span class="scSeg" role="group" aria-label="What to compare">${[['one', 'One model', 'Two versions of one model'], ['several', 'Several models', 'Tick the models: one discipline or several'], ['all', 'All (whole project)', 'Every model of the project, before and after']].map(([k, t, tip]) => `<button data-scope="${k}" class="${S.scope === k ? 'on' : ''}" aria-pressed="${S.scope === k}" title="${tip}">${t}</button>`).join('')}</span></div>`;
     root.innerHTML = `<div class="sm" role="dialog" aria-label="Snapshots">
       <div class="smHd">
@@ -996,6 +1037,7 @@ export function createSnapshotManager(o) {
         <button class="btn" id="smClose" title="Close (Esc)">✕</button>
       </div>
       ${S.source === 'bridge' && S.offline ? '<div class="smNote">Revit is not connected. Open Revit with the Model Compare add-in, or click <b>Open folder...</b> and choose the snapshot folder (Documents\\Model Compare\\Snapshots, or your shared folder).</div>' : ''}
+      ${S.source === 'bridge' && !S.offline && S.settingsError ? `<div class="smNote warn" style="white-space:pre-line">⚠ ${esc(S.settingsError)}</div>` : ''}
       ${S.loading ? '<div class="empty">Loading snapshots...</div>' : empty
         ? `<div class="empty">No snapshots yet. ${S.source === 'bridge' && !S.offline ? 'Click <b>Take snapshot now</b>, or use the Snapshot button in the Revit ribbon. Nothing is saved automatically.' : ''}</div>`
         : `${scopeBar}<div class="smBody${scoped ? ' scoped' : ''}">
@@ -1009,12 +1051,14 @@ export function createSnapshotManager(o) {
         ${view ? `<span class="chip b"><i>Open</i> ${pB ? esc(pB.label) : 'choose a version'}</span>`
           : scoped ? `<span class="n">${scOn.length ? `${fmtSize(scBytes)} of snapshots to read` : 'Nothing to compare yet'}</span>`
           : `<span class="chip a"><i>A</i> ${pA ? esc(pA.label) : 'old version'}</span><span class="chip b"><i>B</i> ${pB ? esc(pB.label) : 'new version'}</span>`}
+        ${reversed ? '<span class="n warn" role="status">A (old) was taken after B (new).</span><button class="btn" id="smSwap">Swap A and B</button>' : ''}
         <span class="sp"></span>
         ${!scoped && (pA || pB) ? '<button class="btn" id="smClear">Clear</button>' : ''}
         <button class="btn primary" id="smGo" ${canGo && !S.loadProg ? '' : 'disabled'}>${S.loadProg ? 'Loading…' : view ? 'Open' : scoped && scOn.length > 1 ? `Compare ${scOn.length} models` : 'Compare'}</button>
       </div>
     </div>`;
     bind(list, P, M);
+    o.onPaint?.();
   }
 
   function editHtml(label, note, hint, extra = '') {
@@ -1036,6 +1080,7 @@ export function createSnapshotManager(o) {
     $('smClose').onclick = close;
     $('smFolder').onclick = () => folderInput.click();
     if ($('smBridge')) $('smBridge').onclick = () => { S.source = 'bridge'; S.pick = { A: null, B: null }; load(); };
+    if ($('smSwap')) $('smSwap').onclick = () => { S.pick = { A: S.pick.B, B: S.pick.A }; render(); };
     if ($('smClear')) $('smClear').onclick = () => { S.pick = { A: null, B: null }; render(); };
     $('smGo').onclick = () => (!o.isView() && S.scope !== 'one' && o.chooseScope ? loadScope() : loadPicked());
     bindScope();
@@ -1197,7 +1242,7 @@ export function createSnapshotManager(o) {
     document.removeEventListener('keydown', onKey);
   }
   return {
-    open, close, state: S, reload: load, refresh: quietRefresh,
+    open, close, last, reopen, state: S, reload: load, refresh: quietRefresh,
     projects: () => sortProjects(projects, 'newest'), onData: (f) => dataListeners.add(f),
     openAt, show, people, savePeople, openFolder: () => { openAt(); folderInput.click(); }
   };

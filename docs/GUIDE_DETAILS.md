@@ -22,8 +22,8 @@ First time? Start with the [step-by-step guide with pictures](GUIDE.md).
 ## Where the buttons are
 Buttons that are used less often are inside menus. A menu closes with Esc or a click outside.
 - **Top row:** Compare / View / Clash, the files A and B, **Compare** (the arrow **▾** next to it has the Tolerance and **Several IFC files...**), **Snapshots**, **Jump to Revit**.
-- **Revit ▾:** connection status, Colorize Revit, Clear colours. **Export ▾:** Excel report, PDF report. **⋯:** Settings, Panel layout, Focus (H), show / hide the panels, light / dark theme.
-- **List:** click a count chip to show or hide that kind of change. **Filter ▾** opens the tree of models, disciplines, categories, types and levels.
+- **Revit ▾:** connection status, Colorize Revit, Clear colours. **Export ▾:** Excel report, PDF report. **⋯:** Settings, Help and shortcuts (key ?), Panel layout, Focus (H), show / hide the panels, light / dark theme.
+- **List:** click a counter to see only that kind of change, click it again to see all. Ctrl+Click adds or removes one kind. **Filter ▾** opens the tree of models, disciplines, categories, types and levels.
 - **Above the 3D view:** **3D view ▾** (3D, top, front, right, fit selection), Fit, Measure, **Detail**, **Cut ▾**, **Display ▾** (old position, unchanged elements, colours), **Views ▾**, undo / redo.
 
 ## Compare Revit versions with snapshots (no IFC export)
@@ -54,15 +54,15 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 
 ## View mode (one model, no compare)
 - Click **View** at the top left (next to **Compare**), then **Open IFC** (or drag & drop an .ifc file). The model is shown in its own colours.
-- **Filter ▾** in the left panel: a visibility tree like Dalux: Model (host and each link) > Discipline > Category > Type, plus Levels. Click the eye on any row to show or hide it; toggles stack, so you can show e.g. Pipes + Pipe Fittings + Ducts together. **Only** shows just that row, **All / None / Reset**, search, "Off: hidden" or "Off: ghost", and named **presets**. The choice is remembered per model. Helper categories (center lines, etc.) start hidden. The **Filters** tab works as in Compare mode.
+- **Filter ▾** in the left panel: a visibility tree like Dalux: Model (host and each link) > Discipline > Category > Type, plus Levels. Click the eye on any row to show or hide it; toggles stack, so you can show e.g. Pipes + Pipe Fittings + Ducts together. **Only** shows just that row, **All / None / Reset**, search, "Off: hidden" or "Off: ghost", and named **presets**. The choice is remembered per model. **Rooms and helper lines** start hidden. The **Filters** tab works as in Compare mode.
 - Click an element in 3D or in the list: the right panel shows its ElementId, GlobalId, type, storey, size and all property sets.
 - **Jump to Revit** (or key J) opens it in Revit. Tick **Auto jump** (bottom left) and every click jumps to Revit straight away.
 - Cut, Section Box, storey plan cut, Hide / Isolate, Measure and saved views all work. Click **Compare** to go back.
 
 ## Tick the changes you have reviewed
-- Compare: every change has a tick box. Below the list you see how many are reviewed. **✓ and next** (key R) ticks the selected change and goes to the next one that is not ticked; **Next ☐** goes there without ticking. Select several changes and tick one of them to tick them all.
-- **Hide** leaves the ticked changes out of the list. They stay in 3D.
-- The ticks are kept in this browser on this computer, they are not shared with colleagues. Open the same comparison again and they are still there. When an element changes once more in a later version, it is a new change without a tick. The Excel report has a column *Reviewed*.
+- Compare: every change has a tick box. Below the list you see how many are reviewed. **✓ and next** (key R) ticks the selected change and goes to the next one that is not ticked; **Skip** goes there without ticking. Select several changes and tick one of them to tick them all.
+- **Hide done** leaves the ticked changes out of the list. They stay in 3D.
+- The ticks are kept in this browser on this computer, they are not shared with colleagues. Open the same comparison again and they are still there, for one model and for the whole project. When an element changes once more in a later version, it is a new change without a tick. The Excel report has a column *Reviewed*.
 
 ## Unload a model to make the page lighter
 - **Models ▾** above the list (Compare, View, Team view) shows every open model. **Unload** takes its 3D shapes out of the memory; the model stays in the list with its elements, parameters, changes and issues. **Reload** brings it back, without Revit or the file.
@@ -86,7 +86,8 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 - The list is grouped: one group = one element of the first discipline and everything it hits, sorted by storey and grid. Filter by status, type, test, storey or text.
 - Click a group: the 3D view cuts a Section Box around it, Item 1 red, Item 2 green (see-through). **Jump to Revit** (key J) selects both elements in Revit and uses the same Section Box. Drag the orange handles to push or pull a side, ✥ to move the box, and ⟲ or **Reset box** to go back to the original clash box.
 - **Same model in two files:** when both disciplines hold the same linked model (snapshots taken with their links), it is counted once and a message says in which discipline. To test two disciplines cleanly, take each snapshot without the links of the other. A snapshot without 3D shapes borrows them from another open snapshot of the same model, otherwise its elements are boxes.
-- Status New / Active / Approved / Resolved, an assignee (discipline) and a comment are kept between runs (in this browser). Run again after the models are updated: a clash found again becomes Active, a clash that is gone becomes **Resolved** automatically.
+- In Details, set the status (New / Active / Approved / Resolved) and the discipline that has to solve it. They are kept between runs, in this browser. For a text, a person or a deadline click **+ New issue**.
+- Several groups at once: hold Ctrl or Shift and click them, then choose the status in Details. Run again after the models are updated: a clash found again becomes Active, a clash that is gone becomes **Resolved** automatically. The numbers of the groups stay the same.
 - **Export ▾ > Excel report** and **PDF report** (one block per group with a 3D picture) use the clashes shown in the list.
 - Keys: N / P next / previous group, F fit clash, J jump.
 
@@ -117,7 +118,7 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 
 ## Section Box handles
 - Every side of the Section Box has an orange round handle: drag it to push or pull that side. ✥ at the corner moves the whole box, ↻ turns it (snaps to 0° / 90°).
-- Choosing a storey in the **All storeys** list makes a plan cut just under the next floor, like Dalux: everything above is cut away, the storey and everything below stay visible. Choose **All storeys** again to see everything.
+- Choosing a storey in the **All storeys** list makes a plan cut just under the floor slab of the next storey, like Dalux: everything above is cut away, the storey and everything below stay visible. Click **Remove cut** to see everything again.
 
 ## Change locations and PDF report (Locations tab)
 - Changed elements that are close together (same storey, within 1 / 3 / 5 / 10 m) are grouped into locations L01, L02, ...
@@ -125,7 +126,7 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 - **Export ▾ > PDF report**: a summary page plus one page per location with a 3D picture, a plan picture and the list of changed elements. The file goes to your Downloads folder.
 
 ## Filters (left panel, Filters tab)
-- **Rule filters**: `parameter  operator  value` rules (=, ≠, contains, >, <, empty, ...), combined with AND / OR. Each filter can **Show only**, **Hide**, **Make transparent** or **Colour** the matching elements. Parameter names and values are suggested from the IFC files. Filters are saved in the browser and run top to bottom.
+- **Rule filters**: `parameter  operator  value` rules (=, ≠, contains, >, <, empty, ...), combined with AND / OR. Each filter can **Show only**, **Hide**, **Make transparent** or **Colour** the matching elements. Example: `Category` `=` `Doors`. Parameter names and values are suggested. Filters are saved in the browser and run top to bottom. Every project has the whole list and remembers which filters are on.
 - **Show / hide by value**: tick boxes for Storey, IFC class, Type and Material (numbers: all elements · changed).
 - **Right-click** an element in 3D or in the list: Hide, Show only, Hide/Show only the same type, Hide the same class, Select all of the type, Section Box around it, Jump. **Show all** resets everything.
 - Filters apply to the 3D view, the list, Select inside, box select and the Excel export.
@@ -133,10 +134,13 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 ## Keys and tips
 - ↓/↑ or N/P: next/previous element. Tick **Auto jump** to make Revit follow.
 - Ctrl+Click: multi-select. Shift+Click in the list: select a range. **Shift+drag** in 3D: box select (add Ctrl to add to the selection).
-- F: zoom to selection. Esc: clear selection.
+- F: zoom to selection. Esc: clear the selection and see the whole model. **?**: short help with all keys.
+- **Measure** (above the 3D view): click it, click two points. Esc stops.
+- **Summary** (tab on the right): changes counted by kind and storey.
+- Search works without accents.
 - **Revit ▾ > Colorize Revit** colours changed elements in the SG view (green added, orange geometry, purple parameters). **Clear colours** removes them.
-- **Export ▾ > Excel report**: summary, list of changes (GUID, ElementId, offsets) and parameter details A/B.
-- **⋯ > Settings**: parameters ignored when comparing (one regex per line; the **Noise** button in the Changes list proposes them), Section Box padding, colour on every Jump.
+- **Export ▾ > Excel report**: summary, list of changes (GUID, ElementId, **What changed**, offsets) and parameter details A/B.
+- **⋯ > Settings**: parameters ignored when comparing (one name per line, a part of the name is enough; the **Ignore...** button in the Changes list proposes them), Section Box padding, colour on every Jump.
 
 ## How elements are found in Revit
 1. By IFC GUID (IfcGUID parameter or the GUID Revit computes on export), in the open model and then in loaded links.

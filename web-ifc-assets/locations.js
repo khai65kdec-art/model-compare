@@ -1,7 +1,9 @@
 // Model Compare - change locations: changed elements grouped by storey and distance, with
 // one-click Section Box / Jump, and a PDF report (cover + one page per location with 3D pictures).
 import * as THREE from 'three';
-import { fileStamp } from './xlsx.js';
+import { fileStamp, baseName } from './xlsx.js';
+import { withFont } from './pdf-font.js';
+import { gridLabelAt } from './grid-label.js';
 
 export function createLocations(ctx) {
   const { state, clip, $, esc, fmtNum, toast, STATUS } = ctx;
@@ -11,16 +13,7 @@ export function createLocations(ctx) {
 
   function gridLabel(x, y) {
     const grids = state.sides.B.parsed?.grids?.length ? state.sides.B.parsed.grids : state.sides.A.parsed?.grids;
-    if (!grids || !grids.length) return '';
-    const info = grids.map((g) => {
-      const dx = g.x1 - g.x0, dy = g.y1 - g.y0, L = Math.hypot(dx, dy) || 1;
-      return { tag: g.tag, ux: dx / L, uy: dy / L, d: Math.abs((x - g.x0) * dy - (y - g.y0) * dx) / L };
-    }).sort((a, b) => a.d - b.d);
-    const a = info[0];
-    const b = info.find((g) => Math.abs(a.ux * g.uy - a.uy * g.ux) > 0.34);
-    if (!b) return a.tag;
-    const t = [a.tag, b.tag].sort((p, q) => (isNaN(Number(p)) ? 0 : 1) - (isNaN(Number(q)) ? 0 : 1));
-    return `${t[0]}-${t[1]}`;
+    return gridLabelAt(grids, x, y);
   }
   function gridOfBox(bb) { return gridLabel((bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2); }
   function where(l) { const g = gridOfBox(l.bb); return g ? `${g} : ${l.storey}` : l.storey; }
@@ -31,7 +24,7 @@ export function createLocations(ctx) {
     const idx = [];
     for (let i = 0; i < state.items.length; i++) {
       const it = state.items[i];
-      if (it.status === 'unchanged' || state.fx.hide[i] || state.modelOff?.[i]) continue;
+      if (it.status === 'unchanged' || !ctx.inList(i) || state.modelOff?.[i]) continue;
       idx.push(i);
     }
     // union-find over boxes closer than the gap, inside the same storey
@@ -113,14 +106,16 @@ export function createLocations(ctx) {
     const l = loc.list[n];
     if (!l) return;
     loc.current = n;
-    clip.box = ctx.bboxMmToScene(l.bb, new THREE.Box3()).expandByScalar(ctx.padMetres());
-    clip.boxRot = 0;
+    const t = ctx.turnedBox(l.items.map((i) => state.items[i])); // null: the building lies along the axes
+    clip.box = (t ? t.box : ctx.bboxMmToScene(l.bb, new THREE.Box3())).expandByScalar(ctx.padMetres());
+    clip.boxRot = t ? t.rot : 0;
     clip.boxOn = true;
     $('boxOn').checked = true;
     ctx.setSlidersFromBox();
     ctx.updateClipping();
-    if (opt.noSelect) ctx.selectItems([], -1, {}); else ctx.selectItems(l.items, l.items[0], {});
+    if (opt.noSelect) ctx.selectItems([], -1, {}); else ctx.selectItems(l.items, l.items[0], { place: true });
     ctx.fitBox(clip.box.clone(), opt.dir || 'iso');
+    if (!opt.noSelect) ctx.showWhole();
     render();
     const row = $('locList').querySelector(`[data-loc="${n}"]`);
     row?.scrollIntoView({ block: 'nearest' });
@@ -159,7 +154,7 @@ export function createLocations(ctx) {
     await loadScript(base + 'jspdf.plugin.autotable.min.js');
     const { jsPDF } = window.jspdf;
     const auto = window.autoTable?.default || window.autoTable || ((doc, o) => doc.autoTable(o));
-    pdfLib = { jsPDF, autoTable: auto };
+    pdfLib = await withFont({ jsPDF, autoTable: auto }, { normal: base + 'NotoSans-Regular.ttf', bold: base + 'NotoSans-Bold.ttf' });
     return pdfLib;
   }
 
@@ -175,14 +170,15 @@ export function createLocations(ctx) {
     if (it.status === 'replaced') parts.push(`Deleted and drawn again${it.oldTag ? ` (was ID ${it.oldTag})` : ''}`);
     if (it.status === 'mod_geom' || it.status === 'replaced') {
       const d = it.deltaMm;
-      const moved = d && d.dist > 0.5;
+      const moved = d && d.dist > 0.5 && it.change !== 'size' && it.change !== 'turned';
       if (moved) {
         const ax = [['X', d.x], ['Y', d.y], ['Z', d.z]].filter(([, v]) => Math.abs(v) >= 0.5).map(([k, v]) => `${k} ${v > 0 ? '+' : ''}${fmtNum(v)}`);
         parts.push(`Moved ${fmtNum(d.dist)} mm (${ax.join(', ')})`);
       }
       const r = it.geomReasons || [];
-      if (r.includes('bbox') && !moved) parts.push(`Size changed (${fmtNum(d?.bboxDiff || 0)} mm)`);
-      if (r.includes('area') || r.includes('volume') || r.includes('shape')) parts.push('Shape changed');
+      if (it.change === 'turned') parts.push('Turned in place');
+      else if (it.change === 'size' || it.change === 'both') parts.push(`Size changed (${fmtNum(it.sizeMm)} mm)`);
+      else if (r.includes('area') || r.includes('volume') || r.includes('shape')) parts.push('Shape changed');
     }
     if (it.changedKeys?.length) parts.push(`Parameters: ${it.changedKeys.slice(0, 6).join(', ')}${it.changedKeys.length > 6 ? ` +${it.changedKeys.length - 6}` : ''}`);
     return parts.join('\n') || 'Changed';
@@ -221,15 +217,16 @@ export function createLocations(ctx) {
     if (!loc.list.length) { toast('No change locations to export. Run a compare first.', 'warn'); return; }
     let lib;
     try { lib = await loadPdf(); } catch (e) { toast('Could not load the PDF library: ' + e.message, 'error'); return; }
-    const { jsPDF, autoTable } = lib;
+    const { newDoc, autoTable } = lib;
+    const MAXL = 300, list = loc.list.slice(0, MAXL), more = loc.list.length - list.length; // like the clash report
     const saved = {
       box: clip.box.clone(), boxOn: clip.boxOn, rot: clip.boxRot || 0,
       cam: ctx.camera.position.clone(), target: ctx.controls.target.clone(),
       sel: [...state.selected], primary: state.primary
     };
-    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const doc = newDoc({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     const W = 297, H = 210, M = 12;
-    const A = state.sides.A, B = state.sides.B;
+    const B = state.sides.B;
     const date = new Date().toLocaleString('en-GB');
 
     const footer = () => {
@@ -238,7 +235,7 @@ export function createLocations(ctx) {
         doc.setPage(p);
         doc.setFontSize(8);
         doc.setTextColor(120);
-        doc.text(`Model Compare · IFC · ${B.file?.name || ''}`, M, H - 6);
+        doc.text(`Model Compare · ${ctx.sideName('B')}`, M, H - 6);
         doc.text(`Page ${p} / ${n}`, W - M, H - 6, { align: 'right' });
       }
     };
@@ -250,14 +247,14 @@ export function createLocations(ctx) {
     doc.text('Change Report', M, 18);
     doc.setFontSize(10);
     doc.setTextColor(90);
-    doc.text(`${A.file?.name || 'A'} (old)  vs  ${B.file?.name || 'B'} (new)   ·   ${date}`, M, 25);
+    doc.text(`${ctx.openProject() ? ctx.openProject() + '   ·   ' : ''}${ctx.sideName('A')} (old)  vs  ${ctx.sideName('B')} (new)   ·   ${date}${more ? `   ·   first ${list.length} of ${fmtNum(loc.list.length)} locations` : ''}`, M, 25);
     const c = { added: 0, deleted: 0, mod_geom: 0, replaced: 0, mod_param: 0 };
-    for (const l of loc.list) for (const k in c) c[k] += l.counts[k];
+    for (const l of list) for (const k in c) c[k] += l.counts[k];
     const total = c.added + c.deleted + c.mod_geom + c.replaced + c.mod_param;
     autoTable(doc, {
       startY: 29, margin: { left: M }, tableWidth: 170, theme: 'grid',
       head: [['Tolerance', 'Locations', 'Changes', 'Added', 'Deleted', 'Geometry', 'Replaced', 'Parameters']],
-      body: [[`${$('tolerance').value} mm`, fmtNum(loc.list.length), fmtNum(total), fmtNum(c.added), fmtNum(c.deleted), fmtNum(c.mod_geom), fmtNum(c.replaced), fmtNum(c.mod_param)]],
+      body: [[`${$('tolerance').value} mm`, fmtNum(list.length), fmtNum(total), fmtNum(c.added), fmtNum(c.deleted), fmtNum(c.mod_geom), fmtNum(c.replaced), fmtNum(c.mod_param)]],
       styles: { fontSize: 9, halign: 'center' }, headStyles: { fillColor: [51, 65, 85] }
     });
 
@@ -266,8 +263,8 @@ export function createLocations(ctx) {
     const shotW = 640, shotH = 480;
     const imgs = [];
     try {
-      for (let n = 0; n < loc.list.length; n++) {
-        $('busyA').textContent = `Picture ${n + 1} of ${loc.list.length}`;
+      for (let n = 0; n < list.length; n++) {
+        $('busyA').textContent = `Picture ${n + 1} of ${list.length}`;
         await new Promise((r) => setTimeout(r, 0));
         show(n, { dir: 'iso', noSelect: true });
         ctx.applyVisuals();
@@ -280,7 +277,7 @@ export function createLocations(ctx) {
       let y = doc.lastAutoTable.finalY + 6;
       // One table per location: its head (picture + location, then column titles) is repeated
       // when the table continues on the next page, so no element line is ever shown without them.
-      loc.list.forEach((l, n) => {
+      list.forEach((l, n) => {
         const k = l.counts;
         const sum = [k.added && `${k.added} added`, k.deleted && `${k.deleted} deleted`, k.mod_geom && `${k.mod_geom} geometry`, k.replaced && `${k.replaced} replaced`, k.mod_param && `${k.mod_param} parameters`].filter(Boolean).join(' · ');
         if (y + LOC_H + 6 + 12 > H - 12) { doc.addPage(); y = M; }
@@ -333,8 +330,8 @@ export function createLocations(ctx) {
       });
       footer();
       const stamp = fileStamp();
-      doc.save(`Model_Compare_Locations_${(B.file?.name || 'model').replace(/\.ifc$/i, '')}_${stamp}.pdf`);
-      toast(`PDF report with ${loc.list.length} locations saved to your Downloads folder.`, 'success', 6000);
+      doc.save(`Model_Compare_Locations_${baseName(B.snapRaw?.model?.title || B.file?.name)}_${stamp}.pdf`);
+      toast(`PDF report with ${list.length} locations saved to your Downloads folder.${more ? ` ${fmtNum(more)} more locations are not in it: hide what you do not need, or use the Excel export for the full list.` : ''}`, more ? 'warn' : 'success', more ? 12000 : 6000);
     } catch (e) {
       toast('PDF error: ' + e.message, 'error', 10000);
     } finally {
@@ -355,5 +352,5 @@ export function createLocations(ctx) {
 
   bind();
   render();
-  return { build, render, show, exportPdf, gridOfBox };
+  return { build, render, show, exportPdf, gridOfBox, changeText };
 }

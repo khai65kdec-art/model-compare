@@ -409,6 +409,117 @@ function depthOf(TA, TB, boxDepth) {
 
 const MAX_TRI_TESTS = 4e6;
 
+/** Closed solid, and how much of the box along its own directions it fills (a straight box or pipe: most of it; a bend: little). */
+function solidity(T) {
+  if (T.solid !== undefined) return T.solid;
+  const { n, t } = T, sum = [0, 0, 0], lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  let vol = 0, area = 0;
+  const [ox, oy, oz] = t;
+  for (let o = 0; o < n * 9; o += 9) {
+    sub(e1, t, o + 3, t, o); sub(e2, t, o + 6, t, o); cross(n1, e1, e2);
+    area += Math.hypot(n1[0], n1[1], n1[2]);
+    for (let k = 0; k < 3; k++) sum[k] += n1[k];
+    vol += (n1[0] * (t[o] - ox) + n1[1] * (t[o + 1] - oy) + n1[2] * (t[o + 2] - oz)) / 6;
+    for (let c = 0; c < 9; c++) { const v = t[o + c], k = c % 3; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
+  }
+  if (!(Math.hypot(sum[0], sum[1], sum[2]) <= 1e-3 * area)) return (T.solid = -1); // open: "inside" means nothing
+  let box = (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
+  const ax = ownAxes(T);
+  if (ax?.length === 3) box = Math.min(box, ax.reduce((p, d) => { const [a, b] = extent(T, d); return p * (b - a); }, 1));
+  return (T.solid = box > 0 ? Math.min(1, Math.abs(vol) / box) : -1);
+}
+/** Where edge PQ goes through triangle o of t; adds the point to out. */
+function pierce(p, i, j, t, o, out) {
+  sub(e1, t, o + 3, t, o); sub(e2, t, o + 6, t, o); cross(n1, e1, e2);
+  const a = n1[0] * (p[i] - t[o]) + n1[1] * (p[i + 1] - t[o + 1]) + n1[2] * (p[i + 2] - t[o + 2]);
+  const b = n1[0] * (p[j] - t[o]) + n1[1] * (p[j + 1] - t[o + 1]) + n1[2] * (p[j + 2] - t[o + 2]);
+  if (a * b > 0 || a === b) return;
+  const f = a / (a - b), x = p[i] + f * (p[j] - p[i]), y = p[i + 1] + f * (p[j + 1] - p[i + 1]), z = p[i + 2] + f * (p[j + 2] - p[i + 2]);
+  closestOnTri(x, y, z, t, o);
+  if (Math.abs(cp[0] - x) + Math.abs(cp[1] - y) + Math.abs(cp[2] - z) < 1e-6) out.push(x, y, z);
+}
+/**
+ * The depth of a clash with a bent or L-shaped element. The boxes of a bend and a column overlap by the size of the column
+ * although the bend only grazes it. So the common part of the two solids is measured itself: its corners are the corners of
+ * one inside the other and the points where an edge of one goes through a face of the other. Its smallest width, over the
+ * directions of the faces that meet, is the depth.
+ * @returns depth in metres, or Infinity when it cannot be told for sure (the caller keeps the larger value)
+ */
+function commonDepth(TA, TB, la, lb, R) {
+  if (solidity(TA) < 0 || solidity(TB) < 0 || Math.min(TA.solid, TB.solid) >= 0.7) return Infinity;
+  const pts = [], dirs = [[1, 0, 0], [0, 1, 0], [0, 0, 1], ...(ownAxes(TA) || []), ...(ownAxes(TB) || [])];
+  const face = (T, o) => { sub(e1, T.t, o + 3, T.t, o); sub(e2, T.t, o + 6, T.t, o); cross(n1, e1, e2); return unit(n1); };
+  const addDir = (d) => { if (dirs.length < 200 && !dirs.some((x) => Math.abs(x[0] * d[0] + x[1] * d[1] + x[2] * d[2]) > 0.9998)) dirs.push(d); };
+  const grid = gridOf(TB, lb, R, 1e-6);
+  let tests = 0, flush = false;
+  for (const f of la) {
+    const b = f * 6, o = f * 9;
+    let nf = null;
+    grid.query(TA.bx[b], TA.bx[b + 1], TA.bx[b + 2], TA.bx[b + 3], TA.bx[b + 4], TA.bx[b + 5], (g) => {
+      const q = g * 9, before = pts.length;
+      tests++;
+      for (const [i, j] of [[0, 3], [3, 6], [6, 0]]) { pierce(TA.t, o + i, o + j, TB.t, q, pts); pierce(TB.t, q + i, q + j, TA.t, o, pts); }
+      nf ||= face(TA, o);
+      const ng = face(TB, q);
+      if (Math.abs(nf[0] * ng[0] + nf[1] * ng[1] + nf[2] * ng[2]) > 1 - 1e-9 && Math.abs(nf[0] * (TB.t[q] - TA.t[o]) + nf[1] * (TB.t[q + 1] - TA.t[o + 1]) + nf[2] * (TB.t[q + 2] - TA.t[o + 2])) < 1e-5) flush = true;
+      if (pts.length > before) { addDir(nf); addDir(ng); }
+      return flush || tests > 2e5;
+    });
+    if (flush || tests > 2e5) return Infinity; // faces in one plane: their common corners are not found this way
+  }
+  for (const [T, list, O] of [[TA, la, TB], [TB, lb, TA]]) {
+    const done = new Set();
+    for (const f of list) for (let c = 0; c < 3; c++) {
+      const o = f * 9 + c * 3, x = T.t[o], y = T.t[o + 1], z = T.t[o + 2];
+      if (x < R[0] || x > R[3] || y < R[1] || y > R[4] || z < R[2] || z > R[5]) continue;
+      const k = `${x},${y},${z}`;
+      if (done.has(k)) continue;
+      done.add(k);
+      if (done.size * O.n > 2e7) return Infinity;
+      if (pointInside(x + 1.1e-7, y + 1.3e-7, z + 1.7e-7, O)) pts.push(x, y, z);
+    }
+  }
+  if (pts.length < 12) return Infinity; // no solid has fewer than four corners
+  let depth = Infinity;
+  for (const d of dirs) {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < pts.length; i += 3) { const v = pts[i] * d[0] + pts[i + 1] * d[1] + pts[i + 2] * d[2]; if (v < lo) lo = v; if (v > hi) hi = v; }
+    depth = Math.min(depth, hi - lo);
+  }
+  return depth;
+}
+
+
+const EDGES = [[0, 3], [3, 6], [6, 0]];
+const MAX_HITS = 5000;
+
+/** Is the point in the solid, or on its surface (2 mm)? */
+function inOrOn(x, y, z, T) {
+  if (pointInside(x + 1.234e-5, y + 2.345e-5, z + 3.456e-5, T)) return true;
+  const { bx, t, n } = T, e = 0.002;
+  for (let f = 0, b = 0; f < n; f++, b += 6) {
+    if (x < bx[b] - e || y < bx[b + 1] - e || z < bx[b + 2] - e || x > bx[b + 3] + e || y > bx[b + 4] + e || z > bx[b + 5] + e) continue;
+    closestOnTri(x, y, z, t, f * 9);
+    if (Math.hypot(cp[0] - x, cp[1] - y, cp[2] - z) <= e) return true;
+  }
+  return false;
+}
+/**
+ * The place of a clash: the middle of where the two surfaces cross, for a pipe through a wall the middle of the hole. When
+ * that is not in both elements (they meet in two places, or around a corner), the crossing nearest to it.
+ * It was the mean of the triangles that touch: half a duct away for a long duct that only ends in the wall.
+ */
+function crossingPoint(pts, TA, TB) {
+  if (!pts.length) return null;
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < pts.length; i++) { const k = i % 3, v = pts[i]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
+  const m = [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2);
+  if (inOrOn(...m, TA) && inOrOn(...m, TB)) return m;
+  let best = Infinity, at = 0;
+  for (let i = 0; i < pts.length; i += 3) { const d = (pts[i] - m[0]) ** 2 + (pts[i + 1] - m[1]) ** 2 + (pts[i + 2] - m[2]) ** 2; if (d < best) { best = d; at = i; } }
+  return pts.slice(at, at + 3);
+}
+
 /**
  * Hard clash between two elements. Returns null or { depth (m), point [x,y,z] }.
  * depth ~ smallest extent of the overlap of the two elements (see depthOf): a pipe through a wall gives the
@@ -422,7 +533,8 @@ function hardPair(ma, ea, mb, eb) {
   const la = trisIn(TA, R, 1e-6), lb = trisIn(TB, R, 1e-6);
   if (la.length && lb.length) {
     const grid = gridOf(TB, lb, R, 1e-6);
-    let sx = 0, sy = 0, sz = 0, hits = 0, tests = 0;
+    const pts = []; // where the surfaces really cross
+    let hits = 0, tests = 0;
     for (const f of la) {
       const b = f * 6;
       grid.query(TA.bx[b], TA.bx[b + 1], TA.bx[b + 2], TA.bx[b + 3], TA.bx[b + 4], TA.bx[b + 5], (g) => {
@@ -430,16 +542,19 @@ function hardPair(ma, ea, mb, eb) {
         if (TB.bx[gb] > TA.bx[b + 3] || TB.bx[gb + 3] < TA.bx[b] || TB.bx[gb + 1] > TA.bx[b + 4] || TB.bx[gb + 4] < TA.bx[b + 1] || TB.bx[gb + 2] > TA.bx[b + 5] || TB.bx[gb + 5] < TA.bx[b + 2]) return false;
         tests++;
         if (triTri(TA.t, f * 9, TB.t, g * 9)) {
-          const o = f * 9;
-          sx += (TA.t[o] + TA.t[o + 3] + TA.t[o + 6]) / 3; sy += (TA.t[o + 1] + TA.t[o + 4] + TA.t[o + 7]) / 3; sz += (TA.t[o + 2] + TA.t[o + 5] + TA.t[o + 8]) / 3;
+          const o = f * 9, q = g * 9;
           hits++;
-          if (hits >= 64) return true; // enough to place the clash point
+          for (const [i, j] of EDGES) { pierce(TA.t, o + i, o + j, TB.t, q, pts); pierce(TB.t, q + i, q + j, TA.t, o, pts); }
+          if (hits >= MAX_HITS) return true; // enough to place the clash point
         }
         return tests > MAX_TRI_TESTS;
       });
-      if (hits >= 64 || tests > MAX_TRI_TESTS) break;
+      if (hits >= MAX_HITS || tests > MAX_TRI_TESTS) break;
     }
-    if (hits) return { depth: depthOf(TA, TB, boxDepth), point: [(R[0] + R[3]) / 2, (R[1] + R[4]) / 2, (R[2] + R[5]) / 2], surf: [sx / hits, sy / hits, sz / hits] };
+    if (hits) {
+      const mid = [(R[0] + R[3]) / 2, (R[1] + R[4]) / 2, (R[2] + R[5]) / 2];
+      return { depth: Math.min(depthOf(TA, TB, boxDepth), commonDepth(TA, TB, la, lb, R)), point: crossingPoint(pts, TA, TB) || mid };
+    }
   }
   // no surface crossing: one element may sit completely inside the other
   const inside = (Bx, Tx, Ms, Es) => {
@@ -659,12 +774,15 @@ export function runTest(models, test, progress = () => {}) {
     const ma = models[pa.mi], ea = ma.els[pa.ei], mb = models[pb.mi], eb = mb.els[pb.ei];
     const h = hardPair(ma, ea, mb, eb);
     if (h) {
-      if (h.depth * 1000 + 1e-9 < (test.tolMm || 0) && test.type === 'hard') continue;
-      if (h.depth * 1000 + 1e-9 < (test.tolMm || 0)) continue;
+      if (h.depth * 1000 + 1e-9 < (test.tolMm || 0)) {
+        // too little for a hard clash, but in a clearance test nothing is closer than two elements that touch
+        if (test.type === 'clearance' && clear > 0) out.push({ test: test.id, a: [pa.mi, pa.ei], b: [pb.mi, pb.ei], kind: 'Clearance', distMm: -Math.round(h.depth * 1000) || 0, point: h.point });
+        continue;
+      }
       out.push({
         test: test.id, a: [pa.mi, pa.ei], b: [pb.mi, pb.ei],
         kind: isPenetration(ea.ifcType, eb.ifcType) ? 'Penetration' : 'Hard',
-        distMm: -Math.round(h.depth * 1000), point: h.surf || h.point
+        distMm: -Math.round(h.depth * 1000), point: h.point
       });
       continue;
     }

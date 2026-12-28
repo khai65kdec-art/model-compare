@@ -13,16 +13,21 @@ const AREA_ABS = 0.005;   // m2
 const VOL_REL = 0.002;
 const VOL_ABS = 0.0005;   // m3
 
-/** Numbers equal within 1e-6 relative (Revit writes 3069.9999999980523 for 3070), else exact text. */
+/** A measured number as a program writes it ("3069.9999999980523", "3070"), not a code that looks like one ("001", "1.10"). */
+const plainNumber = (s) => { const n = Number(s); return s !== '' && Number.isFinite(n) && String(n) === s ? n : null; };
+
+/**
+ * Exact text, except that measured numbers may differ by rounding: 1e-6 relative (Revit writes 3069.9999999980523 for 3070).
+ * Two whole numbers are never rounding: an ID or a Mark that went from 2345678 to 2345679 is a change.
+ */
 export function sameValue(a, b) {
   if (a === b) return true;
   if (a == null || b == null) return false;
-  const na = Number(a);
-  const nb = Number(b);
-  if (a !== '' && b !== '' && Number.isFinite(na) && Number.isFinite(nb)) {
-    return Math.abs(na - nb) <= Math.max(1e-6, 1e-6 * Math.max(Math.abs(na), Math.abs(nb)));
-  }
-  return String(a).trim() === String(b).trim();
+  const ta = String(a).trim(), tb = String(b).trim();
+  if (ta === tb) return true;
+  const na = plainNumber(ta), nb = plainNumber(tb);
+  if (na === null || nb === null || (Number.isInteger(na) && Number.isInteger(nb))) return false;
+  return Math.abs(na - nb) <= Math.max(1e-6, 1e-6 * Math.max(Math.abs(na), Math.abs(nb)));
 }
 
 /** In a comparison of several models an element is known by its model and its GUID: a copied model has the same GUIDs. */
@@ -37,6 +42,32 @@ function indexByGuid(elements) {
     else map.set(id, i);
   });
   return { map, duplicates };
+}
+
+/**
+ * The same link file can be placed several times in one model. Its elements then have the same GUID in every placement, and
+ * the add-in gives the plain GUID to the first placement only (the others get "GUID|link name"). When the first placement is
+ * removed, the next one inherits the plain GUID. So where both snapshots know the placement (`lk`, UniqueId of the link), an
+ * element is paired inside its own placement first; the GUID alone pairs what is left (a link that was attached again).
+ */
+function pairByPlacement(elsA, elsB, mapA, mapB) {
+  const ofB = new Map(), usedA = new Set();
+  const keyed = (els, map) => {
+    const m = new Map();
+    for (const i of map.values()) {
+      const e = els[i];
+      if (!e.lk || !e.guid) continue;
+      const k = `${e.tm || ''}\u0000${e.lk}\u0000${e.guid.split('|')[0]}`;
+      m.set(k, m.has(k) ? -1 : i);
+    }
+    return m;
+  };
+  const ka = keyed(elsA, mapA);
+  if (ka.size) for (const [k, b] of keyed(elsB, mapB)) {
+    const a = ka.get(k) ?? -1;
+    if (a >= 0 && b >= 0) { ofB.set(b, a); usedA.add(a); }
+  }
+  return { ofB, usedA };
 }
 
 /**
@@ -83,7 +114,8 @@ function shapeGap(ea, eb, ctx) {
   if (known !== undefined) return known;
   if (ctx.spent > SHAPE_BUDGET_MS) { ctx.skipped++; return null; }
   const a = snapshotShape(ea) || ctx.shapeOf?.('A', ea), b = a && (snapshotShape(eb) || ctx.shapeOf?.('B', eb));
-  if (!a || !b || a.i.length > SHAPE_MAX_TRIS * 3 || b.i.length > SHAPE_MAX_TRIS * 3) return null;
+  if (!a || !b) { if (ea.hasMesh !== eb.hasMesh || ea._src?.nm || eb._src?.nm) ctx.noShape++; return null; } // scanned with 3D on one side only
+  if (a.i.length > SHAPE_MAX_TRIS * 3 || b.i.length > SHAPE_MAX_TRIS * 3) { ctx.tooBig.push(eb.name); return null; }
   const t = performance.now();
   const d = shapeDistance(a, b, 1);
   ctx.spent += performance.now() - t;
@@ -161,7 +193,7 @@ export function compareModels(elsA, elsB, opts = {}) {
   const tol = opts.toleranceMm ?? 5;
   const exclude = opts.exclude || [];
   const excluded = (k) => exclude.some((r) => r.test(k));
-  const ctx = { shapeOf: opts.shapeOf, spent: 0, skipped: 0 };
+  const ctx = { shapeOf: opts.shapeOf, spent: 0, skipped: 0, noShape: 0, tooBig: [] };
   const gap = (ea, eb) => shapeGap(ea, eb, ctx);
   const shapeTol = Math.max(tol, opts.shapeFloorMm ?? 5);
 
@@ -192,14 +224,17 @@ export function compareModels(elsA, elsB, opts = {}) {
     });
   };
 
-  const again = pairByUid(elsA, elsB, ia.map, ib.map);
+  const placed = pairByPlacement(elsA, elsB, ia.map, ib.map);
+  const left = (map, used) => (used.size ? new Map([...map].filter(([, i]) => !used.has(i))) : map);
+  const restA = left(ia.map, placed.usedA), restB = left(ib.map, placed.ofB);
+  const again = pairByUid(elsA, elsB, restA, restB);
   const pairs = [], newB = [];
   for (const [id, b] of ib.map) {
-    const a = ia.map.has(id) ? ia.map.get(id) : again.ofB.get(b) ?? -1;
+    const a = placed.ofB.get(b) ?? restA.get(id) ?? again.ofB.get(b) ?? -1;
     if (a < 0) newB.push(b); else pairs.push([a, b, false]);
   }
   const goneA = [];
-  for (const [id, a] of ia.map) if (!ib.map.has(id) && !again.usedA.has(a)) goneA.push(a);
+  for (const [id, a] of restA) if (!restB.has(id) && !again.usedA.has(a)) goneA.push(a);
   // the coordinates of a snapshot and an IFC file differ, so nothing can be said about places
   const redrawn = opts.skipGeometry || !newB.length || !goneA.length ? new Map() : pairRedrawn(elsA, elsB, goneA, newB, tol, gap);
   for (const b of newB) if (redrawn.has(b)) pairs.push([redrawn.get(b), b, true]); else push(elsB[b].guid, 'added', -1, b);
@@ -227,6 +262,7 @@ export function compareModels(elsA, elsB, opts = {}) {
     }
     // same box, area and volume: an opening can still have moved inside it
     let shapeMm = 0;
+    const change = reasons.includes('bbox') || isRedrawn ? boxChange(boxA, boxB, tol) : null;
     if (!opts.skipGeometry && (!reasons.length || isRedrawn)) {
       shapeMm = gap(ea, eb) || 0;
       if (shapeMm > shapeTol) reasons.push('shape'); else shapeMm = 0;
@@ -243,15 +279,21 @@ export function compareModels(elsA, elsB, opts = {}) {
     const keys = new Set([...Object.keys(pa), ...Object.keys(pb)]);
     for (const k of keys) {
       if (excluded(k)) continue;
+      if (NEW_KEYS.has(k) && (pa[k] === undefined || pb[k] === undefined)) continue;
       having.set(k, (having.get(k) || 0) + 1);
       if (!sameValue(pa[k], pb[k])) changedKeys.push(k);
     }
     if (ea.ifcType !== eb.ifcType && !excluded('IfcClass')) changedKeys.unshift('IfcClass');
-    if (ea.name !== eb.name && !excluded('Name')) changedKeys.unshift('Name');
+    // a room has a parameter Name of its own: that one is compared above
+    if (ea.name !== eb.name && !excluded('Name') && pa.Name === undefined && pb.Name === undefined) changedKeys.unshift('Name');
+    if (ea.storey !== eb.storey && !ea._src && !eb._src && !excluded('Storey') && !changedKeys.includes('Storey')) { // a snapshot has the level as a parameter
+      having.set('Storey', (having.get('Storey') || 0) + 1);
+      changedKeys.push('Storey');
+    }
     changedKeys.sort((x, y) => (x === 'Name' ? -1 : y === 'Name' ? 1 : x.localeCompare(y)));
 
     const status = isRedrawn ? 'replaced' : reasons.length ? 'mod_geom' : changedKeys.length ? 'mod_param' : 'unchanged';
-    push(guid, status, a, b, { deltaMm, changedKeys, geomReasons: reasons, shapeMm, ...(isRedrawn ? { oldGuid: ea.guid, oldTag: ea.tag } : null) });
+    push(guid, status, a, b, { deltaMm, changedKeys, geomReasons: reasons, shapeMm, ...(change || null), ...(isRedrawn ? { oldGuid: ea.guid, oldTag: ea.tag } : ea.guid !== guid ? { guidA: ea.guid } : null) });
   }
 
   items.sort((x, y) =>
@@ -259,7 +301,32 @@ export function compareModels(elsA, elsB, opts = {}) {
     byText(x.storey, y.storey) ||
     byText(x.name, y.name));
 
-  return { items, having, shapesSkipped: ctx.skipped, duplicates: { A: ia.duplicates, B: ib.duplicates } };
+  return { items, having, shapesSkipped: ctx.skipped, shapesMissing: ctx.noShape, shapesTooBig: ctx.tooBig, duplicates: { A: ia.duplicates, B: ib.duplicates } };
+}
+
+/** Values that the add-in writes since 2.14.3. A snapshot of an older add-in does not have them: that is not a change. */
+const NEW_KEYS = new Set(['Hand Flipped', 'Facing Flipped']);
+
+/**
+ * What happened to the box of an element: { change: 'moved' | 'size' | 'turned' | 'both', sizeMm }.
+ * 'size': longer, shorter, thicker... in the same place (one end stays, or it grew evenly); 'turned': length and width swapped.
+ */
+export function boxChange(p, q, tol) {
+  const len = (b) => [0, 1, 2].map((a) => b[a + 3] - b[a]);
+  const la = len(p), lb = len(q), d = la.map((v, a) => Math.abs(v - lb[a])), sizeMm = Math.max(...d);
+  if (sizeMm <= tol) return { change: 'moved', sizeMm: 0 };
+  const shift = la.map((_, a) => Math.abs((q[a] + q[a + 3] - p[a] - p[a + 3]) / 2));
+  if (Math.abs(la[0] - lb[1]) <= tol && Math.abs(la[1] - lb[0]) <= tol && d[2] <= tol && Math.max(...shift) <= tol) return { change: 'turned', sizeMm };
+  const stays = [0, 1, 2].every((a) => shift[a] <= tol || (d[a] > tol && Math.min(Math.abs(p[a] - q[a]), Math.abs(p[a + 3] - q[a + 3])) <= tol));
+  return { change: stays ? 'size' : 'both', sizeMm };
+}
+
+/** The value of a parameter as it is compared: some of them belong to the element itself, not to its parameters. */
+export function paramOf(el, k) {
+  if (!el) return undefined;
+  if (k === 'Name') return el.props.Name ?? el.name;
+  if (k === 'IfcClass') return el.ifcType;
+  return el.props[k] ?? (k === 'Storey' ? el.storey : undefined);
 }
 
 // Parameters that say who saved or exported a file and when, not what the element is
@@ -294,7 +361,7 @@ export function suggestNoise(res, elsA, elsB, { minCount = 10, minShare = 0.2 } 
     if (!s.param || !(bookkeeping || (s.param >= Math.max(minCount, 0.1 * nParam) && share >= minShare))) continue;
     const seen = new Map();
     for (const it of s.items) {
-      const a = elsA[it.ia].props[s.key], b = elsB[it.ib].props[s.key];
+      const a = paramOf(elsA[it.ia], s.key), b = paramOf(elsB[it.ib], s.key);
       const id = JSON.stringify([a ?? null, b ?? null]);
       seen.set(id, (seen.get(id) || 0) + 1);
     }
@@ -314,12 +381,14 @@ function center(b) {
  * exact IFC -> Revit transform (whatever coordinate option was used for the export).
  */
 export function pickAnchors(items, count = 40) {
-  const pool = items.filter((it) => {
+  const size = ({ bboxMm: b }) => Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]);
+  const all = items.filter((it) => {
     if (it.status !== 'unchanged' || it.tf || !it.guid || it.guid.startsWith('NO_GUID')) return false; // tf: an element of another Revit file (Team view)
-    const b = it.bboxMm;
-    const diag = Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]);
-    return diag > 50 && diag < 6000;
+    return size(it) > 50;
   });
+  // small elements first: the box of a long one can differ between an IFC file and Revit. A model of long pipes has no others.
+  const small = all.filter((it) => size(it) < 6000), few = Math.min(10, count);
+  const pool = small.length >= few ? small : [...small, ...all.filter((it) => size(it) >= 6000).sort((a, b) => size(a) - size(b)).slice(0, few - small.length)];
   if (!pool.length) return [];
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const it of pool) {
@@ -351,9 +420,31 @@ export function pickAnchors(items, count = 40) {
     if (!added) break;
   }
   const seen = new Set();
-  return chosen.filter((it) => !seen.has(it.guid) && seen.add(it.guid)).map((it) => {
-    const c = center(it.bboxMm);
-    // tag (ElementId) and uniqueId let the add-in find the element directly instead of reading the whole model first
-    return { globalId: it.guid, tag: it.tag || undefined, uniqueId: it.uid || undefined, linkUid: it.lk || undefined, centerMm: { x: c[0], y: c[1], z: c[2] } };
-  });
+  return chosen.filter((it) => !seen.has(it.guid) && seen.add(it.guid)).map(anchorOf);
+}
+
+/** tag (ElementId) and uniqueId let the add-in find the element directly instead of reading the whole model first. */
+function anchorOf(it) {
+  const c = center(it.bboxMm);
+  return { globalId: it.guid, tag: it.tag || undefined, uniqueId: it.uid || undefined, linkUid: it.lk || undefined, centerMm: { x: c[0], y: c[1], z: c[2] } };
+}
+
+const anchorsKnown = new WeakMap(); // elements of a model -> { each, list }
+/**
+ * Anchors for several models that are shown together (Clash). Any one of them can be the file that is open in Revit, and
+ * its own elements alone tell where it lies, so every model gets its share however small it is.
+ * @param models [[element]]  @param own elements that are sent to Revit: always anchors, however large they are
+ */
+export function anchorsOfModels(models, own = [], count = 40) {
+  // the middle of a turned box is the turned middle of the box in Revit; that of the box around the turned shape is not
+  const item = (e) => ({ guid: e.guid, tag: e.tag, uid: e.uid, lk: e.lk, tf: e.tf, bboxMm: e.tb || e.bboxMm, status: 'unchanged' });
+  const each = Math.max(10, Math.floor(count / (models.length || 1))), key = (a) => `${a.globalId}|${a.uniqueId || ''}|${a.centerMm.x},${a.centerMm.y},${a.centerMm.z}`;
+  const out = new Map();
+  for (const e of own) if (e.guid && !e.guid.startsWith('NO_GUID') && !e.tf) { const a = anchorOf(item(e)); out.set(key(a), a); }
+  for (const els of models) {
+    let known = anchorsKnown.get(els); // a model can have hundreds of thousands of elements
+    if (known?.each !== each) anchorsKnown.set(els, known = { each, list: pickAnchors(els.map(item), each) });
+    for (const a of known.list) out.set(key(a), a);
+  }
+  return [...out.values()];
 }

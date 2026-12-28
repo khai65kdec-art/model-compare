@@ -13,11 +13,20 @@ function hash(s) {
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
 }
 
-/** Everything a comparison looks at. The settings (tolerance, ignored parameters) are left out: they do not change the model. */
-const stateOf = (el) => (el ? [el.tm || '', el.guid, el.name, el.ifcType, el.bboxMm, el.area, el.volume, Object.entries(el.props).sort((x, y) => (x[0] < y[0] ? -1 : 1))] : 0);
+/**
+ * Everything a comparison looks at, as it is in the element's own file: the same change has the same key when its model is
+ * compared alone and with the rest of the project (there it is moved to the place of its model and gets that model's name).
+ * The settings (tolerance, ignored parameters) are left out: they do not change the model.
+ */
+const stateOf = (el) => (el ? [el.guid, el.name, el.ifcType, el._src?.at || el._src?.bbox || el.bboxMm, el.area, el.volume, propsOf(el, 'Linked model')] : 0);
+const propsOf = (el, skip) => Object.entries(el.props).filter(([k]) => k !== skip).sort((x, y) => (x[0] < y[0] ? -1 : 1));
 
 /** @param shapeMm how far the shapes differ when nothing else in the geometry does (a moved opening), else 0 */
 export function reviewKey(a, b, shapeMm = 0) { return hash(JSON.stringify([stateOf(a), stateOf(b), Math.round(shapeMm)])); }
+
+/** The key of versions before 2.14.6, for the ticks that were made with them. */
+const stateOld = (el) => (el ? [el.tm || '', el.guid, el.name, el.ifcType, el.bboxMm, el.area, el.volume, propsOf(el)] : 0);
+export function reviewKeyOld(a, b, shapeMm = 0) { return hash(JSON.stringify([stateOld(a), stateOld(b), Math.round(shapeMm)])); }
 
 export function createReviewed(storage, storageKey = 'mc.reviewed.v1') {
   let keys = new Set(), unsaved = false;

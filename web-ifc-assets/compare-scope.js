@@ -72,22 +72,25 @@ export function versionsFor(unit, date, own) {
 
 // ------------------------------------------------------------------------------------------------ IFC files
 const MARK_WORD = /^(?:rev|r|v|ver|version)\d*[a-z]?$|^(?:old|new|final|copy|before|after|latest|current|previous|prev)$/;
-/** "PRJ_ARC_B_rev2 (1).ifc" -> { words: [prj, arc, b], all: [...] } */
+// numbers that say which version it is: a date with or without a time, "rev 2", "(1)"
+const DATE = /(?<!\d)(?:(?:19|20)\d\d([-_. ]?)(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|[12]\d|3[01])([-_. ]?)(?:0[1-9]|1[0-2])\2(?:19|20)\d\d|\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?:[-_. t]*\d\d[-_.:h]?\d\d(?:[-_.:]?\d\d)?)?(?!\d)/g;
+const NUMBERED = /(?<![\p{L}\p{N}])(?:rev|r|v|ver|version|copy)[-_. ]+\d+(?![\p{L}\p{N}])|\(\d+\)/gu;
+/** "PRJ_ARC_B_rev2 (1).ifc" -> { all: every word but the version, must: [prj, arc, b] } */
 function words(name) {
-  const all = String(name).replace(/\.ifc$/i, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const letters = all.filter((w) => !MARK_WORD.test(w) && !/^\d+$/.test(w));
-  return { all: all.filter((w) => !MARK_WORD.test(w)), letters };
+  const split = (s) => s.split(/[^\p{L}\p{N}]+/u).filter((w) => w && !MARK_WORD.test(w));
+  const low = String(name).replace(/\.ifc$/i, '').toLowerCase();
+  return { all: split(low), must: split(low.replace(DATE, ' ').replace(NUMBERED, ' ')).map((w) => (/^\d+$/.test(w) ? String(Number(w)) : w)) };
 }
 
 /**
  * Pairs old and new IFC files of the same model by name. Words for a revision or a date may differ; any other word may not,
- * so ARC is never paired with MEP. Files without a partner stay alone (the user can choose one).
+ * so ARC is never paired with MEP, nor Tower_1 with Tower_2. Files without a partner stay alone (the user can choose one).
  * @returns [{ a: index in olds or -1, b: index in news or -1 }] in the order of the new files
  */
 export function pairFiles(olds, news) {
   const A = olds.map(words), B = news.map(words), cand = [];
   A.forEach((x, i) => B.forEach((y, j) => {
-    if ([...new Set(x.letters)].sort().join() !== [...new Set(y.letters)].sort().join()) return;
+    if ([...new Set(x.must)].sort().join() !== [...new Set(y.must)].sort().join()) return;
     const same = x.all.filter((w) => y.all.includes(w)).length;
     cand.push({ i, j, score: (olds[i] === news[j] ? 10 : 0) + (2 * same + 1) / (x.all.length + y.all.length + 1) });
   }));

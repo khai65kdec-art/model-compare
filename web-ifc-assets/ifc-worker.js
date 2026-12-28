@@ -9,7 +9,8 @@ function notWhole(bytes) {
   const text = (a, b) => { let s = ''; for (let i = Math.max(0, a); i < Math.min(bytes.length, b); i++) s += String.fromCharCode(bytes[i]); return s; };
   if (!/ISO-10303-21/i.test(text(0, 4096))) return 'this is not an IFC file, or it is damaged.';
   const end = text(bytes.length - 4096, bytes.length).replace(/[\s\0]+$/, '');
-  return /END-ISO-10303-21/i.test(end) || end.endsWith(';') ? '' : 'the file is incomplete: it stops in the middle. Copy it again, or wait until it is fully downloaded or exported.';
+  // END-ISO may be missing (some programs leave it out), the end of the data may not: a copy can also stop right after a ";"
+  return /END-ISO-10303-21/i.test(end) || (/ENDSEC\s*;$/i.test(end) && /#\d+\s*=/.test(end)) ? '' : 'the file is incomplete: it stops in the middle. Copy it again, or wait until it is fully downloaded or exported.';
 }
 
 self.onmessage = async (e) => {

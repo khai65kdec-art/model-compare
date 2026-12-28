@@ -195,6 +195,7 @@ export function createSection(ctx0) {
   function updateRemoveBtn() {
     const any = sec.planes.length || clip.boxOn || clip.ignoreClasses.size || clip.ignoreSides.size;
     $('btnRemoveCut').style.display = any ? 'inline-flex' : 'none';
+    ctx.onRemoveBtn?.();
   }
 
   function removePlane(p) {
@@ -680,9 +681,9 @@ export function createSection(ctx0) {
     hideCutMenu();
     const x0 = e.clientX, y0 = e.clientY;
     const move = (ev) => { onMove(ev.clientX - x0, ev.clientY - y0, ev); ctx.updateClipping(); ctx.onBoxEdited?.(); updateOverlay(); };
-    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    const up = () => { window.removeEventListener('pointermove', move); for (const t of ['pointerup', 'pointercancel']) window.removeEventListener(t, up); };
     window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, up); // cancel: a touch gesture or the system took over
   }
   function worldPerPx(at) {
     return 2 * camera.position.distanceTo(at) * Math.tan(camera.fov * Math.PI / 360) / renderer.domElement.clientHeight;
@@ -767,13 +768,13 @@ export function createSection(ctx0) {
       renderList(true);
       updateOverlay();
     };
-    const up = () => {
+    const up = (ev) => {
       window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      if (!moved) showCutMenu(p);
+      for (const t of ['pointerup', 'pointercancel']) window.removeEventListener(t, up);
+      if (!moved && ev.type === 'pointerup') showCutMenu(p);
     };
     window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, up);
   }
 
   const cutMenu = document.createElement('div');

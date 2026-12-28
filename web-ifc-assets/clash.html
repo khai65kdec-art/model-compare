@@ -184,6 +184,7 @@
     <span class="mm"><button class="btn mmBtn" id="mmMore" title="Panels, theme" aria-label="More">⋯</button><div class="mmPop">
       <button class="btn" id="btnLayout" title="Panel layout: one on each side, both on one side (stacked or tabs), swap sides">⊞ Panel layout...</button>
       <button class="btn" id="btnFocus" title="Hide both panels, viewport fills the window (key H)">⛶ Focus (H)</button>
+      <button class="btn" id="btnHelp" title="How to, and the keyboard shortcuts (key ?)">？ Help and shortcuts</button>
       <div class="modeSw" id="themeSw" title="Colour theme"><button data-theme="light" title="Light" aria-label="Light theme">☀</button><button data-theme="dark" title="Dark" aria-label="Dark theme">☾</button><button data-theme="system" title="System: follow the device setting" aria-label="System theme">Auto</button></div>
     </div></span>
   </header>
@@ -211,7 +212,7 @@
         <div class="ovSeg" id="ovTabs" role="group" aria-label="Count clashes by"></div>
         <table><thead><tr><th id="ovHead"></th><th title="Clash groups, as in the list below. A group can be in more than one row.">Groups</th><th title="Single clashes">Clashes</th></tr></thead><tbody id="ovRows"></tbody></table>
       </div>
-      <div id="list"><div class="empty">Add the IFC files of each discipline (ARC, MEP, CST), check the discipline of each file, then click <b>Run clash tests</b>.</div></div>
+      <div id="list"><div class="empty">Add the models of each discipline (ARC, CST, MEP):<br>open them first with <b>Snapshots</b> in Compare / View, or click <b>＋</b> for IFC files.<br><br>Then click <b>Run clash tests</b>.</div></div>
     </aside>
     <section id="viewer">
       <div id="viewport"></div>

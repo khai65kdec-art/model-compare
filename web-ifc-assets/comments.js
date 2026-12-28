@@ -12,6 +12,7 @@
 // Without a folder (or in a browser without the API) comments are kept in this browser only, and are copied into
 // the folder when one is connected. Export / Import of a .json file is the fallback for sharing by hand.
 
+import { finder } from './text-find.js';
 import { createRecordStore } from './record-store.js';
 
 const SCHEMA = 'mc.comment/1';
@@ -170,6 +171,7 @@ export function createComments(opt = {}) {
     st.lastWrite = (st.lastWrite || 0) + 1;
     st.error = '';
     if (remember) await idbSet('dir', handle);
+    onChange(); // the panel says at once that the folder is connected; reading it can take a while
     await subdir(true);
     await flushLocal();
     await refresh();
@@ -376,7 +378,7 @@ export function createComments(opt = {}) {
     return threads().filter((c) => c.target && ((c.target.clashKeys || []).some((x) => k.has(x)) ||
       (guids.length === 2 && c.target.kind === 'clash' && guids.includes(c.target.guid) && guids.includes(c.target.guid2))));
   }
-  /** guid -> { open, total } for list markers (open = Active) */
+  /** guid -> { open, total } for list markers (open = not closed: a fix that waits for approval is not done) */
   function guidIndex() {
     const m = new Map();
     for (const c of threads()) {
@@ -384,7 +386,7 @@ export function createComments(opt = {}) {
         if (!g) continue;
         const x = m.get(g) || { open: 0, total: 0 };
         x.total++;
-        if (c.status === 'active') x.open++;
+        if (c.status !== 'closed') x.open++;
         m.set(g, x);
       }
     }
@@ -753,32 +755,31 @@ export function itemHtml(c, sel) {
  * ctx: { cm, toast, newContext(): { target, view, label } | null, snapshot(): dataURL|'' , onView(c), onJump?(c) }
  * onView returns false when the place cannot be shown (its model is not open): the table then stays open.
  */
+const OPEN_ST = ['active', 'resolved'];
 export function createIssueUi(ctx) {
   const { cm } = ctx;
   injectCommentCss();
   const ui = { sel: null, sort: { k: 'no', dir: -1 }, f: loadFilters() };
   function loadFilters() {
-    try { return Object.assign({ st: ['active'], who: '', by: '', due: '', q: '' }, JSON.parse(localStorage.getItem('mc.issues.filters') || '{}')); } catch (_) { return { st: ['active'], who: '', by: '', due: '', q: '' }; }
+    try { return Object.assign({ st: OPEN_ST.slice(), who: '', by: '', due: '', q: '' }, JSON.parse(localStorage.getItem('mc.issues.filters') || '{}')); } catch (_) { return { st: OPEN_ST.slice(), who: '', by: '', due: '', q: '' }; }
   }
+  const isMine = () => !!cm.user() && ui.f.who === cm.user();
   const saveFilters = () => { try { localStorage.setItem('mc.issues.filters', JSON.stringify(ui.f)); } catch (_) { /* ignore */ } };
 
   function filtered(list, f = ui.f) {
-    const q = (f.q || '').trim().toLowerCase();
+    const q = (f.q || '').trim(), found = finder(q);
     const t = today();
     const week = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
     return list.filter((c) => f.st.includes(c.status) &&
       (!f.who || (f.who === '(none)' ? !c.assignee : c.assignee === f.who)) &&
       (!f.by || c.createdBy === f.by) &&
       (!f.due || (f.due === 'late' ? isOverdue(c) : f.due === 'week' ? c.deadline && c.deadline >= t && c.deadline <= week : f.due === 'none' ? !c.deadline : true)) &&
-      (!q || [c.no, c.title, c.text, c.assignee, c.createdBy, targetLabel(c.target), c.target?.guid, c.target?.storey, ...c.replies.map((r) => r.text)].join(' ').toLowerCase().includes(q)));
+      (!q || found([c.no, c.title, c.text, c.assignee, c.createdBy, targetLabel(c.target), c.target?.guid, c.target?.storey, ...c.replies.map((r) => r.text)].join(' '))));
   }
 
   // ---------------- detail -----------------
-  function detailHtml(c, opt = {}) {
-    const t = c.target || {};
-    const tab = opt.tab || 'shot';
-    const late = isOverdue(c);
-    const act = c.activity.map((a) => {
+  function activityHtml(c) {
+    return c.activity.map((a) => {
       if (a.kind === 'comment') {
         return `<div class="mcc-act cm">${avatar(a.who)}<div class="m"><div class="w"><b>${esc(a.who)}</b> · ${fmtTime(a.ts)}${a.edited ? ' (edited)' : ''}
           ${a.who === cm.user() ? `<span class="ed" data-ed="${esc(a.id)}">edit</span><span class="ed" data-del="${esc(a.id)}">delete</span>` : ''}</div><div class="tx">${esc(a.text)}</div></div></div>`;
@@ -787,6 +788,12 @@ export function createIssueUi(ctx) {
       return `<div class="mcc-act">${avatar(a.who)}<div class="m"><div class="w"><b>${esc(a.who)}</b> ${what} · ${fmtTime(a.ts)}</div>
         ${a.notify && a.notify.length ? `<div class="w">🔔 Notify: ${esc(a.notify.join(', '))}</div>` : ''}</div></div>`;
     }).join('');
+  }
+  function detailHtml(c, opt = {}) {
+    const t = c.target || {};
+    const tab = opt.tab || 'shot';
+    const late = isOverdue(c);
+    const act = activityHtml(c);
     return `<div class="mcc-d" data-id="${esc(c.id)}">
       <div class="mcc-d-head"><span class="mcc-no">#${esc(c.no)}</span><input class="mcc-d-title" data-fld="title" value="${esc(c.title)}" title="Click to rename" />${statusPill(c.status)}</div>
       <div class="mcc-tabs"><button data-tab="shot" class="${tab === 'shot' ? 'on' : ''}">Screenshot</button><button data-tab="3d" class="${tab === '3d' ? 'on' : ''}">3D</button></div>
@@ -808,7 +815,7 @@ export function createIssueUi(ctx) {
       <div class="mcc-h">Description <span class="mcc-link" data-do="editdesc" style="text-transform:none;font-weight:400">Edit</span></div>
       <div class="mcc-desc">${esc(c.text || '')}</div>
       <div class="mcc-h">Activity</div>
-      <div>${act}</div>
+      <div class="mcc-acts">${act}</div>
       <div class="mcc-comp" style="margin-top:8px"><textarea placeholder="Write a comment... (Ctrl+Enter)"></textarea>
         <div class="mcc-row"><button class="mcc-link pri" data-do="comment">Comment</button>
           <span style="margin-left:auto;display:flex;gap:4px"><button class="mcc-link" data-do="mail" title="Open an e-mail about this issue in Outlook">✉ E-mail</button><button class="mcc-link" data-do="delete">Delete issue</button></span></div></div>
@@ -833,6 +840,17 @@ export function createIssueUi(ctx) {
       box.querySelector('.mcc-d-head .mcc-st').outerHTML = statusPill(cur.status);
       box.querySelector('[data-fld=status]').value = cur.status;
       box.querySelector('[data-fld=deadline]').classList.toggle('late', !!isOverdue(cur));
+      box.querySelector('.mcc-acts').innerHTML = activityHtml(cur);
+      bindActs();
+    };
+    const bindActs = () => {
+      const replies = () => (cm.threads().find((x) => x.id === id) || c).replies;
+      box.querySelectorAll('[data-ed]').forEach((b) => b.onclick = async () => {
+        const r = replies().find((x) => x.id === b.dataset.ed);
+        const v = r && prompt('Edit comment:', r.text);
+        if (v != null && v.trim() && v.trim() !== r.text) { await cm.update(r.id, { text: v.trim() }); repaint(); }
+      });
+      box.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (confirm('Delete this comment?')) { await cm.update(b.dataset.del, { deleted: true }); repaint(); } });
     };
     box.querySelector('.mcc-flow').addEventListener('click', async (e) => {
       const k = e.target.closest('[data-flow]')?.dataset.flow;
@@ -862,7 +880,7 @@ export function createIssueUi(ctx) {
     }));
     box.querySelector('.mcc-d-title')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
     const ta = box.querySelector('.mcc-comp textarea');
-    const send = async () => { const v = ta.value.trim(); if (!v) return; const r = await cm.add({ text: v, parent: id }); if (r) ta.value = ''; };
+    const send = async () => { const v = ta.value.trim(); if (!v) return; const r = await cm.add({ text: v, parent: id }); if (r) { ta.value = ''; repaint(); } };
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(); });
     box.querySelectorAll('[data-do]').forEach((b) => b.addEventListener('click', async () => {
       const k = b.dataset.do;
@@ -875,12 +893,7 @@ export function createIssueUi(ctx) {
         if (v != null && v.trim() !== (c.text || '')) await cm.update(id, { text: v.trim() });
       } else if (k === 'mail') mailIssue(c);
     }));
-    box.querySelectorAll('[data-ed]').forEach((b) => b.onclick = async () => {
-      const r = c.replies.find((x) => x.id === b.dataset.ed);
-      const v = r && prompt('Edit comment:', r.text);
-      if (v != null && v.trim() && v.trim() !== r.text) await cm.update(r.id, { text: v.trim() });
-    });
-    box.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (confirm('Delete this comment?')) await cm.update(b.dataset.del, { deleted: true }); });
+    bindActs();
   }
   function mailIssue(c) {
     const t = c.target || {};
@@ -969,7 +982,7 @@ export function createIssueUi(ctx) {
         <select data-f="by" title="Created by">${opt('', 'Created by: anyone', f.by)}${people.map((p) => opt(p, 'Created by: ' + p, f.by)).join('')}</select>
         <select data-f="due" title="Deadline">${opt('', 'Deadline: any', f.due)}${opt('late', 'Overdue', f.due)}${opt('week', 'Due in 7 days', f.due)}${opt('none', 'No deadline', f.due)}</select>
         <input type="search" data-f="q" placeholder="Search..." value="${esc(f.q)}" style="width:160px" />
-        <span style="margin-left:auto;display:flex;gap:6px"><button class="mcc-link" data-t="mine" title="Active issues where you are responsible">Mine</button><button class="mcc-link pri" data-t="new">+ New issue</button><button class="mcc-link" data-t="close" title="Close (Esc)">✕</button></span>`;
+        <span style="margin-left:auto;display:flex;gap:6px"><button class="mcc-link${isMine() ? ' on' : ''}" data-t="mine" aria-pressed="${isMine()}" title="Open issues where you are responsible. Click again: everyone's.">Mine</button><button class="mcc-link pri" data-t="new">+ New issue</button><button class="mcc-link" data-t="close" title="Close (Esc)">✕</button></span>`;
       bindTop();
     }
     ov.querySelector('.tbl').innerHTML = list.length ? `<table><thead><tr>${COLS.map(([k, l]) => `<th data-k="${k}">${l}${ui.sort.k === k ? (ui.sort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>
@@ -1008,7 +1021,7 @@ export function createIssueUi(ctx) {
     top.querySelector('[data-t=new]').onclick = async () => { closeTable(); await openNew(); openTable(); };
     top.querySelector('[data-t=mine]').onclick = () => {
       if (!cm.ensureUser()) return;
-      ui.f = { ...ui.f, st: ['active'], who: cm.user(), by: '', due: '' };
+      ui.f = isMine() ? { ...ui.f, who: '' } : { ...ui.f, st: OPEN_ST.slice(), who: cm.user(), by: '', due: '' };
       saveFilters(); renderTable();
     };
   }

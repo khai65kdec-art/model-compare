@@ -4,7 +4,7 @@ Model Compare's own code is under the MIT License (see [LICENSE](../LICENSE)), c
 This page lists everything in this repository and in the release zip that was made by others.
 
 ## Libraries in the web app
-They are in `web-ifc-assets/`, unchanged: each file is identical to the one in the npm package of that version.
+They are in `web-ifc-assets/`, unchanged, except the font: each library file is identical to the one in the npm package of that version.
 The full license text is kept next to each library.
 
 | Library | Version | Copyright | License | Files | License text |
@@ -14,6 +14,7 @@ The full license text is kept next to each library.
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) (simplifier) | 1.3.0 | Arseny Kapoulkine | MIT | `vendor/meshopt_simplifier.js` | `vendor/meshoptimizer-LICENSE.md` |
 | [jsPDF](https://github.com/parallax/jsPDF) | 4.2.1 | James Hall, yWorks GmbH and contributors | MIT | `vendor/jspdf.umd.min.js` | `vendor/jspdf-LICENSE.txt` |
 | [jsPDF-AutoTable](https://github.com/simonbengtsson/jsPDF-AutoTable) | 5.0.9 | Simon Bengtsson | MIT | `vendor/jspdf.plugin.autotable.min.js` | `vendor/jspdf-autotable-LICENSE.txt` |
+| [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) (font of the PDF reports) | 2.x, cut down to Latin, Vietnamese, Greek and Cyrillic letters | The Noto Project Authors | OFL-1.1 | `vendor/NotoSans-Regular.ttf`, `vendor/NotoSans-Bold.ttf` | `vendor/NotoSans-OFL.txt` |
 
 ### Libraries inside those libraries
 | Inside | Library | License |
