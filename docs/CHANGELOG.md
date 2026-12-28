@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
+## [1.9.1] - cuts step aside while one element is shown alone (add-in 2.14.10)
+- **Isolate one element (or the selected ones): your cuts and the Section Box are off** while it is shown alone, with their handles and Remove cut. They come back with Show all or Ctrl+Z. A cut you add meanwhile works as usual. Isolate by type, category or storey keeps the cuts.
+- Isolate in the small menu on an element without a 3D shape of its own (curtain wall, railing) shows its parts, as the right-click menu does.
+
 ## [1.9.0] - measure from point to point, Detail in Clash, parameters in groups (add-in 2.14.9)
 - Settings > **Not counted as a change**: the parameters are in groups, one for each kind of element (Walls, Pipe Fittings...). Click a group to open it. Search looks in all groups.
 - **Clash has Detail: Coarse / Medium / Fine too**, the same choice as in Compare and View. Only the picture gets lighter: clashes are calculated with the full shapes, and the two items of the chosen clash are always drawn at Fine.

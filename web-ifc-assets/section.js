@@ -193,7 +193,7 @@ export function createSection(ctx0) {
     updateRemoveBtn();
   }
   function updateRemoveBtn() {
-    const any = sec.planes.length || clip.boxOn || clip.ignoreClasses.size || clip.ignoreSides.size;
+    const any = sec.planes.length || clip.boxOn || (!ctx.cutsParked?.() && (clip.ignoreClasses.size || clip.ignoreSides.size));
     $('btnRemoveCut').style.display = any ? 'inline-flex' : 'none';
     ctx.onRemoveBtn?.();
   }

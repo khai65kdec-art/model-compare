@@ -4,7 +4,7 @@ Xem model Revit đã đổi gì giữa hai lần, rồi nhảy đúng tới ch�
 
 English: [GUIDE.md](GUIDE.md) · Bản PDF: [ModelCompare_HuongDan.pdf](ModelCompare_HuongDan.pdf) · Cần kỹ hơn: [hướng dẫn chi tiết](HUONG_DAN_CHI_TIET.md)
 
-Cho phiên bản 1.9.0 (trong Revit hiện 2.14.9).
+Cho phiên bản 1.9.1 (trong Revit hiện 2.14.10).
 
 ## 1. Cài đặt
 

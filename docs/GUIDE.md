@@ -4,7 +4,7 @@ See what changed in a Revit model between two moments, then jump to that exact p
 
 Tiếng Việt: [HUONG_DAN.md](HUONG_DAN.md) · PDF: [ModelCompare_UserGuide.pdf](ModelCompare_UserGuide.pdf) · More depth: [detailed guide](GUIDE_DETAILS.md)
 
-For version 1.9.0 (Revit shows 2.14.9).
+For version 1.9.1 (Revit shows 2.14.10).
 
 ## 1. Install
 

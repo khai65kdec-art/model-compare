@@ -109,7 +109,7 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 
 ## Cutting the model (Dalux-style)
 - **Click an element**: a green dot marks the point and a small menu opens with **Hide ▾**, **Isolate ▾** and **Cut ▾**.
-  - Hide / Isolate: this element (or the selection), same type, same category or same storey.
+  - Hide / Isolate: this element (or the selection), same type, same category or same storey. While one element (or the selection) is shown alone, earlier cuts are off; Show all or Ctrl+Z brings them back.
   - Cut: **Add cut** (parallel to the clicked face), **Box cut** (Section Box around the element), **Ignore category** or **Ignore file** (those elements are never cut).
 - **Cut ▾ > Cut by face** on the toolbar: click any face to cut there. No limit on the number of cuts.
 - The cut edges are outlined in yellow. A round **✂ button** sits on each cut: drag it to move the cut, click it for Flip side, Rotate, Select elements inside, Send cut to Revit, Turn off and Delete.

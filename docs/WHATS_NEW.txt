@@ -1,6 +1,10 @@
 # Shown by Install-ModelCompare.bat after installing. Short: at most 8 lines a version, one sentence each, for users.
 # Heading = version of the add-in (the number Revit shows after Reload). Newest first. The full list is CHANGELOG.md.
 
+## 2.14.10
+- Isolate one element: old cuts, the Section Box and Remove cut are out of the way.
+- Show all or Ctrl+Z brings the whole model and your cuts back.
+
 ## 2.14.9
 - Measure: a blue ring marks the start, a red ring the end, with the length between them.
 - Measure: corners and edges catch the mouse. Measurements stay until you remove them.

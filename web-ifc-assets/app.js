@@ -879,10 +879,61 @@ function partsOf(i) {
 /** "Show only this": with the parts of elements that have no shape of their own, or a word when nothing can be shown. */
 function showOnly(list) {
   const parts = list.flatMap(partsOf), all = [...new Set([...list, ...parts])];
+  const cutsOff = parkCuts();
   filters.isolateItems(all);
   const drawn = all.some((i) => { const it = state.items[i], side = it.status === 'deleted' ? 'A' : 'B', p = state.sides[side].parsed; return hasShape(p, p.elements[side === 'A' ? it.ia : it.ib]); });
   if (!drawn) toast('Revit gives this element no 3D shape of its own, so there is nothing to show in 3D. Its outline marks the place.', 'warn', 7000);
   else if (parts.length) toast(`This element has no 3D shape of its own. Its ${fmtNum(parts.length)} parts are shown.`, 'info', 5000);
+  else if (cutsOff) toast('Your cuts are off while only this is shown. They come back with Show all or Ctrl+Z.', 'info', 5000);
+}
+/** "Same type / category / storey": many elements all over the building, so the cuts stay in use. */
+function showOnlyAll(list) {
+  restoreCuts();
+  filters.isolateItems(list);
+}
+
+// ---------------- cuts are put aside while one element is shown alone -----------------
+let parkedCuts = null; // { planes, box (mm), auto: item numbers it was made for, storey } or null
+/** Takes the cuts and the Section Box away, to put them back when the isolate ends. False when there were none. */
+function parkCuts() {
+  if (parkedCuts) return false; // cuts made since then are about the element shown alone: they stay
+  const planes = section.serialize(), box = boxState();
+  if (!planes.length && !box && !clip.ignoreClasses.size && !clip.ignoreSides.size) return false;
+  parkedCuts = { planes, box, auto: isAutoBox() ? selKey() : null, storey: !!state.storeyCut };
+  state.storeyCut = false;
+  section.restore([]);
+  setBoxState(null);
+  showWholeModelButton(false);
+  return planes.some((p) => p.enabled) || !!box;
+}
+/** The isolate ended: the cuts are back. Cuts made in the meantime stay too, and so does a newer Section Box. */
+function restoreCuts() {
+  const was = parkedCuts;
+  if (!was) return;
+  parkedCuts = null;
+  if (was.planes.length) section.restore([...was.planes, ...section.serialize()]);
+  const stale = was.auto != null && (!state.focusOn || was.auto !== selKey()); // the box of a clicked change, and another one is clicked now
+  if (was.box && !stale && (!clip.boxOn || isAutoBox())) {
+    setBoxState(was.box);
+    if (boxFor) boxFor.origin = sceneOrigin();
+    state.storeyCut = was.storey;
+    autoBox = was.auto != null ? clip.box.clone() : null;
+    if (autoBox) showWholeModelButton(true);
+  }
+  section.updateRemoveBtn();
+}
+const selKey = () => [...state.selected].sort((a, b) => a - b).join();
+/** Section Box from boxState(), or none. */
+function setBoxState(b) {
+  if (b) {
+    const p = section.sceneFromMm(b.min), q = section.sceneFromMm(b.max);
+    clip.box.set(p.clone().min(q), p.clone().max(q));
+    clip.boxRot = b.rot || 0;
+    clip.boxOn = true;
+    setSlidersFromBox();
+  } else clip.boxOn = false;
+  $('boxOn').checked = clip.boxOn;
+  updateClipping();
 }
 /** Where a selected element is that has no shape here: its model is unloaded, or Revit gives it none. */
 function boxOutline(it) {
@@ -2187,6 +2238,7 @@ function computeStoreyLevels() {
 function cutToStorey(name) {
   const lv = name ? state.storeyLevels?.get(name) : null;
   if (!lv) {
+    if (parkedCuts?.storey) parkedCuts.box = null;
     if (state.storeyCut) {
       state.storeyCut = false;
       clip.boxOn = false;
@@ -3069,6 +3121,7 @@ const toolCtx = {
   redraw, updateClipping, sceneBounds, isIgnored, inList: (i) => inList(i),
   onIgnoreChange: () => applyVisuals(), onRemoveBtn: () => placeToast(),
   onBoxEdited: () => setSlidersFromBox(), sceneOrigin, sceneToMm, bboxMmToScene, itemDrawn, selectItems, bridgeFetch, turnedBox, projectKey, isAutoBox: () => isAutoBox(),
+  cutsParked: () => !!parkedCuts, isolateEnded: () => restoreCuts(),
   onChange: () => { rebuildRows(); applyVisuals(); renderInspector(); hooks.locations?.(); hooks.undoSchedule?.(); }
 };
 const section = createSection(toolCtx);
@@ -3162,7 +3215,7 @@ function runPick(group, key) {
   const info = pickInfo;
   const it = state.items[info.item];
   if (group === 'hide') { filters.hideItems(pickTargets(key)); hidePickMenu(); return; }
-  if (group === 'isolate') { filters.isolateItems(pickTargets(key)); hidePickMenu(); return; }
+  if (group === 'isolate') { (key === 'this' ? showOnly : showOnlyAll)(pickTargets(key)); hidePickMenu(); return; }
   hidePickMenu();
   if (key === 'add') section.cutAtHit(info.hit);
   else if (key === 'box') {
@@ -3250,7 +3303,7 @@ function showMenu(x, y, item) {
     else if (k === 'isolate') showOnly(sel);
     else if (k === 'hideType') filters.hideItems(filters.itemsWhere('type', typeName));
     else if (k === 'hideClass') filters.hideItems(filters.itemsWhere('ifcType', cls));
-    else if (k === 'isoType') filters.isolateItems(filters.itemsWhere('type', typeName));
+    else if (k === 'isoType') showOnlyAll(filters.itemsWhere('type', typeName));
     else if (k === 'selType') {
       const list = visibleOf(filters.itemsWhere('type', typeName));
       selectItems(list, item, {});
@@ -3371,6 +3424,7 @@ function applyView(saved) {
   $('opacity').value = String(Math.round(state.opacity * 100));
   updateCounts();
   filters.restore(v.filters);
+  parkedCuts = saved.parked || null; // the view brings its own cuts
   section.restore(v.planes);
   if (v.box) {
     const a = section.sceneFromMm(v.box.min), b = section.sceneFromMm(v.box.max);
@@ -3489,7 +3543,7 @@ function showIssue(c, quiet = false) {
   const say = (m) => { if (!quiet) toast(m, 'warn', 7000); };
   if (!state.items.length) { say(`Open the model of this issue first${t.model ? `: ${t.model}` : ''}. ${window.__mcSnap?.last() ? 'Click "Open the last one again" or Snapshots.' : 'Click Snapshots.'}`); return ''; }
   const found = [...new Set([t.guid, t.guid2].map((g) => (g == null ? undefined : itemOfGuid(g, t.link))).filter((i) => i !== undefined))];
-  const before = captureView();
+  const before = { ...captureView(), parked: parkedCuts };
   if (view) applyView(view);
   if (found.length) {
     state.cmtOpen = c.id;
@@ -4243,6 +4297,7 @@ function captureUndo() {
     detailLevel: state.detailLevel,
     model: state.modelPick,
     fx: filters.undoState(),
+    parked: parkedCuts,
     vis: vis.undoState(),
     measures: measure.get(),
     sel: [...state.selected].sort((a, b) => a - b),
@@ -4267,19 +4322,9 @@ function applyUndo(s) {
   paintMeasure();
   filters.undoApply(s.fx);
   if (JSON.stringify(roundDeep(section.serialize())) !== JSON.stringify(s.planes)) section.restore(s.planes);
-  if (JSON.stringify(boxState()) !== JSON.stringify(s.box)) {
-    if (s.box) {
-      const a = section.sceneFromMm(s.box.min), b = section.sceneFromMm(s.box.max);
-      clip.box.set(a.clone().min(b), a.clone().max(b));
-      clip.boxRot = s.box.rot || 0;
-      clip.boxOn = true;
-      setSlidersFromBox();
-    } else {
-      clip.boxOn = false;
-    }
-    $('boxOn').checked = clip.boxOn;
-    updateClipping();
-  }
+  if (JSON.stringify(boxState()) !== JSON.stringify(s.box)) setBoxState(s.box);
+  parkedCuts = s.parked || null;
+  section.updateRemoveBtn();
   autoBox = s.autoBox && clip.boxOn ? clip.box.clone() : null;
   if (autoBox) showWholeModelButton(true);
   state.focusOn = !!s.focus;

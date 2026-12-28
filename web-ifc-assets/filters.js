@@ -151,6 +151,7 @@ export function createFilters(ctx) {
     f.reveal = null;
     $('dlKeys').innerHTML = f.keys.map((k) => `<option value="${esc(k)}">`).join('');
     evaluate();
+    ctx.isolateEnded?.();
     render();
   }
 
@@ -240,6 +241,7 @@ export function createFilters(ctx) {
     f.reveal = null;
     const run = () => {
       evaluate();
+      if (!f.isolate) ctx.isolateEnded?.();
       if (rerender) render(); else updateCounts();
       ctx.onChange();
     };
