@@ -28,7 +28,7 @@ Chọn cấu kiện trong Revit, bấm **Show in Web**. Web đặt hộp ôm đ�
 ## Dùng hằng ngày
 1. Xuất IFC từ Revit cho bản cũ và bản mới, **cùng một thiết lập xuất** (cùng Coordinate Base). Nên tick *Store the IFC GUID in an element parameter after export*.
 2. Trong Revit: tab **Add-Ins > Model Compare > Model Compare** (mở http://localhost:48591/app).
-   Không có Revit thì chạy **Start-WebApp.bat** trong gói zip đầy đủ (http://localhost:48592/app), xem và so sánh được, không Jump được.
+   Không có Revit thì giải nén `Install-ModelCompare.zip` và bấm đúp **data\web\ModelCompare.html**: xem và so sánh được, không Jump được.
 3. Chọn file A (cũ) và B (mới), bấm **Compare**. File khoảng 350 MB mất khoảng 30–60 giây mỗi file.
 4. Bấm một thay đổi trong danh sách: web cắt Section Box ôm cấu kiện, hình mới tô đặc, hình cũ viền đỏ, phần còn lại xám mờ. **Show whole model** hoặc Esc để thấy lại cả model; bỏ tick **Box** dưới danh sách nếu không muốn cắt hộp. Chọn cấu kiện trong danh sách hoặc click trên 3D, rồi bấm **Jump to Revit** (phím J). Revit mở view `Model_Compare_SectionBox`, đặt Section Box giống hệt trên web (box đang hiện trên web nếu đang bật, nếu không thì quanh cấu kiện cộng khoảng đệm) và chọn sẵn cấu kiện. Cần add-in 2.3.1 trở lên.
    Từ add-in 2.14.0, Revit cũng xoay theo đúng hướng nhìn trên web (trừ khi view bị khoá). Revit không có phối cảnh và hiện mọi link đang bật, nên hình giống nhau nhưng không trùng từng điểm.
@@ -81,7 +81,7 @@ Lưu ý: 3D trên web là hình khối đơn giản hoá lấy từ Revit (phầ
 - Issue gắn theo IFC GlobalId (issue clash gắn theo nhóm clash), nên vẫn bám đúng ở lần xuất IFC và lần chạy clash sau. Cấu kiện có issue hiện 💬 trong danh sách và trên 3D.
 - Mỗi lần tạo/sửa/comment là một file nhỏ riêng trong `<thư mục>/comments/`, không ai sửa file của người khác nên OneDrive không tạo bản xung đột. Thay đổi của người khác hiện ra sau khi OneDrive sync; trang tự đọc lại mỗi 30 giây, hoặc bấm ⟳.
 - Chưa chọn thư mục thì issue lưu tạm trong trình duyệt và tự chép vào thư mục khi chọn. **Export / Import** bằng file .json. Báo cáo Excel có sheet **Issues**; PDF có cột issue.
-- Mỗi cách mở (file `ModelCompare.html`, localhost:48591, localhost:48592) hỏi chọn thư mục một lần.
+- Mỗi cách mở (file `ModelCompare.html`, localhost:48591) hỏi chọn thư mục một lần.
 
 **Chụp nhẹ hơn (add-in 2.12.0):** file link không đổi phiên bản từ lần chụp trước thì được lấy lại từ snapshot cũ, không đọc lại; model đang mở luôn được đọc đầy đủ. Trước khi lấy lại, add-in đọc thử khoảng 120 phần tử trong link để so; lệch một chỗ là đọc lại cả link. Lần chụp đầu tiên sau khi cài vẫn đọc hết. Muốn luôn đọc lại tất cả: thêm `"reuseLinks": false` vào `settings.json`. Khi bạn đang thao tác trong Revit, add-in tự chia việc nhỏ hơn để Revit đỡ lag.
 
@@ -143,7 +143,7 @@ Mỗi người chụp snapshot của **model mình** vào cùng một thư mục
 Kết quả của mỗi lần Jump hiện trong bảng Chi tiết. Log của add-in nằm ở `%TEMP%\ModelCompareBridge.log`.
 
 ## Cấu trúc thư mục
-File tải về `Install-ModelCompare.zip` có `Install-ModelCompare.bat` và thư mục `data`. Bộ cài chép web vào `%LOCALAPPDATA%\ModelCompare\app` và add-in vào `%APPDATA%\Autodesk\Revit\Addins\<năm>`; cài xong có thể xóa file đã tải. Các file dưới đây nằm trong gói đầy đủ `ModelCompare_<phiên bản>.zip`, gói mà Check for Updates dùng:
+File tải về `Install-ModelCompare.zip` có `Install-ModelCompare.bat` và thư mục `data`. Bộ cài chép web vào `%LOCALAPPDATA%\ModelCompare\app` và add-in vào `%APPDATA%\Autodesk\Revit\Addins\<năm>`; cài xong có thể xóa file đã tải. Gói `ModelCompare_<phiên bản>.zip` chỉ để Check for Updates dùng. Trong đó có:
 - `index.html`, `web-ifc-assets/`: web app (chạy offline, không cần internet).
 - `ModelCompare.html`: cả web app gộp trong 1 file. Bấm đúp là mở bằng Chrome hoặc Edge, gửi cho người khác được. Nút Jump sang Revit chạy khi máy đó đã cài add-in và đang mở Revit: bấm **Revit: enter code** một lần rồi gõ mã trong **Add-Ins > Model Compare > Bridge Status**.
 - `prebuilt/`: add-in đã build sẵn cho từng bản Revit.

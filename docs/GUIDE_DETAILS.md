@@ -12,7 +12,7 @@ First time? Start with the [step-by-step guide with pictures](GUIDE.md).
 ## Daily use
 1. Export IFC from Revit for the old and the new version with **the same export settings** (same Coordinate Base). Ticking *Store the IFC GUID in an element parameter after export* is recommended.
 2. In Revit: **Add-Ins > Model Compare > Model Compare** (opens http://localhost:48591/app).
-   Without Revit, run **Start-WebApp.bat** from the full zip (http://localhost:48592/app): compare works, Jump does not.
+   Without Revit, extract `Install-ModelCompare.zip` and double-click **data\web\ModelCompare.html**: compare works, Jump does not.
 3. Choose file A (old) and B (new), click **Compare**. A ~350 MB file takes about 30–60 s.
 4. Click a change in the list: the web puts a Section Box around it, the new shape solid, the old one see-through red, everything else faint. **Show whole model** or Esc goes back; untick **Box** below the list to switch the box off.
 5. Click **Jump to Revit** (key J). Revit opens view `Model_Compare_SectionBox`, sets the same Section Box as the web (the box shown on the web if it is on, otherwise the element plus the padding) and selects the element. Needs add-in 2.3.1 or newer.
@@ -105,7 +105,7 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 - Issues are tied to the IFC GlobalId (clash issues to the clash group), so they stay on the element in the next IFC export and the next clash run. Elements with issues show 💬 in the list and in 3D.
 - Each issue version or comment is its own small file in `<folder>/comments/`; nobody edits another person's file, so OneDrive never makes conflict copies. Changes from others appear after OneDrive syncs (seconds to minutes); the page reads the folder every 30 s, or click ⟳.
 - Without a folder, issues stay in this browser and are copied into the folder when you choose one. **Export / Import** moves them by a .json file. Excel reports have an **Issues** sheet; PDF reports list issues per element / clash.
-- The folder is remembered per address: the single file `ModelCompare.html`, http://localhost:48591 and :48592 each ask for it once.
+- The folder is remembered per address: the single file `ModelCompare.html`, and http://localhost:48591 each ask for it once.
 
 ## Cutting the model (Dalux-style)
 - **Click an element**: a green dot marks the point and a small menu opens with **Hide ▾**, **Isolate ▾** and **Cut ▾**.
@@ -152,7 +152,7 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 Each Jump result is shown in the Details panel. Add-in log: `%TEMP%\ModelCompareBridge.log`.
 
 ## Folder layout
-The download `Install-ModelCompare.zip` has `Install-ModelCompare.bat` and the folder `data`. The installer copies the web app to `%LOCALAPPDATA%\ModelCompare\app` and the add-in to `%APPDATA%\Autodesk\Revit\Addins\<year>`; the download can be deleted afterwards. The files below are in the full zip `ModelCompare_<version>.zip`, which Check for Updates uses:
+The download `Install-ModelCompare.zip` has `Install-ModelCompare.bat` and the folder `data`. The installer copies the web app to `%LOCALAPPDATA%\ModelCompare\app` and the add-in to `%APPDATA%\Autodesk\Revit\Addins\<year>`; the download can be deleted afterwards. `ModelCompare_<version>.zip` is only for Check for Updates. It holds:
 - `index.html`, `web-ifc-assets/`: web app (works offline).
 - `ModelCompare.html`: the same web app in one file. Double-click to open in Chrome or Edge; it can be sent to anyone. Jump to Revit works when the add-in is installed and Revit is open: open **Revit ▾**, click the status line **Revit: enter code** once and type the connection code from **Add-Ins > Model Compare > Bridge Status**.
 - `prebuilt/`: ready-built, closed-source Revit add-in. See the repository README and [TECHNICAL.md](TECHNICAL.md).

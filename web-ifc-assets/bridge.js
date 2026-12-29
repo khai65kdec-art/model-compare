@@ -1,7 +1,7 @@
 // Model Compare - how the page talks to the Revit add-in (http://localhost:48591).
 // A page that was opened from disk (the single HTML file) has no address of its own: for the browser it is the same as a frame on
 // any website. The add-in (2.13+) therefore asks such a page for the connection code that Revit shows in Bridge Status.
-// The normal page (http://localhost:48591/app or Start-WebApp.bat) needs no code.
+// The normal page (http://localhost:48591/app) needs no code.
 
 export const BRIDGE = location.port === '48591' ? '' : 'http://localhost:48591';
 const HEADER = 'X-Model-Compare-Code';

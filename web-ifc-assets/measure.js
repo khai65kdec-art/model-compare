@@ -215,6 +215,7 @@ export function createMeasure(ctx) {
 
   // what follows the mouse
   const live = makeView(null);
+  live.a.visible = live.b.visible = false; // nothing to show until Measure is on: else both rings stand at 0,0,0 of the empty page
   const snapLine = line(SNAP_COLOR, 4, 37);
   group.add(snapLine);
   function showPreview() {

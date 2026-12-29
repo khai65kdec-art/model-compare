@@ -35,7 +35,9 @@ New to Model Compare? Start with the [step-by-step guide](GUIDE.md). How to use 
 - If Defender removed a file, you find it in Windows Security > Virus & threat protection > Protection history. Restore it only when the hash above matched; on a company PC, or when a company security scan holds the file, ask IT to check and approve it. Please also [report it](https://github.com/khai65kdec-art/model-compare/issues/new/choose).
 - In Revit, the "unsigned add-in" prompt appears once: choose **Always Load**.
 
-**Prefer the full folder, or no Revit?** `ModelCompare_<version>.zip` on the [release page](https://github.com/khai65kdec-art/model-compare/releases/latest) has the same files: extract it into a folder that you keep and run `Install-ModelCompare.bat`, or `Start-WebApp.bat` to use the web app without Revit (http://localhost:48592/app, sample files in `examples/Substation/`). The add-in uses this zip to update itself.
+**No Revit?** Extract `Install-ModelCompare.zip` and double-click `data\web\ModelCompare.html`: the whole web app in one file (sample files in `data\web\examples\Substation`). `ModelCompare_<version>.zip` on the [release page](https://github.com/khai65kdec-art/model-compare/releases/latest) is only for the add-in, which updates itself with it.
+
+**PowerShell:** nothing in the download, the add-in or its updates runs PowerShell (since 1.9.2). An update from 1.9.1 or older through Check for Updates is still done by the old version, which does; run `Install-ModelCompare.bat` instead to avoid that.
 
 ## Upgrading
 Versions are `vX.Y.Z`: Z is a fix, Y adds features, X can break something (snapshots, settings). The release notes say when you have to do more than update.

@@ -493,7 +493,7 @@ function parseInWorker(file, origin, label) {
 async function addFiles(files, disc) {
   const list = [...files].filter((f) => /\.ifc$/i.test(f.name));
   if (!list.length) { toast('Only .ifc files are supported.', 'warn'); return; }
-  if (location.protocol === 'file:') { toast('Open this page from Revit (Add-Ins > Model Compare) or Start-WebApp.bat.', 'error', 9000); return; }
+  if (location.protocol === 'file:') { toast('Open this page from Revit (Add-Ins > Model Compare) or open ModelCompare.html, which needs no Revit.', 'error', 9000); return; }
   const again = [];
   for (let k = 0; k < list.length; k++) {
     const file = list[k];

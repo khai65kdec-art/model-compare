@@ -2,6 +2,15 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
+## [1.9.2] - updates without PowerShell (add-in 2.14.11)
+- **Check for Updates no longer uses PowerShell.** The add-in copies the new files itself, with Revit open or while Revit closes. No script and no other program is started. The download is still checked with SHA-256, and the version you have is still backed up and put back when something fails.
+- The message "update ready" is shown by Revit itself, not through PowerShell.
+- The script that earlier versions left in `%LOCALAPPDATA%\ModelCompare` is removed.
+- **Start-WebApp.bat is gone** (it ran PowerShell). To use Model Compare without Revit, open `ModelCompare.html`, now part of the download: `data\web\ModelCompare.html`. The old PowerShell installer in `ModelCompare_X.Y.Z.zip` is gone too; use `Install-ModelCompare.zip`. Copies of both from earlier versions are removed.
+- Installer: on a PC with Revit 2020 to 2024, a zip marked by Windows as downloaded closed the window without a word. It now explains how to unblock it, as intended.
+- The empty page no longer shows a small red ring in the middle of the 3D view. It was a point of Measure that was drawn before Measure was used; it did not affect models or measurements.
+- The update from 1.9.1 or older to this version is still done by the old version, so it uses PowerShell one last time. To avoid that, run Install-ModelCompare.bat from the download.
+
 ## [1.9.1] - cuts step aside while one element is shown alone (add-in 2.14.10)
 - **Isolate one element (or the selected ones): your cuts and the Section Box are off** while it is shown alone, with their handles and Remove cut. They come back with Show all or Ctrl+Z. A cut you add meanwhile works as usual. Isolate by type, category or storey keeps the cuts.
 - Isolate in the small menu on an element without a 3D shape of its own (curtain wall, railing) shows its parts, as the right-click menu does.

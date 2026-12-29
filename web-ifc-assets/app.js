@@ -1753,7 +1753,7 @@ async function runCompare() {
     return;
   }
   if (location.protocol === 'file:' && !(state.sides.A.snapRaw && state.sides.B.snapRaw)) {
-    toast('This page was opened from disk. Open http://localhost:48591/app (with Revit running) or run Start-WebApp.bat.', 'error', 10000);
+    toast('This page was opened from disk. Open http://localhost:48591/app (with Revit running) or ModelCompare.html, which needs no Revit.', 'error', 10000);
     return;
   }
   const needParse = !state.sides.A.parsed || !state.sides.B.parsed;
@@ -1802,7 +1802,7 @@ async function openView() {
   const B = state.sides.B, file = B.file;
   if (!file) { $('fileB').click(); return; }
   if (location.protocol === 'file:' && !B.snapRaw) {
-    toast('This page was opened from disk. Open http://localhost:48591/app (with Revit running) or run Start-WebApp.bat.', 'error', 10000);
+    toast('This page was opened from disk. Open http://localhost:48591/app (with Revit running) or ModelCompare.html, which needs no Revit.', 'error', 10000);
     return;
   }
   try {
@@ -4391,7 +4391,7 @@ renderInspector();
 if (location.protocol === 'file:') {
   const n = $('notice');
   n.style.display = 'block';
-  n.innerHTML = 'This page was opened from disk and cannot read IFC. Open <b>http://localhost:48591/app</b> (with Revit running) or run <b>Start-WebApp.bat</b>.';
+  n.innerHTML = 'This page was opened from disk and cannot read IFC. Open <b>http://localhost:48591/app</b> (with Revit running) or open <b>ModelCompare.html</b> from the download, which needs no Revit.';
 }
 pollBridge();
 setInterval(pollBridge, 5000);

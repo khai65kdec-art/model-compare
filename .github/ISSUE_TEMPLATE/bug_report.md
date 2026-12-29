@@ -9,12 +9,12 @@ labels: bug
 **Steps to reproduce** (for example: load A and B, press Compare, click the third change, press Jump to Revit)
 
 **Versions** (in Revit, **Add-Ins > Model Compare > Bridge Status** shows the first two in its title)
-- Model Compare version (e.g. 1.9.1):
+- Model Compare version (e.g. 1.9.2):
 - Add-in version (e.g. 2.14.2), or "web app only":
 - Revit version and update (e.g. 2026.4), or "no Revit":
 - Browser and version:
 - Windows version:
-- How you open the web app: from Revit / `Start-WebApp.bat` / `ModelCompare.html`
+- How you open the web app: from Revit / `ModelCompare.html`
 
 **Where**
 - Compare / View / Team view / Clash / Issues / Snapshot / Jump to Revit / Show in Web / Update / Install:
