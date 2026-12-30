@@ -149,7 +149,7 @@ Each person takes snapshots of **their own** model into one shared folder; nobod
 2. By ElementId (IFC Tag), only when the position agrees.
 3. Otherwise (for example a deleted element) the Section Box is placed from the IFC coordinates. The coordinates are calibrated automatically from ~40 unchanged elements, so Shared, Survey and Internal exports all work.
 
-Each Jump result is shown in the Details panel. Add-in log: `%TEMP%\ModelCompareBridge.log`.
+Each Jump result is shown in the Details panel. Add-in log: `ModelCompareBridge.log`; **Bridge Status** shows where it is.
 
 ## Folder layout
 The download `Install-ModelCompare.zip` has `Install-ModelCompare.bat` and the folder `data`. The installer copies the web app to `%LOCALAPPDATA%\ModelCompare\app` and the add-in to `%APPDATA%\Autodesk\Revit\Addins\<year>`; the download can be deleted afterwards. `ModelCompare_<version>.zip` is only for Check for Updates. It holds:

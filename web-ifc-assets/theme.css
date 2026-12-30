@@ -134,7 +134,7 @@ html[data-theme="dark"] .btn.revit { background: #4f46e5; border-color: #4f46e5;
 html[data-theme="dark"] .btn.green { background: #047857; border-color: #047857; color: #fff; }
 html[data-theme="dark"] .btn:disabled { opacity: .5; }
 html[data-theme="dark"] .modeSw button.on, html[data-theme="dark"] .modeSw a.on, html[data-theme="dark"] .seg a.on { background: #3b4a63; color: #fff; }
-html[data-theme="dark"] .modeSw a:not(.on) { color: #f87171; }
+html[data-theme="dark"] .modeSw a:not(.on):not([data-mode]) { color: #f87171; }
 html[data-theme="dark"] .file-slot, html[data-theme="dark"] .slot, html[data-theme="dark"] #drop { border-color: #3a4a62; }
 html[data-theme="dark"] .file-slot .tagAB { background: #2a3648; color: var(--text); }
 html[data-theme="dark"] .file-slot.b .tagAB { background: #1e3a6e; color: #93c5fd; }

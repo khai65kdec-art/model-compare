@@ -568,6 +568,7 @@ async function useOpenModels(list) {
 
 /** Adds a model that is already open in Compare / View: no second IFC read, the geometry is copied. */
 async function useOpenModel(o, disc, notes, step) {
+  let rawDone = null;
   try {
     busy(true, `Adding ${o.name}${step}`, 'Copying the model from View / Compare...');
     await new Promise((r) => setTimeout(r, 30));
@@ -575,6 +576,7 @@ async function useOpenModel(o, disc, notes, step) {
     // page's JavaScript realm (three.js here checks instanceof), so the small data is cloned and each array is re-wrapped
     // over the same memory: no second copy of the geometry.
     if (o.parked && !(await o.reload()).ok) throw new Error('it is unloaded in Compare / View and could not be reloaded');
+    rawDone = await o.ready?.(); // the other page brings the original meshes back from its disk store
     const src = o.get();
     const rawGeo = src.elements.map((e) => { const g = [e.positions, e.normals, e.colors, e.indices, e.exact]; e.positions = e.normals = e.colors = e.indices = e.exact = null; return g; });
     const parsed = structuredClone(src);
@@ -606,11 +608,13 @@ async function useOpenModel(o, disc, notes, step) {
     const model = { id, file: o.file, srcKey: o.key, name: o.name, model: o.model, taken: o.taken, modelKey: o.modelKey, disc, parsed, batch: null, coordinateBase: o.coordinateBase || null };
     const geo = clashGeometry(parsed, disc, o.name);
     clashWorker.postMessage({ type: 'add', id, model: geo }, [geo.pos.buffer, geo.idx.buffer]);
+    rawDone?.(); // the worker has its own copy now
     model.batch = buildBatch(parsed);
     scene.add(model.batch);
     state.models.push(model);
     model.contents = contents(parsed);
   } catch (err) {
+    rawDone?.();
     console.error(err);
     notes.push({ text: `Could not use ${o.name}: ${String(err && err.message || err)}`, tone: 'error' });
   }

@@ -2,6 +2,29 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged on GitHub (`vX.Y.Z`).
 
+## [1.9.8] - short snapshots, lighter 3D (add-in 2.14.17)
+**Snapshots**
+- **From the second snapshot after opening a model on, only what changed in the open model is read again.** Elements that depend on a changed one are read too: its type, level, material, host, parts, insulation, duct, pipe or electrical system. So are rooms, spaces and areas. The rest is taken from the last snapshot.
+- **It checks before it trusts.** Every element that is taken over gets a quick look, and about 120 are read in full and compared. If anything does not fit, everything is read again, and the message says why.
+- **Everything is read** by the first snapshot after opening the model, restarting Revit or Reload, and by the first one after Sync or Reload Latest. Also when units, project parameters, levels, grids, the base point, worksets or duct, pipe, electrical or reinforcement settings changed. In Revit 2020 every snapshot reads everything.
+- **Read everything again**: a new button when you take a snapshot. It also reads the links again. To switch short snapshots off: `"reuseHost": false` in settings.json.
+- **No more standing still at 0 %.** On one PC Revit stayed usable but did not tell the add-in that it was idle, so nothing was read. The add-in now notices this within a second and asks Revit in a second way. When Revit is busy for more than 10 seconds, the page says so and what to do.
+- **Cancel no longer waits for Revit.** Only an element that is just being read is finished first.
+- Elements made of thousands of small bars (welded mesh, fences) are read faster, with the same values and shapes.
+- An update of the add-in no longer means that unchanged links are read again each time. The first snapshot after installing this version still reads everything once.
+- After a snapshot its data no longer stays in the memory of Revit.
+
+**3D in the web page**
+- **Turning a big model is lighter.** Solid elements are drawn once per frame instead of twice. In a model of more than 20,000 elements, elements smaller than 3 pixels are left out while you turn it and are back the moment you let go of the mouse. To switch that off: in the browser console, `localStorage.setItem('mc.skipSmall', '0')`.
+- **A selected element is always drawn in full detail**, also when there is little room or another one is still loading.
+- The original shapes of an open snapshot wait on this computer's disk and are read back when needed. Nothing is simplified by this. To keep them in memory: `localStorage.setItem('mc.rawOnDisk', '0')`.
+- Unload or Reload while the edge lines are being drawn no longer gives an error.
+- Dark theme: Compare and View are no longer red in Clash.
+
+**Add-in**
+- **Check for Updates no longer holds Revit up** on a slow or blocked network (before: up to 15 seconds).
+- Bridge Status and the update messages show where the log file really is. The log says where the time of a snapshot goes.
+
 ## [1.9.2] - updates without PowerShell (add-in 2.14.11)
 - **Check for Updates no longer uses PowerShell.** The add-in copies the new files itself, with Revit open or while Revit closes. No script and no other program is started. The download is still checked with SHA-256, and the version you have is still backed up and put back when something fails.
 - The message "update ready" is shown by Revit itself, not through PowerShell.

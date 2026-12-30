@@ -1,6 +1,15 @@
 # Shown by Install-ModelCompare.bat after installing. Short: at most 8 lines a version, one sentence each, for users.
 # Heading = version of the add-in (the number Revit shows after Reload). Newest first. The full list is CHANGELOG.md.
 
+## 2.14.17
+- From the second snapshot on, only what changed in the open model is read again.
+- The first snapshot after Sync reads everything. New button "Read everything again".
+- Snapshot no longer gets stuck at the start, and Cancel no longer waits for Revit.
+- Snapshots of models with welded mesh or fences take less time.
+- Turning a big model in the web page is lighter.
+- The element you select is always drawn in full detail.
+- Check for Updates no longer holds Revit up on a slow or blocked network.
+
 ## 2.14.11
 - Updates no longer use PowerShell: the add-in copies the new files itself.
 

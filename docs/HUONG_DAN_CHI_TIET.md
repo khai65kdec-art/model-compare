@@ -22,7 +22,7 @@ Chọn cấu kiện trong Revit, bấm **Show in Web**. Web đặt hộp ôm đ�
 - Bấm **Add-Ins > Model Compare > Check for Updates**, chọn cài: add-in tự tải, tự cài rồi tự Reload. Revit và model vẫn mở, không cần quyền admin. Nếu chưa bấm thì bản đã tải được cài khi bạn đóng Revit. Chỉ khi bản mới đổi phần vỏ mới phải đóng Revit, và add-in sẽ báo. Sau khi cập nhật hiện cửa sổ **What's new** một lần.
 - Bản cũ được lưu ở `%LOCALAPPDATA%\ModelCompare\backup` (giữ 3 bản). Nếu chép lỗi, bản cũ được khôi phục. Snapshot, project và cài đặt không bị đụng tới.
 - Tab **Add-Ins > Model Compare > Check for Updates**: xem bản đang cài / bản mới nhất, kiểm tra ngay, tải về, bật/tắt tự cập nhật.
-- Nhật ký: `%TEMP%\ModelCompareBridge.log` (dòng "update ..." và "updater: ...").
+- Nhật ký: `ModelCompareBridge.log`, **Bridge Status** cho biết nằm ở đâu (dòng "update ..." và "updater: ...").
 - Bản 1.3.0 phải cài tay một lần (Install-ModelCompare.bat). Từ đó về sau là tự động.
 
 ## Dùng hằng ngày
@@ -140,7 +140,7 @@ Mỗi người chụp snapshot của **model mình** vào cùng một thư mục
 2. Theo ElementId (thuộc tính Tag trong IFC), chỉ khi vị trí khớp.
 3. Nếu không có (ví dụ cấu kiện đã xóa), Section Box đặt theo tọa độ IFC. Tọa độ được hiệu chỉnh tự động bằng khoảng 40 cấu kiện không đổi làm điểm mốc, nên đúng với Shared, Survey hoặc Internal.
 
-Kết quả của mỗi lần Jump hiện trong bảng Chi tiết. Log của add-in nằm ở `%TEMP%\ModelCompareBridge.log`.
+Kết quả của mỗi lần Jump hiện trong bảng Chi tiết. Log của add-in là `ModelCompareBridge.log`, **Bridge Status** cho biết nằm ở đâu.
 
 ## Cấu trúc thư mục
 File tải về `Install-ModelCompare.zip` có `Install-ModelCompare.bat` và thư mục `data`. Bộ cài chép web vào `%LOCALAPPDATA%\ModelCompare\app` và add-in vào `%APPDATA%\Autodesk\Revit\Addins\<năm>`; cài xong có thể xóa file đã tải. Gói `ModelCompare_<phiên bản>.zip` chỉ để Check for Updates dùng. Trong đó có:

@@ -4,7 +4,7 @@ Xem model Revit đã đổi gì giữa hai lần, rồi nhảy đúng tới ch�
 
 English: [GUIDE.md](GUIDE.md) · Bản PDF: [ModelCompare_HuongDan.pdf](ModelCompare_HuongDan.pdf) · Cần kỹ hơn: [hướng dẫn chi tiết](HUONG_DAN_CHI_TIET.md)
 
-Cho phiên bản 1.9.2 (trong Revit hiện 2.14.11).
+Cho phiên bản 1.9.8 (trong Revit hiện 2.14.17).
 
 ## 1. Cài đặt
 
@@ -46,9 +46,9 @@ Chụp trước khi sửa, chụp sau khi sửa, rồi so sánh.
 
 <img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-3-take.png" alt="Bấm Take snapshot now để chụp model, rồi chờ chụp xong." width="620">
 
-**Bước 4.** Nếu hiện bảng này thì bấm **Start snapshot**. Model không có link thì không hiện.
+**Bước 4.** Nếu hiện bảng này thì bấm **Start snapshot**. Từ lần chụp thứ hai, chỉ phần đã sửa được đọc lại. Sau khi Sync thì cả model được đọc lại. Muốn đọc lại cả model thì bấm **Read everything again**.
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-4-start.png" alt="Nếu hiện bảng này thì bấm Start snapshot. Model không có link thì không hiện." width="620">
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-4-start.png" alt="Nếu hiện bảng này thì bấm Start snapshot. Từ lần chụp thứ hai, chỉ phần đã sửa được đọc lại. Sau khi Sync thì cả model được đọc lại. Muốn đọc lại cả model thì bấm Read everything again." width="620">
 
 **Bước 5.** Sửa model trong Revit như bình thường, rồi bấm **Take snapshot now** thêm một lần nữa.
 

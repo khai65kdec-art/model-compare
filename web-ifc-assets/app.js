@@ -36,6 +36,8 @@ import { SNAPSHOT_RE, eachParamName, readSnapshotFile, snapshotToParsed, fmtTake
 import { countByModel, pairFiles, labelOf } from './compare-scope.js';
 import { keepOf, teamParts } from './team-models.js';
 import { groupBuffers } from './lod.js';
+import { drawLight, eachMaterial, motion } from './draw-light.js';
+import { pageOut, pageIn, fetchMeshes, forgetPaged, isPagedOut, pagerStats } from './raw-pager.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
@@ -131,7 +133,9 @@ function placeToast() {
 }
 $('toast').addEventListener('click', () => { $('toast').style.display = 'none'; });
 
+let busyOn = false;
 function busy(on, title) {
+  busyOn = !!on;
   $('busy').style.display = on ? 'grid' : 'none';
   if (title) $('busyTitle').textContent = title;
   if (!on) { $('busyA').textContent = ''; $('busyB').textContent = ''; }
@@ -256,6 +260,10 @@ onResize();
 controls.addEventListener('change', () => { needsRender = true; });
 let userMovedCamera = false;
 controls.addEventListener('start', () => { userMovedCamera = true; });
+// While the user turns, pans or zooms, elements of a few pixels are skipped (draw-light.js). The moment the mouse is let
+// go everything is drawn again, also while the camera still glides to a stop.
+controls.addEventListener('start', () => { motion.moving = true; });
+controls.addEventListener('end', () => { motion.moving = false; motion.skipped = 0; needsRender = true; });
 /** Fit the camera again once the layout and the geometry have settled, unless the user already moved it. */
 function refitSoon() {
   userMovedCamera = false;
@@ -285,6 +293,7 @@ function loop() {
 loop();
 function redraw() { needsRender = true; }
 
+const drawView = { height: () => renderer.domElement.height || 1, fovTan: () => Math.tan((camera.fov * Math.PI) / 360) };
 /** Build one BatchedMesh holding every element of a parsed model (geometry never changes afterwards). */
 function buildBatch(parsed) {
   // snapshot meshes are shared geometry (el.mesh, local space) drawn as instances at el.off; boxes and IFC elements
@@ -303,7 +312,7 @@ function buildBatch(parsed) {
   const spare = lod ? Math.min(3e6, Math.max(3e5, Math.round(nVert * 0.25))) : 0;
   const batch = new THREE.BatchedMesh(Math.max(1, parsed.elements.length), Math.max(3, nVert + spare), Math.max(3, nIdx + spare), makeBatchMaterial());
   batch.perObjectFrustumCulled = true;
-  batch.sortObjects = true;
+  drawLight(batch, makeBatchMaterial(), drawView);
 
   const ids = new Map();
   const mat = new THREE.Matrix4();
@@ -362,7 +371,9 @@ function baseGeomId(parsed, el) {
 const levelReady = (parsed) => state.detailLevel === 'fine' || !!parsed.levelIds?.[state.detailLevel];
 async function makeLevel(parsed, level, stillWanted) {
   const batch = parsed.batch;
-  const ids = await addLevel(batch, parsed.elements, level, () => stillWanted() && parsed.batch === batch);
+  const done = await needRaw([rawOfParsed(parsed)]); // Coarse looks at the original shape of dense fences
+  let ids;
+  try { ids = await addLevel(batch, parsed.elements, level, () => stillWanted() && parsed.batch === batch); } finally { done(); }
   if (!ids) return false;
   (parsed.levelIds ||= {})[level] = ids;
   return true;
@@ -439,6 +450,7 @@ function updateDetail() {
     if (p?.lodCount && p.batch && !want.has(p)) want.set(p, new Set());
   }
   if (!want.size) return;
+  const picked = new Map([...want.keys()].map((p) => [p, 0])); // how many of the first entries are selected elements
   const add = (i) => {
     const it = state.items[i];
     if (!it) return;
@@ -446,29 +458,48 @@ function updateDetail() {
     if (it.ia >= 0 && want.has(pa)) want.get(pa).add(it.ia);
     if (it.ib >= 0 && want.has(pb)) want.get(pb).add(it.ib);
   };
-  for (const i of state.selected) add(i);
+  for (const i of state.selected) add(i); // first: they get room before anything else
+  for (const [p, s] of want) picked.set(p, s.size);
   let vis = 0;
   const near = (i) => itemDrawn(i) && !cutAway(state.items[i]);
   for (let i = 0; i < state.items.length && vis <= DETAIL_VISIBLE_MAX; i++) if (near(i)) vis++;
   if (vis <= DETAIL_VISIBLE_MAX) for (let i = 0; i < state.items.length; i++) if (near(i)) add(i);
   let changed = false; // the drawn shapes changed, so their edge lines have to follow
+  const toFetch = new Map(); // parsed -> shape groups whose original mesh is on the disk
   for (const [parsed, wantK] of want) {
     const batch = parsed.batch;
-    for (const e of [...parsed.detailOn]) {
-      if (wantK.has(e)) continue;
+    const simple = (e) => {
       batch.setGeometryIdAt(parsed.elements[e].instanceId, parsed.elements[e].lodGroup.simpleId);
       parsed.detailOn.delete(e);
       changed = true;
-    }
+    };
+    for (const e of [...parsed.detailOn]) if (!wantK.has(e)) simple(e);
+    let left = picked.get(parsed), room = null, inSight = false; // room = free indices: first for what is selected, then for what is only in sight
+    const mine = new Set([...wantK].slice(0, left).map((e) => parsed.elements[e]?.lodGroup));
+    const shownOf = (ok) => new Set([...parsed.detailOn].map((e) => parsed.elements[e].lodGroup).filter(ok));
     for (const e of wantK) {
+      const isPicked = left-- > 0;
       if (parsed.detailOn.has(e)) continue;
       const el = parsed.elements[e];
       const g = el?.lodGroup;
       if (!g || !g.simplified) continue;
       let id = parsed.detail.get(g);
       if (id == null) {
+        if (toFetch.get(parsed)?.has(g)) continue;
+        if (isPicked) room ??= detailRoom(parsed, shownOf((x) => mine.has(x)));
+        else if (!inSight) { inSight = true; room = detailRoom(parsed, shownOf(() => true), toFetch.get(parsed)); }
+        if (g.fullTris * 3 > room) { if (isPicked) continue; break; } // no room: it stays simplified
+        room -= g.fullTris * 3;
+        if (!g.mv && !g.full) { if (!g.noFull && !detailNoFetch) (toFetch.get(parsed) || toFetch.set(parsed, new Set()).get(parsed)).add(g); continue; } // on the disk: fetched below
         id = addDetailGeometry(parsed, g);
-        if (id == null) break; // no room: the rest stays simplified
+        if (id == null && isPicked) { // shapes that are only in sight make room for what the user selected
+          const others = [...parsed.detailOn].filter((x) => !mine.has(parsed.elements[x].lodGroup));
+          while (others.length && detailRoom(parsed, shownOf(() => true)) < g.fullTris * 3) simple(others.pop());
+          id = addDetailGeometry(parsed, g);
+          if (id == null && others.length) { others.forEach(simple); id = addDetailGeometry(parsed, g); }
+        }
+        g.full = null;
+        if (id == null) { if (isPicked) { room = 0; continue; } break; }
       }
       batch.setGeometryIdAt(el.instanceId, id);
       parsed.detailOn.add(e);
@@ -476,6 +507,31 @@ function updateDetail() {
     }
   }
   if (changed) edgesFollow();
+  for (const [parsed, groups] of toFetch) fetchDetail(parsed, [...groups]);
+}
+/** Reads the original meshes of a few shapes from the disk, then draws them in full detail. */
+const fetchingDetail = new WeakSet();
+const askedAgain = new WeakSet(); // something else was selected while shapes were being read
+let detailNoFetch = false; // while the fetched shapes are put in: what found no room is not read again and again
+async function fetchDetail(parsed, groups) {
+  if (fetchingDetail.has(parsed)) { askedAgain.add(parsed); return; } // the run that is under way looks again at its end
+  fetchingDetail.add(parsed);
+  try {
+    const got = await fetchMeshes(rawOfParsed(parsed), groups);
+    for (const g of groups) { const m = got.get(g); if (m && !g.mv) g.full = m; else if (!g.mv) g.noFull = true; }
+  } catch (err) {
+    console.warn(err);
+    for (const g of groups) g.noFull = true; // stays as it is drawn now
+    toast('Full detail could not be read back from the disk: ' + String(err?.message || err), 'warn', 8000);
+  }
+  fetchingDetail.delete(parsed);
+  if (!parsed.batch) { askedAgain.delete(parsed); for (const g of groups) g.full = null; return; }
+  detailNoFetch = true;
+  try { updateDetail(); } finally { detailNoFetch = false; }
+  for (const g of groups) g.full = null; // not wanted any more meanwhile, or no room for it
+  if (askedAgain.delete(parsed)) updateDetail();
+  hooks.caps?.();
+  redraw();
 }
 /** True when the section box or a cut hides the whole element. */
 const cutBox = new THREE.Box3(), cutPt = new THREE.Vector3();
@@ -495,9 +551,18 @@ function detailAfterCut() {
   clearTimeout(detailTimer);
   detailTimer = setTimeout(() => { if (openModels().some((p) => p.lodCount)) { updateDetail(); hooks.caps?.(); redraw(); } }, 250);
 }
+/** Indices that are free for more full-detail shapes when only those of `keep` stay, and `coming` ones are in. */
+function detailRoom(parsed, keep, coming) {
+  const batch = parsed.batch;
+  let free = batch.geometry.index.count;
+  for (const i of batch._geometryInfo) if (i.active) free -= i.reservedIndexCount;
+  for (const [g, id] of parsed.detail) if (!keep.has(g)) free += batch._geometryInfo[id].reservedIndexCount;
+  for (const g of coming || []) free -= g.fullTris * 3;
+  return free;
+}
 function addDetailGeometry(parsed, g) {
   const batch = parsed.batch;
-  const m = groupBuffers(g, true);
+  const m = groupBuffers(g.mv ? g : { mv: g.full.mv, mi: g.full.mi, rgb: g.rgb }, true);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3, true));
@@ -522,7 +587,7 @@ function disposeBatch(parsed) {
   if (parsed && parsed.batch) {
     scene.remove(parsed.batch);
     parsed.batch.geometry.dispose();
-    parsed.batch.material.dispose();
+    eachMaterial(parsed.batch, (m) => m.dispose());
     parsed.batch.dispose();
     parsed.batch = null;
   }
@@ -727,8 +792,7 @@ async function buildEdges(parsed) {
   const job = ++edgeJob;
   edgesFor = parsed; // the lines drawn now stay until the new ones are ready
   const batch = parsed.batch;
-  const srcPos = batch.geometry.attributes.position.array;
-  const srcIdx = batch.geometry.index.array;
+  let srcPos, srcIdx;
   const pos = [];
   const ids = [];
   let total = 0;
@@ -737,7 +801,9 @@ async function buildEdges(parsed) {
   for (let n = 0; n < parsed.elements.length; n++) {
     if (n % 200 === 0) {
       await new Promise((r) => setTimeout(r, 0));
-      if (job !== edgeJob || !parsed.batch) return;
+      if (job !== edgeJob || parsed.batch !== batch) return; // Unload / Reload made another batch: its edges are built after it
+      srcPos = batch.geometry.attributes.position.array; // the buffers may have grown meanwhile
+      srcIdx = batch.geometry.index.array;
     }
     const el = parsed.elements[n];
     if (el.parked) continue;
@@ -764,7 +830,7 @@ async function buildEdges(parsed) {
     ids.push([el.instanceId, a.length / 3]);
     total += a.length / 3;
   }
-  if (job !== edgeJob || !parsed.batch) return;
+  if (job !== edgeJob || parsed.batch !== batch) return;
   edgesFor = null;
   const P = new Float32Array(total * 3);
   const I = new Float32Array(total);
@@ -1032,8 +1098,7 @@ function updateClipping() {
   for (const side of ['A', 'B']) {
     const p = state.sides[side].parsed;
     if (p && p.batch) {
-      p.batch.material.clippingPlanes = clip.planes;
-      if (countChanged) p.batch.material.needsUpdate = true;
+      eachMaterial(p.batch, (m) => { m.clippingPlanes = clip.planes; if (countChanged) m.needsUpdate = true; });
     }
   }
   overlayGroup.children.forEach((c) => { c.material.clippingPlanes = clip.planes; c.material.needsUpdate = true; });
@@ -1134,9 +1199,11 @@ function addShape(parsed, el, rect) {
     for (let i = 0; i < v.length; i += 3) rect.add(v[i] / 1000 + ox, v[i + 1] / 1000 - oz);
     return true;
   }
-  if (!parsed.batch || el.geometryId == null || el.off) return false;
-  const r = parsed.batch.getGeometryRangeAt(el.geometryId), p = parsed.batch.geometry.attributes.position.array;
-  for (let i = r.vertexStart * 3, end = (r.vertexStart + r.vertexCount) * 3; i < end; i += 3) rect.add(p[i], -p[i + 2]);
+  if (!parsed.batch || el.geometryId == null) return false;
+  // also for a shape whose original mesh is on the disk (raw-pager.js): the drawn one, moved to its place
+  const r = parsed.batch.getGeometryRangeAt(el.lodGroup ? el.lodGroup.simpleId : el.geometryId), p = parsed.batch.geometry.attributes.position.array;
+  const ox = el.off ? el.off[0] : 0, oz = el.off ? el.off[2] : 0;
+  for (let i = r.vertexStart * 3, end = (r.vertexStart + r.vertexCount) * 3; i < end; i += 3) rect.add(p[i] + ox, -(p[i + 2] + oz));
   return true;
 }
 const selectedItems = () => [...state.selected].map((i) => state.items[i]);
@@ -1639,6 +1706,7 @@ async function parseSide(side, origin) {
   const r = await readSide(side, origin), s = state.sides[side];
   markStructure(r.elements, s.snapRaw?.model?.title || s.file?.name || '');
   r.turned = buildingAngles(r.elements); // now: buildBatch() drops the shapes
+  settleRaw();
   return r;
 }
 
@@ -1646,6 +1714,7 @@ async function parseSide(side, origin) {
 async function readSide(side, origin) {
   const s = state.sides[side];
   if (s.snapRaw) {
+    await pageIn(s.snapRaw); // its original meshes may be on the disk (raw-pager.js)
     await restoreRaw(s.snapRaw);
     // compare the same linked models on both sides (a link left out of one snapshot is not "all deleted")
     const other = state.sides[side === 'A' ? 'B' : 'A'];
@@ -1764,7 +1833,7 @@ async function runCompare() {
     await levelForNewModel();
     busy(true, 'Comparing...');
     await new Promise((r) => setTimeout(r, 20));
-    recompare(true);
+    { const rawDone = await needRaw([state.sides.A.snapRaw, state.sides.B.snapRaw]); try { recompare(true); } finally { rawDone(); } }
     busy(false);
     const c = countByStatus();
     const boxedNote = takeBoxedNote();
@@ -1823,7 +1892,7 @@ async function openView() {
     if (B.file !== file) return;
     if (!isView()) { busy(false); return; }
     putSide(state.sides.A, B);
-    recompare(true);
+    { const rawDone = await needRaw([state.sides.A.snapRaw, state.sides.B.snapRaw]); try { recompare(true); } finally { rawDone(); } }
     busy(false);
     if (!B.parsed.edges) buildEdges(B.parsed);
     else updateEdgeVisibility();
@@ -1843,6 +1912,43 @@ function hideAllModels() {
   }
 }
 
+// ---------------- original meshes on the disk (raw-pager.js) -----------------
+// A few seconds after the page comes to rest, the original meshes of the open snapshots go to the disk; the drawn shapes
+// stay on the graphics card. Whoever needs the originals asks with needRaw() first and calls the function it gives when done.
+let rawHolds = 0, rawTimer = 0;
+const PAGE_OUT_AFTER_MS = 4000;
+const pagingOn = () => localStorage.getItem('mc.rawOnDisk') !== '0';
+function settleRaw(ms = PAGE_OUT_AFTER_MS) {
+  clearTimeout(rawTimer);
+  if (!pagingOn()) return;
+  rawTimer = setTimeout(async () => {
+    if (rawHolds || busyOn || parkBusy || levelBusy) { settleRaw(); return; }
+    const byRaw = new Map();
+    for (const x of parkSides()) if (x.raw && x.parsed?.batch) { if (!byRaw.has(x.raw)) byRaw.set(x.raw, { parsed: [], jobs: [] }); byRaw.get(x.raw).parsed.push(x.parsed); byRaw.get(x.raw).jobs.push(x.side.cacheJob); }
+    rawHolds++;
+    try {
+      for (const [raw, o] of byRaw) {
+        await Promise.all(o.jobs); // the reopen cache is written from the same meshes
+        if (rawHolds > 1 || busyOn || parkBusy) break; // somebody needs them now
+        await pageOut(raw, o.parsed);
+      }
+    } catch (err) { console.warn('The original shapes stay in memory:', err); } // no room on the disk: nothing was let go of
+    rawHolds--;
+    if (rawHolds || busyOn || parkBusy) settleRaw();
+  }, ms);
+}
+/** Brings the original meshes of these snapshots back. Call the function it returns when the work is done. */
+async function needRaw(raws) {
+  rawHolds++;
+  clearTimeout(rawTimer);
+  let open = true;
+  const done = () => { if (open) { open = false; rawHolds--; settleRaw(); } };
+  try { for (const raw of new Set(raws)) if (raw) await pageIn(raw); } catch (err) { done(); throw err; }
+  return done;
+}
+const rawOfParsed = (parsed) => parkSides().find((x) => x.parsed === parsed)?.raw || null;
+window.__mcPager = { stats: pagerStats, isOut: (side = 'B') => isPagedOut(state.sides[side].snapRaw), settle: settleRaw, need: needRaw }; // for tests
+
 // ---------------- Unload / Reload one model (model-park.js) -----------------
 /** Everything that is open, also what is kept aside for the other tab. */
 function parkSides() {
@@ -1855,10 +1961,10 @@ const parkTools = {
   swap(old, batch) {
     scene.remove(old);
     old.geometry.dispose();
-    old.material.dispose();
+    eachMaterial(old, (m) => m.dispose());
     old.dispose();
     batch.visible = old.visible;
-    batch.material.clippingPlanes = clip.planes;
+    eachMaterial(batch, (m) => { m.clippingPlanes = clip.planes; });
     scene.add(batch);
   }
 };
@@ -1885,6 +1991,7 @@ async function setParked(part, off, fromClash) {
     const keys = off && !fromClash ? openFiles().filter((o) => o.part === part).map((o) => o.key) : [];
     for (const x of open) {
       await x.side.cacheJob; // the snapshot is still being written to the reopen cache
+      if (x.raw) await forgetPaged(x.raw); // Unload keeps its own record of the meshes
       if (off) freed += await parkModel(x.parsed, x.raw, part, parkTools);
       else await unparkModel(x.parsed, x.raw, part, parkTools);
     }
@@ -1905,6 +2012,7 @@ async function setParked(part, off, fromClash) {
   for (const x of open) disposeEdges(x.parsed);
   busy(false);
   parkBusy = false;
+  settleRaw();
   if (isView() && state.sides.B.parsed?.batch && state.items.length) buildEdges(state.sides.B.parsed);
   if (state.items.length) applyVisuals();
   renderLoadMenu();
@@ -2092,6 +2200,15 @@ function recompare(fit) {
   const A = state.sides.A.parsed;
   const B = state.sides.B.parsed;
   if (!A || !B) return;
+  // shapes are compared with the original meshes: bring them back first
+  const raws = [state.sides.A.snapRaw, state.sides.B.snapRaw].filter(Boolean);
+  if (raws.some(isPagedOut)) {
+    busy(true, 'Comparing...');
+    needRaw(raws).then((done) => { try { busy(false); recompare(fit); } finally { done(); } },
+      (err) => { busy(false); toast('Compare error: ' + String(err?.message || err), 'error', 12000); });
+    return;
+  }
+  settleRaw();
   const prevGuid = state.primary >= 0 ? state.items[state.primary]?.guid : null;
   const tol = Number($('tolerance').value) || 5;
   const res = compareModels(A.elements, B.elements, { toleranceMm: tol, exclude: excludeRegexes(), skipGeometry: !bothSnapshotsOrIfc(), shapeOf: ifcShape, shapeFloorMm: shapeFloor() });
@@ -3946,6 +4063,7 @@ function openFiles() {
         coordinateBase: s.coordinateBase || null,
         place: raw ? { model: raw.model, shared: raw.shared } : null, // to line snapshots of several Revit files up
         file: s.file,
+        ready: () => needRaw([raw]), // Clash calculates with the original meshes: call before get(), then call what it returns
         get: () => exportParsed(s.parsed, parts.length > 1 ? p.id : null)
       });
     }
@@ -4383,6 +4501,9 @@ window.__mcUndo = undoHist; // for tests / diagnostics
 // =====================================================================================
 $('opacity').value = String(Math.round(state.opacity * 100));
 window.__mcState = state; // for diagnostics in the browser console
+try { motion.on = localStorage.getItem('mc.skipSmall') !== '0'; } catch (_) {}
+window.__mcDraw = motion; // for tests
+window.__mcSelect = (list) => selectItems(list, list.length ? list[0] : -1); // for tests
 window.__mcClip = clip;
 window.__mcView = { camera, controls, renderer, sceneBounds, bboxMmToScene }; // for tests
 setMode(state.mode, true);

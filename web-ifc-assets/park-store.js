@@ -96,3 +96,7 @@ export function arrayTable() {
   const at = new Map(), list = [];
   return { list, add(a) { if (!a) return -1; let i = at.get(a); if (i === undefined) { i = list.length; list.push(a); at.set(a, i); } return i; } };
 }
+
+/** One value under `key#name` (raw-pager.js keeps its blocks here, so dropParked(key) and cleanParked() cover them). */
+export function parkPut(key, name, value) { return parkTx('readwrite', (st) => { st.put(value, `${key}#${name}`); }); }
+export function parkGet(key, name) { return parkTx('readonly', (st) => st.get(`${key}#${name}`)); }

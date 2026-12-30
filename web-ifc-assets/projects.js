@@ -213,6 +213,8 @@ const CSS = `
 #snapMgr .smPick .pc2 { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #snapMgr .smPick .po { padding: 8px 14px; display: grid; gap: 6px; }
 #snapMgr .smPick .po label { display: flex; gap: 8px; align-items: flex-start; }
+#snapMgr .smPick .pAgain { display: flex; gap: 10px; align-items: center; }
+#snapMgr .smPick .pAgain .btn { flex: none; }
 #snapMgr .smPick .po .s { color: var(--muted); font-size: 11px; }
 #snapMgr .smPick .pf { display: flex; gap: 8px; align-items: center; padding: 8px 14px 10px; border-top: 1px solid var(--sm-line); }
 #snapMgr .smPick .pf .sum { flex: 1; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -487,13 +489,13 @@ export function createSnapshotManager(o) {
     const live = p && p.ok !== false && p.seq > T.seq0;
     box.classList.toggle('ind', !live);
     const cb = $('smCancel');
-    if (cb) { cb.hidden = !T.background || T.noProgress; cb.disabled = !!T.cancelling; cb.textContent = T.cancelling ? 'Cancelling...' : 'Cancel'; }
+    if (cb) { cb.hidden = !!T.noProgress; cb.disabled = !!T.cancelling; cb.textContent = T.cancelling ? 'Cancelling...' : 'Cancel'; }
     const q = (c) => box.querySelector(c);
     if (!live) {
       q('.pc').textContent = '';
       q('.st').textContent = T.noProgress ? 'Taking snapshot...' : 'Waiting for Revit...';
       q('.eta').textContent = fmtDur(el);
-      q('.l2').textContent = T.noProgress ? 'This add-in version does not report progress. Install add-in 2.8.1 or later to see % and time left.' : 'Revit starts the snapshot when it is not busy.';
+      q('.l2').textContent = T.noProgress ? 'This add-in version does not report progress. Install add-in 2.8.1 or later to see % and time left.' : 'Revit starts the snapshot when it is not busy. Finish or close any open command, edit mode or dialog in Revit.';
       return;
     }
     const pc = Math.min(100, Math.max(0, p.percent || 0));
@@ -507,9 +509,16 @@ export function createSnapshotManager(o) {
     const bits = [];
     if (p.docCount > 1) bits.push(`model ${p.docIndex || 1} of ${p.docCount} (host + loaded links)`);
     if (p.stage === 'collecting' || p.stage === 'counting') bits.push(`${fmtN(p.done)} of ${fmtN(p.total)} elements checked`, `${fmtN(p.elements)} kept`);
-    if (p.stage === 'writing') bits.push(`${fmtN(p.written)} of ${fmtN(p.rows)} elements written`);
+    if (p.stage === 'writing' && !p.rows) bits.push('finishing the 3D shapes');
+    else if (p.stage === 'writing') bits.push(`${fmtN(p.written)} of ${fmtN(p.rows)} elements written`);
     bits.push(fmtDur(p.elapsed ?? el) + ' elapsed');
-    q('.l2').textContent = bits.join(' · ');
+    // Revit has given the add-in no time for a while (add-in 2.14.12 or later says so): the % stands still, say why
+    const reading = p.stage === 'counting' || p.stage === 'collecting', held = reading && (p.waiting || 0) >= 10;
+    if (T.cancelling && reading) q('.l2').textContent = 'The snapshot stops as soon as Revit is free.';
+    else if (held) {
+      q('.eta').textContent = `waiting for Revit for ${fmtDur(p.waiting)}`;
+      q('.l2').textContent = 'Revit is busy. Finish or close any open command, edit mode or dialog there. The snapshot then goes on by itself.';
+    } else q('.l2').textContent = bits.join(' · ');
   }
 
   /** The "what to include" card: host (always), each linked model with a checkbox and its element count, 3D shapes. */
@@ -540,11 +549,12 @@ export function createSnapshotManager(o) {
       <div class="pl">
         <div class="pg">Open model (the file open in Revit, not a link)</div>
         <label class="pr" title="Elements of the model you have open in Revit. Untick to take the links only."><input type="checkbox" id="smPickHost" ${P.skipHost ? '' : 'checked'}><span class="pn">${esc(I.host)}</span><span class="pc2">${fmtN(I.hostCount)} elements</span></label>
-        <div class="pg">Linked models: ${fmtN(links.length - nOff)} loaded${nOff ? `, ${fmtN(nOff)} not loaded in Revit (cannot be included)` : ''}</div>
+        ${links.length ? `<div class="pg">Linked models: ${fmtN(links.length - nOff)} loaded${nOff ? `, ${fmtN(nOff)} not loaded in Revit (cannot be included)` : ''}</div>` : ''}
         ${rows}
       </div>
-      <div class="po"><label><input type="checkbox" id="smPickMesh" ${P.mesh ? 'checked' : ''}><span>3D shapes<div class="s">Real shapes of pipes, ducts, terrain... Off = boxes only, much faster for large models.</div></span></label></div>
-      <div class="pf"><button class="btn" id="smPickAll">All links</button><button class="btn" id="smPickNone">No links</button>
+      <div class="po"><label><input type="checkbox" id="smPickMesh" ${P.mesh ? 'checked' : ''}><span>3D shapes<div class="s">Real shapes of pipes, ducts, terrain... Off = boxes only, much faster for large models.</div></span></label>
+        ${I.onlyChanges ? '<div class="pAgain"><button class="btn" id="smPickFresh" title="Takes as long as the first snapshot">Read everything again</button><div class="s">Start snapshot reads only what changed since the last snapshot.</div></div>' : ''}</div>
+      <div class="pf"><button class="btn" id="smPickAll" ${links.length ? '' : 'hidden'}>All links</button><button class="btn" id="smPickNone" ${links.length ? '' : 'hidden'}>No links</button>
         <span class="sum" id="smPickSum"></span>
         <button class="btn" id="smPickBack">Back</button><button class="btn primary" id="smPickGo">Start snapshot</button></div>`;
     // ticking a box changes only the boxes and the total: the list is not redrawn, so it never jumps
@@ -566,11 +576,14 @@ export function createSnapshotManager(o) {
     $('smPickAll').onclick = () => { P.skip.clear(); sum(); };
     $('smPickNone').onclick = () => { links.forEach((l) => P.skip.add(l.title)); sum(); };
     $('smPickBack').onclick = () => { S.picking = null; render(); };
-    $('smPickGo').onclick = async () => {
+    const go = async (readAll) => {
       const choice = { skipLinks: links.filter((l) => P.skip.has(l.title)).map((l) => l.title), mesh: P.mesh, skipHost: !!P.skipHost };
+      if (readAll) choice.readAll = true; // this time only
       const before = await o.bridgeFetch('/snapshot/progress').catch(() => null);
       startSnapshot(before, choice);
     };
+    $('smPickGo').onclick = () => go(false);
+    if ($('smPickFresh')) $('smPickFresh').onclick = () => go(true);
   }
 
   async function pollProgress() {
@@ -619,7 +632,7 @@ export function createSnapshotManager(o) {
       const r = await Promise.race([o.bridgeFetch('/snapshot-links', {}).catch(() => null), new Promise((res) => setTimeout(() => res(null), 30000))]);
       if (!S.picking) return; // closed meanwhile
       const info = r && r.ok && r.snapshotLinks;
-      if (info && (info.links || []).length) {
+      if (info && ((info.links || []).length || info.onlyChanges)) {
         S.picking = { info, skip: new Set(info.links.filter((l) => l.skip).map((l) => l.title)), mesh: info.mesh !== false, skipHost: !!info.skipHost };
         return render();
       }
@@ -637,7 +650,7 @@ export function createSnapshotManager(o) {
     if (r && r.ok) S.noteDraft = '';
     if (!S.taking) return;
     if (r && r.ok && (r.started || r.queued)) { S.taking.background = true; return; } // poll until done
-    endTake(!!(r && r.ok), r && r.ok ? r.message : 'Snapshot failed: ' + (r?.message || 'Revit is not connected.'));
+    endTake(!!(r && r.ok), r && r.ok ? r.message : r?.message === 'Cancelled' ? 'Snapshot cancelled.' : 'Snapshot failed: ' + (r?.message || 'Revit is not connected.'));
   }
 
   /** A snapshot started in Revit (ribbon button) or before a reload: show its progress too. */
@@ -1077,7 +1090,11 @@ export function createSnapshotManager(o) {
     $('smCancel').onclick = async () => {
       const c = $('smCancel'); c.disabled = true; c.textContent = 'Cancelling...';
       if (S.taking) S.taking.cancelling = true;
-      await o.bridgeFetch('/snapshot/cancel', {}).catch(() => null);
+      const T = S.taking, r = await o.bridgeFetch('/snapshot/cancel', {}).catch(() => null);
+      if (!T || S.taking !== T) return;
+      if (r && r.cancelled) return endTake(false, 'Snapshot cancelled.'); // Revit had not started it yet
+      // not stopping (no answer, already being saved, or not started yet): the button can be used again
+      if (!r || r.ok === false || r.cancelling === false) { T.cancelling = false; paintProgress(); }
     };
     paintProgress();
     root.querySelectorAll('[data-pk]').forEach((e) => e.addEventListener('click', (ev) => {

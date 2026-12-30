@@ -4,7 +4,7 @@ See what changed in a Revit model between two moments, then jump to that exact p
 
 Tiếng Việt: [HUONG_DAN.md](HUONG_DAN.md) · PDF: [ModelCompare_UserGuide.pdf](ModelCompare_UserGuide.pdf) · More depth: [detailed guide](GUIDE_DETAILS.md)
 
-For version 1.9.2 (Revit shows 2.14.11).
+For version 1.9.8 (Revit shows 2.14.17).
 
 ## 1. Install
 
@@ -46,9 +46,9 @@ Take one snapshot before your changes and one after, then compare.
 
 <img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-3-take.png" alt="Click Take snapshot now and wait until it is done." width="620">
 
-**Step 4.** If this window appears, click **Start snapshot**. It does not appear for a model without links.
+**Step 4.** If this window appears, click **Start snapshot**. From the second snapshot on, only what changed is read again. After a Sync all of the model is read again. To read all of the model, click **Read everything again**.
 
-<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-4-start.png" alt="If this window appears, click Start snapshot. It does not appear for a model without links." width="620">
+<img src="https://raw.githubusercontent.com/khai65kdec-art/model-compare/main/docs/images/guide/compare-4-start.png" alt="If this window appears, click Start snapshot. From the second snapshot on, only what changed is read again. After a Sync all of the model is read again. To read all of the model, click Read everything again." width="620">
 
 **Step 5.** Change the model in Revit as usual, then click **Take snapshot now** once more.
 
